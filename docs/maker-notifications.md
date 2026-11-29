@@ -1,0 +1,114 @@
+# Maker feedback notifications
+
+Critique can email project owners when their projects receive feedback. The
+goal is a gentle return loop, not a marketing channel.
+
+## What is sent
+
+| Situation | Email | Timing |
+|---|---|---|
+| First tracked response on a project | One `first_response` email | About 2 seconds after the response is saved |
+| Later responses on that project | One digest per project | About 24 hours after the first response in the window |
+
+Every email contains only:
+
+- the project name,
+- the number of new responses,
+- a link to the authenticated results page, and
+- a link to change notification preferences.
+
+Emails never contain written feedback, reviewer identity or answers, reviewer
+email addresses, auth tokens, raw preference tokens, or internal identifiers.
+The preferences link carries an opaque HMAC-derived token; only its SHA-256
+hash is stored. Rotating a preference (including any preference save) revokes
+older links, and links expire after
+`NOTIFICATION_PREFERENCE_TOKEN_MAX_AGE_DAYS` (default: 365 days).
+
+## Eligibility and defaults
+
+- Feedback emails are **on by default** for project owners who already have a
+  usable email address on file.
+- A signed-in maker sees a clear disclosure on `/my-projects` with a link to
+  `/email-preferences`. The disclosure is hidden for signed-out visitors.
+- Opting out is immediate: pending work is cancelled the next time it is
+  claimed, and a disabled type is never sent.
+- **GitHub-only makers with no usable email receive no notification emails.**
+  Phase 1 deliberately adds no account-linking or email-capture flow for
+  existing GitHub accounts; these makers can still use the in-app unread
+  badges and results page. This is a known limitation, not a failure state.
+- Feedback that existed before this feature shipped is not backfilled: it is
+  treated as already read and never triggers email. Only responses submitted
+  after deployment create `maker_feedback_events` rows.
+
+## Unread feedback in the app
+
+- `GET /api/projects/my/list` includes `unread_count` per owned project, which
+  the dashboard renders as a small badge plus a "new responses" line.
+- `GET /api/projects/{id}/results` includes `unread_count` for owners only.
+  After a successful owner render, the page sends one CSRF-protected
+  `POST /api/projects/{id}/feedback/mark-read`. Visitors and failed loads never
+  call it.
+- `maker_returned_to_feedback` and `maker_feedback_viewed` analytics events
+  carry only an anonymous visitor ID and the maker's user/project IDs.
+
+## Delivery architecture
+
+The outbox is the database, not process memory. Four tables back it:
+
+| Table | Purpose |
+|---|---|
+| `maker_notification_preferences` | One row per maker; default-on preferences and the hashed preference link |
+| `maker_feedback_events` | One tracked response, its read state, and its notification link |
+| `maker_notifications` | Durable pending/processing/sent/dead outbox row with a unique dedup key and Resend idempotency key |
+| `maker_notification_attempts` | Append-only send outcome and error code; no recipient or content |
+
+The feedback submission commits before scheduling is attempted. Scheduling
+uses its own database session and is guarded again at the route boundary, so a
+notification failure can never turn a successful `201` into an error for the
+reviewer.
+
+A single dispatcher runs in the FastAPI lifespan. It claims at most
+`DISPATCH_BATCH_SIZE` due rows per pass using a conditional update: if two
+instances see the same row, only the one that wins the five-minute lease
+claims it. Failed sends retry with capped exponential backoff (default: 4
+attempts, 60/120/240 seconds, cap 1 hour), and the final failure records a
+`dead` row. A restart can safely re-claim expired leases. Resend's idempotency
+key prevents a duplicate email if a row is somehow delivered twice. No Redis,
+Celery, external queue, persistent disk, or new service is required.
+
+## Configuration
+
+Add these environment variables through the existing Render service and local
+`.env` workflow:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `NOTIFICATIONS_EMAIL_FROM` | empty | Verified dedicated sender, e.g. `Critique <notifications@critique.page>`. Required before any send. |
+| `FEEDBACK_NOTIFICATIONS_ENABLED` | `true` locally; `false` in `render.yaml` | Email/outbox switch. Unread tracking always stays active; disabled feedback is marked as not needing email so it cannot be digested later. |
+| `NOTIFICATION_DISPATCH_INTERVAL_SECONDS` | `30` | Dispatcher poll interval (minimum 5). |
+| `NOTIFICATION_MAX_ATTEMPTS` | `4` | Failed-send attempts before a row becomes `dead`. |
+| `NOTIFICATION_PREFERENCE_TOKEN_MAX_AGE_DAYS` | `365` | Maximum age of an emailed preference link. |
+
+`RESEND_API_KEY` is reused. Magic-link sign-in continues to use `EMAIL_FROM`
+and its existing template; `NOTIFICATIONS_EMAIL_FROM` is deliberately separate.
+
+If the dedicated sender is not configured, due rows stay pending and are
+retried rather than silently falling back to the login sender. Production
+requirements pin a Resend SDK version with `send_async`; the request path does
+not block on the provider.
+
+## Rollout checklist
+
+1. Verify the dedicated sender/domain in Resend. No DNS records are changed by
+   this repository automatically.
+2. Set `NOTIFICATIONS_EMAIL_FROM` in Render after verification. Leave
+   `FEEDBACK_NOTIFICATIONS_ENABLED=false` for the initial deployment so no
+   feedback can accumulate pending emails; the dashboard's unread state still
+   works while the switch is off.
+3. Test with one explicitly approved recipient and confirm the email contains
+   no private feedback. Only after that approval, set
+   `FEEDBACK_NOTIFICATIONS_ENABLED=true` for live delivery.
+4. Monitor `maker_notifications.status/attempts` and the
+   `feedback_notification_queued/sent/failed` allowlisted events for health.
+
+See [api.md](api.md) for endpoint contracts.

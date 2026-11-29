@@ -20,10 +20,12 @@ from app.config import settings
 from app.csrf import CSRF_COOKIE_NAME, generate_csrf_token, set_csrf_cookie
 from app.database import get_db, in_int64_range, init_db
 from app.models import Project
+from app.notifications import start_notification_dispatcher, stop_notification_dispatcher
 from app.rate_limit import rate_limit_headers_for
 from app.routes_analytics import router as analytics_router
 from app.routes_analytics_dashboard import router as analytics_dashboard_router
 from app.routes_badge import router as badge_router
+from app.routes_notifications import router as notifications_router
 from app.routes_projects import router as projects_router
 from app.routes_responses import router as responses_router
 from app.routes_results import router as results_router
@@ -134,15 +136,20 @@ class CacheControlMiddleware(BaseHTTPMiddleware):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize database on startup and gracefully clean up on shutdown."""
+    """Initialize database, run the single outbox loop, and shut down cleanly."""
     init_db()
-    yield
-    # Graceful shutdown: release database pool connections
+    dispatcher_task = None
     try:
-        from app.database import engine
-        engine.dispose()
-    except Exception:
-        pass
+        dispatcher_task = await start_notification_dispatcher()
+        yield
+    finally:
+        await stop_notification_dispatcher(dispatcher_task)
+        # Graceful shutdown: release database pool connections
+        try:
+            from app.database import engine
+            engine.dispose()
+        except Exception:
+            pass
 
 
 app = FastAPI(
@@ -165,6 +172,7 @@ app.include_router(badge_router)
 app.include_router(stats_router)
 app.include_router(analytics_router)
 app.include_router(analytics_dashboard_router)
+app.include_router(notifications_router)
 app.include_router(seo_router)
 
 mimetypes.add_type("image/webp", ".webp")
@@ -276,6 +284,12 @@ def homepage(request: Request):
 @app.get("/my-projects", response_class=HTMLResponse)
 def my_projects_page(request: Request):
     return _page_response(request, "my_projects.html")
+
+
+@app.get("/email-preferences", response_class=HTMLResponse)
+def email_preferences_page(request: Request):
+    """Opaque-token or signed-in page for feedback email preferences."""
+    return _page_response(request, "email_preferences.html")
 
 
 @app.get("/discover", response_class=HTMLResponse)

@@ -110,6 +110,7 @@ class ProjectListItem(BaseModel):
     question_text: Optional[str] = None
     response_count: int = 0
     has_responded: bool = False
+    unread_count: int = 0
 
 
 class QuestionCreate(BaseModel):
@@ -185,3 +186,39 @@ class ResponseOwnerOut(BaseModel):
     suggestion: Optional[str]
     question_id: int
     created_at: datetime
+
+
+class NotificationPreferencesOut(BaseModel):
+    """Safe preference state; never includes an email address or token."""
+
+    feedback_emails_enabled: bool
+    digest_enabled: bool
+    has_usable_email: bool
+
+
+class NotificationPreferencesUpdate(BaseModel):
+    """Explicit session-authenticated preference update."""
+
+    feedback_emails_enabled: bool
+    digest_enabled: bool = True
+
+
+class TokenPreferencesUpdate(BaseModel):
+    """Explicit POST body for the emailed opaque preference link."""
+
+    token: str = Field(..., min_length=1, max_length=128)
+    feedback_emails_enabled: bool
+    digest_enabled: bool = True
+
+
+class TokenPreferencesOut(NotificationPreferencesOut):
+    """Preference state plus the freshly rotated token for continued editing."""
+
+    token: str
+
+
+class MarkFeedbackReadOut(BaseModel):
+    """Result of marking a maker's unread project feedback as read."""
+
+    marked_read: int
+    unread_count: int

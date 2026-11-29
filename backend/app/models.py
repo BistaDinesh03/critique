@@ -113,3 +113,91 @@ class EmailLoginToken(Base):
     used_at = Column(DateTime, nullable=True)
     requester_ip_hash = Column(String(64), nullable=False)
     return_to = Column(String(500), nullable=True)
+
+
+class MakerNotificationPreference(Base):
+    """One lightweight email-preference row per maker.
+
+    The raw preference token is never stored. It is derived from SECRET_KEY and
+    a random nonce, so an email can carry a usable link while the database only
+    keeps a SHA-256 digest. Rotating the nonce revokes old links.
+    """
+
+    __tablename__ = "maker_notification_preferences"
+
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    feedback_emails_enabled = Column(Boolean, default=True, nullable=False)
+    digest_enabled = Column(Boolean, default=True, nullable=False)
+    token_nonce = Column(String(32), nullable=False)
+    unsubscribe_token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    token_created_at = Column(DateTime, default=utc_now, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+    user = relationship("User")
+
+
+class MakerNotification(Base):
+    """Durable outbox row for one maker feedback email."""
+
+    __tablename__ = "maker_notifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(20), nullable=False)
+    response_count = Column(Integer, default=0, nullable=False)
+    window_start = Column(DateTime, nullable=False)
+    dedup_key = Column(String(200), nullable=False, unique=True, index=True)
+    idempotency_key = Column(String(120), nullable=False, unique=True, index=True)
+    scheduled_for = Column(DateTime, nullable=False, index=True)
+    status = Column(String(16), default="pending", nullable=False, index=True)
+    attempts = Column(Integer, default=0, nullable=False)
+    next_attempt_at = Column(DateTime, nullable=True, index=True)
+    last_error_code = Column(String(40), nullable=True)
+    queued_event_recorded = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+    sent_at = Column(DateTime, nullable=True)
+
+    owner = relationship("User")
+    project = relationship("Project")
+
+
+class MakerFeedbackEvent(Base):
+    """One tracked feedback response, its read state, and notification link.
+
+    Rows only exist for feedback submitted after this feature was deployed, so
+    historical feedback is never treated as unread and never triggers email.
+    """
+
+    __tablename__ = "maker_feedback_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    response_id = Column(Integer, ForeignKey("responses.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    notification_id = Column(Integer, ForeignKey("maker_notifications.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at = Column(DateTime, nullable=False)
+    read_at = Column(DateTime, nullable=True, index=True)
+    notified_at = Column(DateTime, nullable=True)
+
+    response = relationship("Response")
+    project = relationship("Project")
+    owner = relationship("User")
+    notification = relationship("MakerNotification")
+
+
+class MakerNotificationAttempt(Base):
+    """Append-only delivery-attempt record. Never stores recipient or content."""
+
+    __tablename__ = "maker_notification_attempts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    notification_id = Column(Integer, ForeignKey("maker_notifications.id", ondelete="CASCADE"), nullable=False, index=True)
+    attempt_number = Column(Integer, nullable=False)
+    status = Column(String(16), nullable=False)
+    error_code = Column(String(40), nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+
+    notification = relationship("MakerNotification")

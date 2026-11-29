@@ -100,6 +100,19 @@
             margin: var(--space-2) 0 0;
         }
 
+        .unread-notice {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            margin: var(--space-3) 0 0;
+            padding: 4px 10px;
+            border-radius: 999px;
+            background: #eff6ff;
+            color: #1d4ed8;
+            font-size: var(--text-xs);
+            font-weight: 600;
+        }
+
         .question-card {
             background: var(--surface);
             border: 1px solid var(--border);
@@ -406,6 +419,30 @@
                 .replace(/'/g, '&#39;');
         }
 
+        function getCsrfToken() {
+            var cookies = document.cookie.split(';');
+            for (var i = 0; i < cookies.length; i++) {
+                var parts = cookies[i].trim().split('=');
+                if (parts[0] === 'critique_csrf') return decodeURIComponent(parts[1]);
+            }
+            return '';
+        }
+
+        // Only the authenticated owner can mark feedback read. Called after the
+        // results page has rendered successfully, never on a failed API load.
+        async function markFeedbackAsRead(data) {
+            if (!data || !data.is_owner || !(data.unread_count > 0)) return;
+            try {
+                await fetch('/api/projects/' + encodeURIComponent(String(projectId)) + '/feedback/mark-read', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'X-CSRF-Token': getCsrfToken() }
+                });
+            } catch (error) {
+                // Read-state is best-effort; never hide feedback over it.
+            }
+        }
+
         function clarityLabel(value) {
             const labels = { 'very_clear': 'Very clear', 'mostly_clear': 'Mostly clear', 'confusing': 'Confusing' };
             return labels[value] || value;
@@ -672,6 +709,9 @@
             }
             html += '</div>';
             html += '<p class="project-name">' + escapeHtml(data.project_title) + '</p>';
+            if (data.is_owner && data.unread_count > 0) {
+                html += '<p class="unread-notice">' + data.unread_count + ' new response' + (data.unread_count !== 1 ? 's' : '') + ' · marked as read</p>';
+            }
             if (data.is_owner && (data.discover_impressions !== null && data.discover_impressions !== undefined)) {
                 const impressions = data.discover_impressions || 0;
                 const views = data.views_count || 0;
@@ -829,6 +869,7 @@
                 const data = await response.json();
                 countResponses(data);
                 renderPage(data);
+                await markFeedbackAsRead(data);
             } catch (error) {
                 content.innerHTML = '<div class="error-state" role="alert"><p>Something went wrong. Please try again.</p><button type="button" class="btn btn-secondary" onclick="loadResults()" style="margin-top:var(--space-3);">Try again</button></div>';
             }

@@ -491,6 +491,16 @@ def test_rate_limit_headers_on_every_rate_limited_endpoint():
             "response_submit": lambda: client.post(
                 "/api/projects/999999/responses", json={"clarity": "very_clear", "would_use": "yes"}),
             "analytics": lambda: client.post("/api/analytics/track?event_name=page_view"),
+            "notification_preferences": lambda: client.put(
+                "/api/notifications/preferences",
+                json={"feedback_emails_enabled": True, "digest_enabled": True},
+            ),
+            "notification_token": lambda: client.get(
+                "/api/notifications/preferences/token", params={"token": "invalid"}
+            ),
+            "feedback_mark_read": lambda: client.post(
+                "/api/projects/999999/feedback/mark-read"
+            ),
         }
         assert set(requests) == set(limiter.RATE_LIMITS)
         for endpoint, send in requests.items():

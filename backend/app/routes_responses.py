@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -10,8 +11,10 @@ from app.auth import get_current_user, get_current_user_optional
 from app.csrf import require_csrf
 from app.rate_limit import rate_limit
 from app.ip_hash import hash_ip as _hash_ip
+from app.notifications import schedule_feedback_notification
 
 router = APIRouter(prefix="/api/projects", tags=["responses"])
+logger = logging.getLogger(__name__)
 
 
 def hash_ip(ip: str) -> str:
@@ -114,6 +117,20 @@ def create_response(
 
     db.commit()
     db.refresh(response)
+
+    # The response is already durable. Scheduling uses its own session and
+    # swallows every failure, so notification work can never turn a successful
+    # 201 into an error for the reviewer. The extra guard here is deliberate
+    # defense-in-depth at the API boundary.
+    try:
+        schedule_feedback_notification(
+            response_id=response.id,
+            project_id=project.id,
+            owner_id=project.owner_id,
+            created_at=response.created_at,
+        )
+    except Exception:
+        logger.exception("feedback notification scheduling failed at route boundary")
 
     return response
 

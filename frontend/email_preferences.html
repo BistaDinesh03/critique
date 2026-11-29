@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#1e293b" media="(prefers-color-scheme: dark)">
+    <meta name="color-scheme" content="light dark">
+    <title>Email preferences — Critique</title>
+    <meta name="description" content="Choose whether Critique emails you when your projects receive feedback.">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <link rel="alternate" type="application/rss+xml" title="Critique - new projects" href="/feed.xml">
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="apple-touch-icon" href="/static/logo.png">
+    <link rel="mask-icon" href="/static/favicon.svg" color="#2563eb">
+    <script>
+        try {
+            var savedTheme = localStorage.getItem('critique-theme');
+            if (savedTheme === 'dark' || savedTheme === 'light') {
+                document.documentElement.setAttribute('data-theme', savedTheme);
+            }
+        } catch (e) {}
+    </script>
+    <link rel="stylesheet" href="/static/shared.css">
+    <style>
+        .preferences-wrap {
+            max-width: 680px;
+            margin: 0 auto;
+            padding: var(--space-6) var(--space-4);
+        }
+        .preferences-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: var(--space-6);
+            box-shadow: var(--shadow-sm);
+        }
+        .preferences-card h1 {
+            margin: 0 0 var(--space-2);
+            font-size: var(--text-2xl);
+            letter-spacing: -0.01em;
+        }
+        .preferences-lead {
+            margin: 0 0 var(--space-5);
+            color: var(--text-secondary);
+            line-height: 1.6;
+        }
+        .preference-row {
+            display: flex;
+            gap: var(--space-3);
+            align-items: flex-start;
+            padding: var(--space-4) 0;
+            border-top: 1px solid var(--border);
+        }
+        .preference-row input {
+            margin-top: 4px;
+            width: 18px;
+            height: 18px;
+            accent-color: var(--accent);
+        }
+        .preference-row label {
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .preference-row p {
+            margin: var(--space-1) 0 0;
+            color: var(--text-secondary);
+            font-size: var(--text-sm);
+            line-height: 1.5;
+        }
+        .preference-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--space-3);
+            margin-top: var(--space-5);
+        }
+        .preference-note {
+            margin-top: var(--space-5);
+            padding: var(--space-4);
+            border-radius: var(--radius-md);
+            background: var(--surface-muted);
+            color: var(--text-secondary);
+            font-size: var(--text-sm);
+            line-height: 1.5;
+        }
+        .preference-status {
+            min-height: 1.5em;
+            margin-top: var(--space-3);
+            color: var(--text-secondary);
+        }
+        @media (max-width: 520px) {
+            .preferences-card { padding: var(--space-4); }
+            .preference-actions .btn { width: 100%; justify-content: center; }
+        }
+    </style>
+</head>
+<body>
+    <header class="navbar">
+        <div class="nav-container">
+            <a href="/" class="brand" aria-label="Critique home">
+                <img src="/static/logo.svg" alt="" width="28" height="28">
+                <span>Critique</span>
+            </a>
+            <nav class="nav-links" aria-label="Main navigation">
+                <a href="/discover">Discover</a>
+                <a href="/my-projects">My Projects</a>
+                <button id="login-btn" class="btn btn-ghost" type="button" onclick="location.href='/auth/login?return_to=/email-preferences'">Sign in</button>
+                <button id="logout-btn" class="btn btn-ghost" type="button" style="display:none;">Sign out</button>
+            </nav>
+        </div>
+    </header>
+
+    <main id="main-content">
+        <div class="preferences-wrap">
+            <section class="preferences-card" aria-labelledby="preferences-title">
+                <h1 id="preferences-title">Email preferences</h1>
+                <p class="preferences-lead">Critique emails you when a project you submitted receives feedback. These emails never include what people wrote or who wrote it.</p>
+
+                <div id="preferences-status" class="preference-status" role="status" aria-live="polite">Loading preferences…</div>
+
+                <form id="preferences-form" hidden>
+                    <div class="preference-row">
+                        <input type="checkbox" id="feedback-emails-enabled" name="feedback_emails_enabled">
+                        <div>
+                            <label for="feedback-emails-enabled">Email me when my projects get feedback</label>
+                            <p>One email for the first response, then a digest about once a day.</p>
+                        </div>
+                    </div>
+                    <div class="preference-row">
+                        <input type="checkbox" id="digest-enabled" name="digest_enabled">
+                        <div>
+                            <label for="digest-enabled">Include later feedback in a daily digest</label>
+                            <p>Turn this off to only receive the first-response email. Feedback is always available on your results page.</p>
+                        </div>
+                    </div>
+                    <div class="preference-actions">
+                        <button type="submit" class="btn btn-primary">Save preferences</button>
+                        <a href="/my-projects" class="btn btn-secondary">Back to My Projects</a>
+                    </div>
+                </form>
+
+                <div id="preferences-error" class="preference-note" hidden role="alert"></div>
+                <p class="preference-note">Critique sends product notifications only. No marketing, no feedback text, no reviewer identities. Turning notifications off takes effect immediately for queued emails.</p>
+            </section>
+        </div>
+    </main>
+
+    <script src="/static/ui.js"></script>
+    <script src="/static/analytics_events.js"></script>
+    <script src="/static/analytics.js"></script>
+    <script>
+        function getCsrfToken() {
+            var cookies = document.cookie.split(';');
+            for (var i = 0; i < cookies.length; i++) {
+                var parts = cookies[i].trim().split('=');
+                if (parts[0] === 'critique_csrf') return decodeURIComponent(parts[1]);
+            }
+            return '';
+        }
+
+        var token = new URLSearchParams(window.location.search).get('token') || '';
+        var statusEl = document.getElementById('preferences-status');
+        var form = document.getElementById('preferences-form');
+        var errorEl = document.getElementById('preferences-error');
+        var feedbackToggle = document.getElementById('feedback-emails-enabled');
+        var digestToggle = document.getElementById('digest-enabled');
+
+        function showError(message) {
+            statusEl.textContent = '';
+            errorEl.textContent = message;
+            errorEl.hidden = false;
+            form.hidden = true;
+        }
+
+        function applyPreferences(prefs) {
+            feedbackToggle.checked = !!prefs.feedback_emails_enabled;
+            digestToggle.checked = !!prefs.digest_enabled;
+            digestToggle.disabled = !feedbackToggle.checked;
+            statusEl.textContent = prefs.has_usable_email
+                ? 'Your preferences are up to date.'
+                : 'Your account has no usable email address, so feedback emails are not available. You can still read all feedback on your results page.';
+            errorEl.hidden = true;
+            form.hidden = false;
+        }
+
+        feedbackToggle.addEventListener('change', function () {
+            digestToggle.disabled = !feedbackToggle.checked;
+        });
+
+        async function loadPreferences() {
+            try {
+                var url = token
+                    ? '/api/notifications/preferences/token?token=' + encodeURIComponent(token)
+                    : '/api/notifications/preferences';
+                var response = await fetch(url, { credentials: 'same-origin' });
+                if (response.status === 401) {
+                    showError('Sign in to manage your email preferences, or use the private link from a feedback email.');
+                    return;
+                }
+                if (response.status === 410) {
+                    showError('This preference link has expired. Sign in to create a new one, or wait for a newer feedback email.');
+                    return;
+                }
+                if (response.status === 404) {
+                    showError('This preference link is invalid. Use the link from your most recent feedback email.');
+                    return;
+                }
+                if (!response.ok) throw new Error('load failed');
+                applyPreferences(await response.json());
+            } catch (error) {
+                showError('Could not load your preferences. Check your connection and try again.');
+            }
+        }
+
+        form.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            var button = form.querySelector('button[type="submit"]');
+            button.disabled = true;
+            statusEl.textContent = 'Saving…';
+            var payload = {
+                feedback_emails_enabled: feedbackToggle.checked,
+                digest_enabled: feedbackToggle.checked && digestToggle.checked
+            };
+            try {
+                var response;
+                if (token) {
+                    payload.token = token;
+                    response = await fetch('/api/notifications/preferences/token', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                } else {
+                    response = await fetch('/api/notifications/preferences', {
+                        method: 'PUT',
+                        credentials: 'same-origin',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-Token': getCsrfToken()
+                        },
+                        body: JSON.stringify(payload)
+                    });
+                }
+                if (response.status === 401) {
+                    showError('Your session expired. Sign in to save your preferences.');
+                    return;
+                }
+                if (response.status === 410 || response.status === 404) {
+                    showError('This preference link is no longer valid. Use the link from your most recent feedback email.');
+                    return;
+                }
+                if (!response.ok) throw new Error('save failed');
+                var saved = await response.json();
+                if (saved.token) {
+                    token = saved.token;
+                    history.replaceState(null, '', '/email-preferences?token=' + encodeURIComponent(token));
+                }
+                applyPreferences(saved);
+                if (typeof CritiqueUI !== 'undefined' && CritiqueUI.showToast) {
+                    CritiqueUI.showToast('Preferences saved', 'success');
+                }
+            } catch (error) {
+                showError('Could not save your preferences. Please try again.');
+            } finally {
+                button.disabled = false;
+            }
+        });
+
+        loadPreferences();
+        trackPageView();
+    </script>
+</body>
+</html>
