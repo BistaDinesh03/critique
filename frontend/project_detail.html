@@ -55,7 +55,29 @@
             text-decoration: none;
         }
 
-        .project-screenshot { width: 100%; border-radius: var(--radius-lg); margin-bottom: var(--space-4); object-fit: cover; max-height: 300px; }
+        .project-context {
+            margin-bottom: var(--space-5);
+        }
+
+        .project-screenshot {
+            display: block;
+            width: 100%;
+            max-width: 100%;
+            height: auto;
+            max-height: 360px;
+            object-fit: contain;
+            border-radius: var(--radius-lg);
+            margin-bottom: var(--space-2);
+            background: var(--surface-muted);
+        }
+
+        .project-screenshot-link {
+            font-size: var(--text-sm);
+        }
+
+        .project-screenshot-fallback {
+            margin-bottom: var(--space-2);
+        }
 
         .project-header {
             margin-bottom: var(--space-5);
@@ -557,6 +579,7 @@
 
         let feedbackStartTracked = false;
         let feedbackFormViewedTracked = false;
+        let submitInFlight = false;
         let serverHasResponded = false;
         let currentProjectId = projectId;
 
@@ -689,6 +712,19 @@
             // visitor, so the answer is given with the context in view.
             if (p.description) { html += '<p class="project-summary">' + escapeHtml(p.description) + '</p>'; }
             if (p.url) { html += '<p class="project-link"><a href="' + escapeHtml(p.url) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary visit-project-btn">Visit project \u2192</a></p>'; }
+            // Show what is being reviewed before asking for a judgment. The
+            // image is shown in full, with a link to the original for detail.
+            html += '<div class="project-context"><div class="eyebrow">About this project</div>';
+            if (p.image_url) {
+                const projectTitle = p.title || 'project';
+                const escapedTitle = escapeHtml(projectTitle);
+                const escapedImage = escapeHtml(p.image_url);
+                html += '<img class="project-screenshot" src="' + escapedImage + '" alt="Screenshot of ' + escapedTitle + '" loading="lazy" onerror="this.style.display=\'none\'">';
+                html += '<a class="project-screenshot-link" href="' + escapedImage + '" target="_blank" rel="noopener noreferrer">View full image \u2197</a>';
+            } else {
+                html += '<p class="form-helper project-screenshot-fallback">No screenshot was provided by the maker.</p>';
+            }
+            html += '</div>';
             if (q) {
                 html += '<div class="question-block"><div class="question-label">The Maker\'s Question</div><div class="question-text">' + escapeHtml(q.text) + '</div></div>';
                 if (data.is_owner) {
@@ -706,7 +742,7 @@
                         // Three short, numbered steps: the form reads as a task
                         // with an end rather than an open-ended questionnaire.
                         html += '<div class="response-form-card"><form id="response-form">';
-                        html += '<div class="feedback-progress-indicator" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="3" aria-label="Feedback progress"><div class="progress-track" style="height:4px;background:var(--border);border-radius:2px;overflow:hidden;margin-bottom:var(--space-2);"><div class="progress-fill" id="progress-fill" style="width:0%;height:100%;background:var(--accent);transition:width 0.2s ease;"></div></div><div class="progress-label" id="progress-label" style="font-size:var(--text-xs);color:var(--text-secondary);margin-bottom:var(--space-4);">Step 0 of 3 completed</div></div>';
+                        html += '<div class="feedback-progress-indicator" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="2" aria-valuetext="0 of 2 required questions answered" aria-describedby="progress-label" aria-label="Feedback progress"><div class="progress-track" style="height:4px;background:var(--border);border-radius:2px;overflow:hidden;margin-bottom:var(--space-2);"><div class="progress-fill" id="progress-fill" style="width:0%;height:100%;background:var(--accent);transition:width 0.2s ease;"></div></div><div class="progress-label" id="progress-label" style="font-size:var(--text-xs);color:var(--text-secondary);margin-bottom:var(--space-4);">0 of 2 required questions answered</div></div>';
                         html += '<fieldset class="form-section"><legend>1. How clear is it?</legend><div class="radio-cards">';
                         html += '<label class="radio-card"><input type="radio" id="c1" name="clarity" value="very_clear" required><span class="radio-card-label"><span class="radio-card-title">Very clear</span><span class="radio-card-desc">I understood the project quickly.</span></span></label>';
                         html += '<label class="radio-card"><input type="radio" id="c2" name="clarity" value="mostly_clear"><span class="radio-card-label"><span class="radio-card-title">Mostly clear</span><span class="radio-card-desc">I understood it, but needed some explanation.</span></span></label>';
@@ -717,18 +753,11 @@
                         html += '<label class="radio-card"><input type="radio" id="u2" name="would_use" value="maybe"><span class="radio-card-label"><span class="radio-card-title">Maybe</span><span class="radio-card-desc">I might use this in some cases.</span></span></label>';
                         html += '<label class="radio-card"><input type="radio" id="u3" name="would_use" value="no"><span class="radio-card-label"><span class="radio-card-title">No</span><span class="radio-card-desc">I would not use this.</span></span></label>';
                         html += '</div></fieldset>';
-                        html += '<div class="form-section"><h3 id="suggestion-heading"><span id="suggestion-heading-text">3. What would you change?</span> <span style="font-weight:400;color:var(--text-muted);">(optional)</span></h3><p id="suggestion-followup-hint" class="form-helper" aria-live="polite" hidden style="margin-top:0;margin-bottom:var(--space-2);white-space:pre-line;"></p><textarea class="form-textarea" id="suggestion" maxlength="2000" placeholder="Your honest feedback..." aria-labelledby="suggestion-heading" aria-describedby="suggestion-followup-hint" aria-keyshortcuts="Control+Enter Meta+Enter"></textarea><p class="form-helper" style="font-size:var(--text-xs);color:var(--text-muted);margin-top:var(--space-1);">Press <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to submit</p><div id="suggestion-char-count" style="font-size:12px;color:var(--text-muted);text-align:right;margin-top:4px;">0 / 2000</div></div>';
+                        html += '<div class="form-section"><h3 id="suggestion-heading"><span id="suggestion-heading-text">3. What would you change?</span> <span style="font-weight:400;color:var(--text-muted);">(optional)</span></h3><p id="suggestion-privacy-note" class="form-helper" style="margin-top:0;margin-bottom:var(--space-2);">Your written feedback is shared privately with the maker. Other visitors see your ratings only, not your name or written feedback.</p><p id="suggestion-followup-hint" class="form-helper" aria-live="polite" hidden style="margin-top:0;margin-bottom:var(--space-2);white-space:pre-line;"></p><textarea class="form-textarea" id="suggestion" maxlength="2000" placeholder="Your honest feedback..." aria-labelledby="suggestion-heading" aria-describedby="suggestion-privacy-note suggestion-followup-hint" aria-keyshortcuts="Control+Enter Meta+Enter"></textarea><p class="form-helper" style="font-size:var(--text-xs);color:var(--text-muted);margin-top:var(--space-1);">Press <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to submit</p><div id="suggestion-char-count" style="font-size:12px;color:var(--text-muted);text-align:right;margin-top:4px;">0 / 2000</div></div>';
                         html += '<button type="submit" class="btn btn-primary" id="submit-btn" style="width:100%;" aria-keyshortcuts="Control+Enter Meta+Enter">Submit feedback</button>';
                         html += '<div class="message" id="message" role="alert" aria-live="polite"></div></form></div>';
                     }
                 }
-                var details = '';
-                if (p.image_url) {
-                    const projectTitle = p.title || 'project';
-                    const altText = 'Screenshot of ' + escapeHtml(projectTitle);
-                    details += '<img class="project-screenshot" src="' + escapeHtml(p.image_url) + '" alt="' + altText + '" loading="lazy" onerror="this.style.display=\'none\'">';
-                }
-                if (details) { html += '<div class="eyebrow">About this project</div><div class="project-header" style="margin-top: var(--space-5);">' + details + '</div>'; }
                 if (Array.isArray(responses)) {
                     html += '<div id="responses-section" aria-live="polite" aria-busy="false">' + responsesHtml(responses) + '</div>';
                 } else {
@@ -817,15 +846,16 @@
             if (!indicator || !fill || !label) return;
             var clarity = document.querySelector('input[name="clarity"]:checked');
             var wouldUse = document.querySelector('input[name="would_use"]:checked');
-            var suggestion = document.getElementById('suggestion');
+            var totalRequired = 2;
             var completed = 0;
             if (clarity) completed++;
             if (wouldUse) completed++;
-            if (suggestion && suggestion.value && suggestion.value.trim().length > 0) completed++;
-            var pct = Math.round((completed / 3) * 100);
+            var pct = Math.round((completed / totalRequired) * 100);
+            indicator.setAttribute('aria-valuemax', String(totalRequired));
             indicator.setAttribute('aria-valuenow', String(completed));
+            indicator.setAttribute('aria-valuetext', completed + ' of ' + totalRequired + ' required questions answered');
             fill.style.width = pct + '%';
-            label.textContent = 'Step ' + completed + ' of 3 completed';
+            label.textContent = completed + ' of ' + totalRequired + ' required questions answered';
         }
 
         // Keep the suggestion character count aligned with the textarea for both
@@ -1250,10 +1280,52 @@
                 }
             } catch (e) {}
         }
+        // Map a failed submission to copy the visitor can act on. Backend
+        // ``detail`` strings are technical ("Internal server error") and a 422
+        // detail is a list of field errors, so they are never rendered raw.
+        function submitFailureMessage(status, waitSeconds) {
+            if (status === 404) return 'This project is no longer accepting feedback.';
+            if (status === 422) return 'Please check your answers and try again.';
+            if (status === 429) {
+                var wait = waitSeconds ? ' Try again in about ' + waitSeconds + ' seconds.' : ' Please wait a minute and try again.';
+                return 'You have submitted several responses recently.' + wait;
+            }
+            if (status >= 500) return 'Something went wrong on our side. Your answers are saved — please try again in a moment.';
+            return 'We could not send your feedback. Your answers are saved — please try again.';
+        }
+
+        function retryAfterSeconds(response) {
+            try {
+                if (!response.headers || typeof response.headers.get !== 'function') return null;
+                var seconds = parseInt(response.headers.get('Retry-After'), 10);
+                return isNaN(seconds) || seconds <= 0 ? null : seconds;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        // A 403 means the server rejected the request before doing any work, so
+        // one retry with a freshly issued token cannot duplicate feedback. It
+        // recovers the case where the CSRF cookie changed between reading it
+        // and sending the request (for example, a sign-in in another tab).
+        async function refreshCsrfToken() {
+            try {
+                var res = await fetch('/auth/csrf-token', { credentials: 'same-origin' });
+                if (!res.ok) return null;
+                var data = await res.json();
+                return (data && data.csrf_token) || null;
+            } catch (e) {
+                return null;
+            }
+        }
+
         async function handleSubmit(e) {
             e.preventDefault();
             const msg = document.getElementById('message');
             const btn = document.getElementById('submit-btn');
+            // A programmatic requestSubmit (the post-sign-in resume) must not
+            // race a manual submit into two POSTs for the same answer.
+            if (submitInFlight) return;
             msg.className = 'alert';
             msg.textContent = '';
 
@@ -1274,6 +1346,7 @@
                 return;
             }
 
+            submitInFlight = true;
             btn.disabled = true;
             btn.textContent = 'Submitting feedback\u2026';
             btn.setAttribute('aria-busy', 'true');
@@ -1283,16 +1356,14 @@
             let finished = false;
             let gated = false;
 
-            const csrfToken = getCsrfToken();
             const payload = {
                 clarity: document.querySelector('input[name="clarity"]:checked').value,
                 would_use: document.querySelector('input[name="would_use"]:checked').value,
                 suggestion: document.getElementById('suggestion').value.trim() || null,
             };
 
-            window.CritiqueAnalytics.trackEvent('feedback_submit_attempt', projectId);
-            try {
-                const response = await fetch('/api/projects/' + projectId + '/responses', {
+            async function sendFeedback(csrfToken) {
+                return fetch('/api/projects/' + projectId + '/responses', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -1300,11 +1371,26 @@
                     },
                     body: JSON.stringify(payload),
                 });
-                let data = {};
+            }
+
+            async function readJson(response) {
                 try {
-                    data = await response.json();
+                    return await response.json();
                 } catch (jsonError) {
-                    data = {};
+                    return {};
+                }
+            }
+
+            window.CritiqueAnalytics.trackEvent('feedback_submit_attempt', projectId);
+            try {
+                let response = await sendFeedback(getCsrfToken());
+                let data = await readJson(response);
+                if (response.status === 403) {
+                    const freshToken = await refreshCsrfToken();
+                    if (freshToken) {
+                        response = await sendFeedback(freshToken);
+                        data = await readJson(response);
+                    }
                 }
                 if (response.ok) {
                     window.CritiqueAnalytics.trackEvent('feedback_submit', projectId);
@@ -1321,11 +1407,10 @@
                     if (doneBtn) doneBtn.style.display = 'none';
                     showFeedbackSuccessNextStep(msg);
                 } else if (response.status === 401) {
-                    // The designed sign-in gate, not a failed submission: the
-                    // draft is kept for after login and login_prompt_shown
-                    // already records that the gate appeared. Reporting this as
-                    // feedback_submit_error buried every real failure under the
-                    // far larger number of anonymous attempts.
+                    // Defensive: the API currently accepts guest feedback, so
+                    // this only fires if a future policy re-introduces the
+                    // sign-in gate. The draft is kept and login_prompt_shown
+                    // records the gate; it is not a submit error.
                     saveFeedbackDraft();
                     gated = true;
                     showInlineLoginPrompt(msg);
@@ -1340,6 +1425,31 @@
                     const doneBtn = document.getElementById('submit-btn');
                     if (doneBtn) doneBtn.style.display = 'none';
                     showAlreadyRespondedState(msg);
+                } else if (response.status === 404) {
+                    // The project or its active question is gone: retrying
+                    // cannot succeed, so close the form calmly.
+                    window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
+                    finished = true;
+                    disableResponseForm();
+                    const doneBtn = document.getElementById('submit-btn');
+                    if (doneBtn) {
+                        doneBtn.textContent = 'Feedback closed';
+                        doneBtn.style.display = 'none';
+                    }
+                    msg.className = 'alert alert-error';
+                    msg.setAttribute('role', 'alert');
+                    msg.textContent = submitFailureMessage(404);
+                } else if (response.status === 429) {
+                    // Throttling, not a bug: keep the answers and tell the
+                    // visitor when they can try again. The button stays usable
+                    // (the server still enforces the limit), so no client timer
+                    // is left running.
+                    window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
+                    saveFeedbackDraft();
+                    const wait = retryAfterSeconds(response) || 60;
+                    msg.className = 'alert alert-error';
+                    msg.setAttribute('role', 'alert');
+                    msg.textContent = submitFailureMessage(429, wait);
                 } else if (response.status === 403) {
                     window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
                     // A stale CSRF/session pair is fixed by refreshing, which
@@ -1354,7 +1464,7 @@
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
                     saveFeedbackDraft();
-                    msg.textContent = data.detail || 'Failed to submit.';
+                    msg.textContent = submitFailureMessage(response.status);
                 }
             } catch (e) {
                 window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
@@ -1364,6 +1474,7 @@
                 saveFeedbackDraft();
                 msg.textContent = 'Network error. Your answers are saved — please try again.';
             } finally {
+                submitInFlight = false;
                 if (!finished && !gated) {
                     btn.disabled = false;
                     btn.textContent = 'Submit feedback';
