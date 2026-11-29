@@ -1,5 +1,6 @@
 """Notification email rendering and sender-separation tests."""
 import asyncio
+import html
 from pathlib import Path
 
 import pytest
@@ -33,41 +34,118 @@ def test_notification_html_escapes_project_title_and_urls():
     assert "&quot;Quoted&quot;" in html
     assert 'onmouseover="' not in html
     assert 'onclick="bad()' not in html
-    assert "3 responses" in html
-    assert "View Feedback" in html
-    assert "Change notification preferences" in html
-    assert "New feedback since your last digest" in html
-    assert "No marketing" in html
+    assert "3 new responses" in html
+    assert "Read your feedback" in html
+    assert "Notification preferences" in html
+    assert "Turn off notifications" in html
+    assert "New responses since your last update." in html
+    assert "No marketing, ever." in html
 
 
-def test_notification_html_mobile_button_preheader_and_contrast():
+def test_notification_html_editorial_structure_and_links():
+    results_url = "https://critique.page/project/4242/results"
+    preferences_url = "https://critique.page/email-preferences?token=fictional"
     html = email_module._render_notification_html(
         project_title="My Japanese Learning App",
         response_count=3,
-        results_url="https://critique.page/project/4242/results",
-        preferences_url="https://critique.page/email-preferences?token=fictional",
+        results_url=results_url,
+        preferences_url=preferences_url,
         kind="first_response",
     )
 
-    # Mobile CTA fills the cell without content-box padding overflow.
-    assert ".critique-button a{display:block!important;width:auto!important;}" in html
+    # Editorial hierarchy.
+    for copy in (
+        "NEW FEEDBACK",
+        "Your project has new responses.",
+        "People have taken a look at your project. See what they thought.",
+        "PROJECT",
+        "My Japanese Learning App",
+        "3 new responses",
+        "Read your feedback",
+        "Your written feedback is private &mdash; only you can read it on your results page.",
+    ):
+        assert copy in html
+
+    # Correct destinations; the same preferences token powers both options.
+    assert f'href="{results_url}"' in html
+    assert html.count(f'href="{preferences_url}"') == 2
+    assert "javascript:" not in html.lower()
+    assert "onclick=" not in html
+
+    # Conservative HTML email: tables, inline styles, one media query.
+    assert html.startswith("<!DOCTYPE html>")
+    assert html.count('role="presentation"') >= 4
+    assert "@media only screen and (max-width:620px)" in html
+    assert 'bgcolor="#2563eb"' in html
+    assert (
+        ".critique-button-inner a{display:block!important;width:auto!important;"
+        "text-align:center!important;}" in html
+    )
     assert ".critique-button a{display:block!important;width:100%!important;}" not in html
+    assert "background:#f6f6f3" in html
+    assert "background:#fbfbf9" in html
 
-    # Privacy-safe hidden preview text; no project title or reviewer content.
-    assert "New feedback is waiting on your results page" in html
-    assert "This email never includes what people wrote." in html
-
-    # Footer text and preference link meet WCAG AA on white (>= 4.5:1).
-    assert "line-height:20px;color:#6b7280;" in html
-    assert "#9ca3af" not in html
-    assert "color:#6b7280;text-decoration:underline;" in html
-
-    # Explicit light-mode intent and iOS text-size control.
+    # Privacy-safe preview text and explicit light-mode intent.
+    assert "Written feedback stays private." in html
+    assert "3 new responses on your project." in html
+    assert "My Japanese Learning App" not in html.split("mso-hide:all;\">")[1].split("</div>")[0]
     assert "color-scheme:light only" in html
     assert "-webkit-text-size-adjust:100%" in html
 
 
-def test_notification_text_has_facts_only_and_singular_plural():
+@pytest.mark.parametrize(
+    "count, kind, expected_headline, expected_count",
+    [
+        (1, "first_response", "Your project has a new response.", "1 new response"),
+        (1, "digest", "One more response since your last update.", "1 new response"),
+        (2, "digest", "New responses since your last update.", "2 new responses"),
+        (0, "first_response", "Nothing new on your project right now.", "No new responses"),
+        (-3, "first_response", "Nothing new on your project right now.", "No new responses"),
+    ],
+)
+def test_notification_copy_singular_plural_and_edges(count, kind, expected_headline, expected_count):
+    html = email_module._render_notification_html(
+        project_title="My project",
+        response_count=count,
+        results_url="https://critique.page/project/7/results",
+        preferences_url="https://critique.page/email-preferences?token=opaque",
+        kind=kind,
+    )
+    text = email_module._render_notification_text(
+        project_title="My project",
+        response_count=count,
+        results_url="https://critique.page/project/7/results",
+        preferences_url="https://critique.page/email-preferences?token=opaque",
+        kind=kind,
+    )
+    assert expected_headline in html
+    assert expected_headline in text
+    assert f"<strong style=\"color:#16181a;font-weight:600;\">{expected_count}</strong>" in html
+    assert expected_count in text
+    assert " new responseses" not in html
+
+
+def test_long_project_title_is_escaped_and_wraps_safely():
+    title = "A " + "very long Japanese vocabulary and kanji " * 6 + "project"
+    rendered = email_module._render_notification_html(
+        project_title=title,
+        response_count=1,
+        results_url="https://critique.page/project/9/results",
+        preferences_url="https://critique.page/email-preferences?token=opaque",
+        kind="first_response",
+    )
+    assert html.escape(title, quote=True) in rendered
+    assert "word-wrap:break-word" in rendered
+    assert title in email_module._render_notification_text(
+        project_title=title,
+        response_count=1,
+        results_url="https://critique.page/project/9/results",
+        preferences_url="https://critique.page/email-preferences?token=opaque",
+        kind="first_response",
+    )
+
+
+def test_notification_text_has_facts_only_privacy_and_singular_plural():
     text = email_module._render_notification_text(
         project_title="My project",
         response_count=1,
@@ -75,20 +153,15 @@ def test_notification_text_has_facts_only_and_singular_plural():
         preferences_url="https://critique.page/email-preferences?token=opaque",
         kind="first_response",
     )
-    assert "My project has 1 response." in text
+    assert "My project\n1 new response" in text
     assert "https://critique.page/project/7/results" in text
-    assert "https://critique.page/email-preferences?token=opaque" in text
-    assert "New feedback for your project" in text
-    assert "never includes what people wrote" in text
-
-    digest_text = email_module._render_notification_text(
-        project_title="My project",
-        response_count=2,
-        results_url="https://critique.page/project/7/results",
-        preferences_url="https://critique.page/email-preferences?token=opaque",
-        kind="digest",
-    )
-    assert "2 responses" in digest_text
+    assert text.count("https://critique.page/email-preferences?token=opaque") == 2
+    assert "Your project has a new response." in text
+    assert "People have taken a look" in text
+    assert "only you can read it on your results page." in text
+    assert "Read your feedback: https://critique.page/project/7/results" in text
+    assert "suggestion" not in text
+    assert "reviewer" not in text
 
 
 def test_send_feedback_notification_uses_dedicated_sender_and_idempotency(monkeypatch):
