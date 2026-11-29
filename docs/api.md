@@ -48,6 +48,9 @@ per-email cooldown described after the table.
 | `project_delete` | 20 requests / 5 min |
 | `response_submit` | 10 requests / 5 min |
 | `analytics` (track) | 60 requests / 60 s |
+| `notification_preferences` | 20 requests / 5 min |
+| `notification_token` | 20 requests / 5 min |
+| `feedback_mark_read` | 60 requests / 5 min |
 
 **Rate-limit headers:** once the limiter has checked a request, its response
 carries three headers so clients can slow down before they hit the limit. That
