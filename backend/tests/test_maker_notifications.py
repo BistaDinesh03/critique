@@ -218,23 +218,26 @@ def test_concurrent_feedback_never_creates_duplicate_first_notification(data, mo
     user, project, question = seed()
     monkeypatch.setattr(notify, "FIRST_NOTIFICATION_DELAY", timedelta(0))
     rows = [response(question) for _ in range(4)]
+    # Capture primitive values before spawning threads. ORM instances are bound
+    # to the fixture session and must not be dereferenced from worker threads.
+    kwargs_list = [
+        dict(
+            response_id=row.id, project_id=project.id, owner_id=user.id,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(
-            lambda row: notify.schedule_feedback_notification(
-                response_id=row.id, project_id=project.id, owner_id=user.id,
-                created_at=row.created_at,
-            ),
-            rows,
+            lambda kwargs: notify.schedule_feedback_notification(**kwargs),
+            kwargs_list,
         ))
     # SQLite can serialize a concurrent writer; retry any isolated lock failure
     # so the assertion checks dedup rather than driver timing.
-    for row, result in zip(rows, results):
+    for kwargs, result in zip(kwargs_list, results):
         if result.get("status") == "error":
-            notify.schedule_feedback_notification(
-                response_id=row.id, project_id=project.id, owner_id=user.id,
-                created_at=row.created_at,
-            )
+            notify.schedule_feedback_notification(**kwargs)
 
     assert len(_rows(db, MakerNotification, project.id)) == 1
     assert len(_rows(db, MakerFeedbackEvent, project.id)) == 4
