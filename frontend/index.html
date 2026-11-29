@@ -1296,6 +1296,9 @@
             overflow-wrap: anywhere;
         }
         #full-preview-content .project-screenshot { width: 100%; border-radius: var(--radius-lg); margin-bottom: var(--space-4); object-fit: cover; max-height: 300px; }
+        #full-preview-content .project-screenshot-link { font-size: var(--text-sm); }
+        #full-preview-content .project-screenshot-fallback { margin: var(--space-2) 0 var(--space-4); }
+        #project-preview .project-screenshot-fallback { margin: 0; padding: var(--space-4) var(--space-4) 0; }
 
         #full-preview-content .project-header {
             margin-bottom: var(--space-5);
@@ -1714,6 +1717,7 @@
                 <h3 style="text-align: center;">Project Preview</h3>
                 <article class="project-card" id="preview" tabindex="0" role="button" aria-label="Open expanded project preview">
                     <img id="preview-image" class="project-screenshot" alt="Project screenshot" hidden>
+                    <p class="form-helper project-screenshot-fallback" id="preview-image-fallback" role="status" hidden>No screenshot available</p>
                     <div class="project-card-body">
                         <div class="eyebrow">Need feedback on</div>
                         <h3 class="project-title" id="preview-title">
@@ -2285,14 +2289,37 @@
             document.getElementById('preview-question').textContent = 'Question: ' + (project.question || 'No question provided');
 
             var previewImage = document.getElementById('preview-image');
+            var previewFallback = document.getElementById('preview-image-fallback');
             var imageUrl = safeHttpsImageUrl(project.image_url);
             if (imageUrl) {
+                previewImage.style.display = '';
                 previewImage.src = imageUrl;
                 previewImage.hidden = false;
+                if (previewFallback) previewFallback.hidden = true;
             } else {
                 previewImage.removeAttribute('src');
                 previewImage.hidden = true;
+                previewImage.style.display = 'none';
+                if (previewFallback) previewFallback.hidden = true;
             }
+        }
+
+        // A screenshot that fails to load is replaced by a plain-text fallback:
+        // the image and its "View full image" link must never stay visible.
+        function showPreviewScreenshotFallback(image) {
+            if (!image) return;
+            image.hidden = true;
+            // `.project-screenshot` sets display:block, which beats [hidden].
+            image.style.display = 'none';
+            var link = document.getElementById('preview-full-image-link');
+            if (link) link.hidden = true;
+            var context = image.parentNode;
+            if (!context || (context.querySelector && context.querySelector('.project-screenshot-fallback'))) return;
+            var fallback = document.createElement('p');
+            fallback.className = 'form-helper project-screenshot-fallback';
+            fallback.setAttribute('role', 'status');
+            fallback.textContent = 'No screenshot available';
+            context.appendChild(fallback);
         }
 
         function fullPreview() {
@@ -2325,17 +2352,30 @@
                 html += '<div class="project-header" style="margin-top: var(--space-5);">';
                 html += '<img id="preview-full-image" class="project-screenshot" src="' + escapeHtml(imageUrl) + '" alt="Screenshot of ' + escapeHtml(project.title || 'project') + '" loading="lazy">';
                 html += '</div>';
+                html += '<a id="preview-full-image-link" class="project-screenshot-link" href="' + escapeHtml(imageUrl) + '" target="_blank" rel="noopener noreferrer">View full image \u2197</a>';
             }
 
             var content = document.getElementById('full-preview-content');
             content.innerHTML = html;
             var renderedImage = content.querySelector ? content.querySelector('#preview-full-image') : null;
             if (renderedImage && renderedImage.addEventListener) {
-                renderedImage.addEventListener('error', function () { renderedImage.hidden = true; });
+                renderedImage.addEventListener('error', function () { showPreviewScreenshotFallback(renderedImage); });
+                if (renderedImage.complete && renderedImage.naturalWidth === 0) {
+                    showPreviewScreenshotFallback(renderedImage);
+                }
             }
         }
 
         var preview = document.getElementById('preview-btn');
+        var previewImageEl = document.getElementById('preview-image');
+        var previewImageFallback = document.getElementById('preview-image-fallback');
+        if (previewImageEl) {
+            previewImageEl.addEventListener('error', function () {
+                previewImageEl.hidden = true;
+                previewImageEl.style.display = 'none';
+                if (previewImageFallback) previewImageFallback.hidden = false;
+            });
+        }
         var closePreview = document.getElementById('close-preview');
         var previewArea = document.getElementById('project-preview');
         var previewCard = document.getElementById('preview');
