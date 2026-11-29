@@ -299,6 +299,39 @@ def _safe_subject_text(value: str, limit: int = 80) -> str:
     return collapsed[:limit]
 
 
+_FONT = (
+    "font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,"
+    "Helvetica,Arial,sans-serif;"
+)
+
+
+def _notification_copy(*, response_count: int, kind: str) -> tuple[str, str, str, str]:
+    """Return the editorial copy tuple: label, headline, supporting, count."""
+    count = max(0, int(response_count))
+    if count == 0:
+        count_label = "No new responses"
+        label = "FEEDBACK UPDATE"
+        headline = "Nothing new on your project right now."
+    else:
+        count_label = "1 new response" if count == 1 else f"{count} new responses"
+        if kind == "digest":
+            label = "FEEDBACK DIGEST"
+            headline = (
+                "One more response since your last update."
+                if count == 1
+                else "New responses since your last update."
+            )
+        else:
+            label = "NEW FEEDBACK"
+            headline = (
+                "Your project has a new response."
+                if count == 1
+                else "Your project has new responses."
+            )
+    supporting = "People have taken a look at your project. See what they thought."
+    return label, headline, supporting, count_label
+
+
 def _render_notification_html(
     *,
     project_title: str,
@@ -307,20 +340,31 @@ def _render_notification_html(
     preferences_url: str,
     kind: str,
 ) -> str:
-    """Render a clean, responsive feedback notification.
+    """Render the editorial feedback notification.
 
-    Only the project title and count are interpolated. The title is escaped
-    for both text and attribute contexts. No reviewer data or written feedback
-    is ever passed to this function.
+    Only the project title and URLs are interpolated, and all are escaped for
+    text and attribute contexts. No reviewer data or written feedback is ever
+    passed to this function. The markup stays table-based with inline styles
+    so it degrades safely in Gmail, Outlook and Apple Mail.
     """
     safe_title = html.escape(project_title, quote=True)
     safe_results = html.escape(results_url, quote=True)
     safe_preferences = html.escape(preferences_url, quote=True)
-    headline = "New feedback for your project" if kind == "first_response" else "New feedback since your last digest"
-    count_label = "1 response" if response_count == 1 else f"{response_count} responses"
+    label, headline, supporting, count_label = _notification_copy(
+        response_count=response_count, kind=kind
+    )
+    safe_label = html.escape(label, quote=True)
+    safe_headline = html.escape(headline, quote=True)
+    safe_supporting = html.escape(supporting, quote=True)
+    safe_count = html.escape(count_label, quote=True)
+    safe_preheader = html.escape(
+        f"{count_label} on your project. Written feedback stays private.", quote=True
+    )
     base = _app_base_url()
     logo_src = html.escape(f"{base}/static/logo.png" if base else "/static/logo.png", quote=True)
+    brand_href = html.escape(base or "#", quote=True)
     footer_text = html.escape(_app_display_host())
+    font = _FONT
 
     return (
         '<!DOCTYPE html>'
@@ -332,63 +376,101 @@ def _render_notification_html(
         '<style>'
         '@media only screen and (max-width:620px){'
         '.critique-card{width:100%!important;border-radius:0!important;}'
-        '.critique-pad{padding:24px 20px!important;}'
-        '.critique-button a{display:block!important;width:auto!important;}'
+        '.critique-head{padding:24px 24px 18px 24px!important;}'
+        '.critique-pad{padding:28px 24px 4px 24px!important;}'
+        '.critique-foot{padding:22px 24px 26px 24px!important;}'
+        '.critique-title{font-size:23px!important;line-height:31px!important;}'
+        '.critique-rule{padding:0 24px!important;}'
+        '.critique-button-inner{width:100%!important;}'
+        '.critique-button-inner a{display:block!important;width:auto!important;'
+        'text-align:center!important;}'
         '}'
         '</style>'
         '</head>'
-        '<body style="margin:0;padding:0;background:#f5f5f7;'
+        '<body style="margin:0;padding:0;background:#f6f6f3;'
         '-webkit-text-size-adjust:100%;color-scheme:light only;">'
-        '<div style="display:none;max-height:0;overflow:hidden;'
-        'font-size:1px;color:#f5f5f7;line-height:1px;">'
-        'New feedback is waiting on your results page. This email never includes what people wrote.'
-        '</div>'
+        '<div style="display:none;max-height:0;overflow:hidden;font-size:1px;'
+        'color:#f6f6f3;line-height:1px;mso-hide:all;">' + safe_preheader + '</div>'
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
-        'style="background:#f5f5f7;padding:32px 12px;">'
+        'style="background:#f6f6f3;padding:28px 16px;">'
         '<tr><td align="center">'
-        '<table role="presentation" class="critique-card" width="600" cellpadding="0" cellspacing="0" '
-        'border="0" style="max-width:600px;width:100%;background:#ffffff;border:1px solid #e5e7eb;'
-        'border-radius:12px;overflow:hidden;">'
-        '<tr><td bgcolor="#2563eb" style="background:#2563eb;padding:18px 32px;">'
+        '<table role="presentation" class="critique-card" width="600" cellpadding="0" '
+        'cellspacing="0" border="0" style="max-width:600px;width:100%;background:#ffffff;'
+        'border:1px solid #ecece8;border-radius:10px;overflow:hidden;">'
+
+        # Brand header: light, left aligned, deliberately low visual weight.
+        '<tr><td class="critique-head" style="padding:28px 40px 22px 40px;">'
         '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
-        '<td style="vertical-align:middle;padding-right:12px;">'
-        '<img src="' + logo_src + '" alt="Critique" width="28" height="28" '
-        'style="display:block;border:0;outline:none;text-decoration:none;">'
-        '</td><td style="vertical-align:middle;color:#ffffff;font-family:-apple-system,'
-        'BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:18px;'
-        'font-weight:700;letter-spacing:-0.01em;">Critique</td></tr></table>'
+        '<td style="vertical-align:middle;padding-right:11px;">'
+        '<img src="' + logo_src + '" alt="" width="30" height="30" '
+        'style="display:block;border:0;text-decoration:none;">'
+        '</td><td style="vertical-align:middle;' + font + 'font-size:17px;'
+        'font-weight:600;letter-spacing:-0.01em;color:#16181a;">Critique</td>'
+        '</tr></table>'
         '</td></tr>'
-        '<tr><td class="critique-pad" style="padding:32px 32px 8px 32px;font-family:-apple-system,'
-        'BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#111827;">'
-        '<h1 style="margin:0 0 12px 0;font-size:22px;line-height:30px;font-weight:700;'
-        'letter-spacing:-0.01em;">' + html.escape(headline, quote=True) + '</h1>'
-        '<p style="margin:0 0 8px 0;font-size:16px;line-height:24px;color:#374151;">'
-        '<strong>' + safe_title + '</strong> has ' + html.escape(count_label, quote=True) + '.'
-        '</p>'
-        '<p style="margin:0 0 28px 0;font-size:14px;line-height:22px;color:#6b7280;">'
-        'Sign in to read the private feedback on your results page. This email never includes '
-        'what people wrote.'
-        '</p>'
-        '<table role="presentation" class="critique-button" width="100%" cellpadding="0" '
-        'cellspacing="0" border="0"><tr><td bgcolor="#2563eb" align="center" '
-        'style="background:#2563eb;border-radius:8px;">'
-        '<a href="' + safe_results + '" style="display:inline-block;padding:14px 24px;'
-        'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;'
-        'font-size:16px;font-weight:600;color:#ffffff;text-decoration:none;">'
-        'View Feedback</a>'
+        '<tr><td class="critique-rule" style="padding:0 40px;">'
+        '<div style="height:1px;background:#eeeeec;line-height:1px;font-size:1px;">'
+        '&nbsp;</div>'
+        '</td></tr>'
+
+        # Editorial body: label, headline, supporting line, then project facts.
+        '<tr><td class="critique-pad" style="padding:36px 40px 4px 40px;' + font + '">'
+        '<p style="margin:0 0 14px 0;font-size:11px;line-height:16px;font-weight:700;'
+        'letter-spacing:1.6px;color:#166534;">'
+        '<span style="color:#56e83f;font-size:12px;line-height:16px;">&#9679;</span>'
+        '&nbsp;&nbsp;' + safe_label + '</p>'
+        '<h1 class="critique-title" style="margin:0 0 12px 0;font-size:28px;'
+        'line-height:36px;font-weight:600;letter-spacing:-0.02em;color:#111111;">'
+        + safe_headline + '</h1>'
+        '<p style="margin:0 0 30px 0;font-size:16px;line-height:26px;color:#555555;">'
+        + safe_supporting + '</p>'
+        '<p style="margin:0 0 6px 0;font-size:10px;line-height:14px;font-weight:700;'
+        'letter-spacing:1.5px;color:#6b6b66;">PROJECT</p>'
+        '<p style="margin:0 0 8px 0;font-size:19px;line-height:27px;font-weight:600;'
+        'letter-spacing:-0.01em;color:#16181a;word-wrap:break-word;">'
+        + safe_title + '</p>'
+        '<p style="margin:0 0 30px 0;font-size:15px;line-height:23px;color:#555555;">'
+        '<strong style="color:#16181a;font-weight:600;">' + safe_count + '</strong></p>'
+
+        # Primary action: brand blue used once, sized for a comfortable tap.
+        '<table role="presentation" class="critique-button" width="100%" '
+        'cellpadding="0" cellspacing="0" border="0"><tr><td align="center">'
+        '<table role="presentation" class="critique-button-inner" cellpadding="0" '
+        'cellspacing="0" border="0"><tr>'
+        '<td bgcolor="#2563eb" style="background:#2563eb;border-radius:6px;">'
+        '<a href="' + safe_results + '" style="display:inline-block;padding:15px 28px;' + font +
+        'font-size:15px;font-weight:600;line-height:20px;color:#ffffff;'
+        'text-decoration:none;">Read your feedback</a>'
         '</td></tr></table>'
+        '</td></tr></table>'
+        '<p style="margin:16px 0 0 0;font-size:13px;line-height:20px;color:#6b6b66;">'
+        'Your written feedback is private &mdash; only you can read it on your results page.'
+        '</p>'
         '</td></tr>'
-        '<tr><td style="padding:24px 32px;">'
-        '<div style="height:1px;background:#e5e7eb;line-height:1px;font-size:1px;">&nbsp;</div>'
+
+        # Quiet, separated footer with preferences and opt-out on the same token URL.
+        '<tr><td class="critique-rule" style="padding:0 40px;">'
+        '<div style="height:1px;background:#eeeeec;line-height:1px;font-size:1px;">'
+        '&nbsp;</div>'
         '</td></tr>'
-        '<tr><td style="padding:0 32px 28px 32px;font-family:-apple-system,BlinkMacSystemFont,'
-        'Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#6b7280;">'
-        'You receive this email because feedback notifications are on for your Critique account. '
-        'No marketing, ever. '
-        '<a href="' + safe_preferences + '" style="color:#6b7280;text-decoration:underline;">'
-        'Change notification preferences</a>.'
-        '<br><br>Critique &middot; <a href="' + html.escape(base or "#", quote=True) + '" '
-        'style="color:#6b7280;text-decoration:underline;">' + footer_text + '</a>'
+        '<tr><td class="critique-foot" bgcolor="#fbfbf9" '
+        'style="background:#fbfbf9;padding:24px 40px 28px 40px;' + font + '">'
+        '<p style="margin:0 0 10px 0;font-size:13px;line-height:20px;color:#6b6b66;">'
+        'You received this because feedback notifications are on for your Critique account. '
+        'No marketing, ever.</p>'
+        '<p style="margin:0;font-size:13px;line-height:20px;color:#6b6b66;">'
+        '<a href="' + safe_preferences + '" style="color:#6b6b66;text-decoration:underline;">'
+        'Notification preferences</a>'
+        '&nbsp;&nbsp;&middot;&nbsp;&nbsp;'
+        '<a href="' + safe_preferences + '" style="color:#6b6b66;text-decoration:underline;">'
+        'Turn off notifications</a>'
+        '</p>'
+        '<p style="margin:18px 0 0 0;font-size:12px;line-height:18px;color:#6b6b66;">'
+        '<img src="' + logo_src + '" alt="" width="14" height="14" '
+        'style="display:inline-block;vertical-align:middle;border:0;text-decoration:none;">'
+        '&nbsp;<a href="' + brand_href + '" '
+        'style="color:#6b6b66;text-decoration:none;">Critique &middot; ' + footer_text + '</a>'
+        '</p>'
         '</td></tr>'
         '</table></td></tr></table>'
         '</body></html>'
@@ -404,19 +486,22 @@ def _render_notification_text(
     kind: str,
 ) -> str:
     """Plain-text fallback with the same facts and no private content."""
-    headline = "New feedback for your project" if kind == "first_response" else "New feedback since your last digest"
-    count_label = "1 response" if response_count == 1 else f"{response_count} responses"
+    label, headline, supporting, count_label = _notification_copy(
+        response_count=response_count, kind=kind
+    )
     return (
-        "Critique\n"
-        "========\n\n"
+        "Critique\n\n"
+        f"{label}\n\n"
         f"{headline}\n\n"
-        f"{project_title} has {count_label}.\n\n"
-        "Sign in to read the private feedback on your results page. "
-        "This email never includes what people wrote.\n\n"
-        f"View Feedback: {results_url}\n\n"
-        "You receive this email because feedback notifications are on for your "
+        f"{supporting}\n\n"
+        f"{project_title}\n"
+        f"{count_label}\n\n"
+        "Your written feedback is private — only you can read it on your results page.\n\n"
+        f"Read your feedback: {results_url}\n\n"
+        "You received this because feedback notifications are on for your "
         "Critique account. No marketing, ever.\n"
-        f"Change notification preferences: {preferences_url}\n"
+        f"Notification preferences: {preferences_url}\n"
+        f"Turn off notifications: {preferences_url}\n"
     )
 
 
