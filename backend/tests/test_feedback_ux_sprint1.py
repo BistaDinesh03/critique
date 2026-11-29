@@ -121,8 +121,8 @@ def test_project_without_image_shows_fallback_before_form(tmp_path):
     result = _run_detail(tmp_path, [{"fn": "renderProject", "args": [project, []]}])
     html = result["html"]
 
-    assert "No screenshot was provided by the maker." in html
-    assert html.index("No screenshot was provided by the maker.") < html.index('id="response-form"')
+    assert "No screenshot available" in html
+    assert html.index("No screenshot available") < html.index('id="response-form"')
     assert 'class="project-screenshot"' not in html
 
 

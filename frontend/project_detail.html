@@ -647,6 +647,30 @@
             }
         }
 
+        // A broken screenshot must not leave a dead "View full image" link
+        // behind. Hide the image and the link, then show the same plain-text
+        // fallback used when the maker did not provide an image at all.
+        function showScreenshotFallback(image, linkId) {
+            if (!image) return;
+            image.hidden = true;
+            // `.project-screenshot` sets display:block, which beats the UA
+            // [hidden] rule, so the inline style is what actually hides it.
+            image.style.display = 'none';
+            var link = linkId ? document.getElementById(linkId) : null;
+            if (link) link.hidden = true;
+            var context = image.parentNode;
+            if (!context || (context.querySelector && context.querySelector('.project-screenshot-fallback'))) return;
+            var fallback = document.createElement('p');
+            fallback.className = 'form-helper project-screenshot-fallback';
+            fallback.setAttribute('role', 'status');
+            fallback.textContent = 'No screenshot available';
+            if (link && link.parentNode === context) {
+                context.insertBefore(fallback, link);
+            } else {
+                context.appendChild(fallback);
+            }
+        }
+
         function renderProject(data, responses) {
             feedbackStartTracked = false;
             lastStep3PromptKey = null;
@@ -719,10 +743,10 @@
                 const projectTitle = p.title || 'project';
                 const escapedTitle = escapeHtml(projectTitle);
                 const escapedImage = escapeHtml(p.image_url);
-                html += '<img class="project-screenshot" src="' + escapedImage + '" alt="Screenshot of ' + escapedTitle + '" loading="lazy" onerror="this.style.display=\'none\'">';
-                html += '<a class="project-screenshot-link" href="' + escapedImage + '" target="_blank" rel="noopener noreferrer">View full image \u2197</a>';
+                html += '<img id="project-screenshot" class="project-screenshot" src="' + escapedImage + '" alt="Screenshot of ' + escapedTitle + '" loading="lazy">';
+                html += '<a id="project-screenshot-link" class="project-screenshot-link" href="' + escapedImage + '" target="_blank" rel="noopener noreferrer">View full image \u2197</a>';
             } else {
-                html += '<p class="form-helper project-screenshot-fallback">No screenshot was provided by the maker.</p>';
+                html += '<p class="form-helper project-screenshot-fallback" role="status">No screenshot available</p>';
             }
             html += '</div>';
             if (q) {
@@ -765,6 +789,18 @@
                 }
             }
             content.innerHTML = html;
+            if (p.image_url) {
+                const screenshotImage = document.getElementById('project-screenshot');
+                if (screenshotImage) {
+                    screenshotImage.addEventListener('error', function () {
+                        showScreenshotFallback(screenshotImage, 'project-screenshot-link');
+                    });
+                    // A cached failure can finish before the listener is attached.
+                    if (screenshotImage.complete && screenshotImage.naturalWidth === 0) {
+                        showScreenshotFallback(screenshotImage, 'project-screenshot-link');
+                    }
+                }
+            }
             const suggestionInput = document.getElementById('suggestion');
             if (suggestionInput) suggestionInput.addEventListener('input', syncSuggestionCharCount);
             syncSuggestionCharCount();
