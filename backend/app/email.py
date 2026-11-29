@@ -333,11 +333,16 @@ def _render_notification_html(
         '@media only screen and (max-width:620px){'
         '.critique-card{width:100%!important;border-radius:0!important;}'
         '.critique-pad{padding:24px 20px!important;}'
-        '.critique-button a{display:block!important;width:100%!important;}'
+        '.critique-button a{display:block!important;width:auto!important;}'
         '}'
         '</style>'
         '</head>'
-        '<body style="margin:0;padding:0;background:#f5f5f7;">'
+        '<body style="margin:0;padding:0;background:#f5f5f7;'
+        '-webkit-text-size-adjust:100%;color-scheme:light only;">'
+        '<div style="display:none;max-height:0;overflow:hidden;'
+        'font-size:1px;color:#f5f5f7;line-height:1px;">'
+        'New feedback is waiting on your results page. This email never includes what people wrote.'
+        '</div>'
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
         'style="background:#f5f5f7;padding:32px 12px;">'
         '<tr><td align="center">'
@@ -370,20 +375,20 @@ def _render_notification_html(
         '<a href="' + safe_results + '" style="display:inline-block;padding:14px 24px;'
         'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;'
         'font-size:16px;font-weight:600;color:#ffffff;text-decoration:none;">'
-        'View feedback</a>'
+        'View Feedback</a>'
         '</td></tr></table>'
         '</td></tr>'
         '<tr><td style="padding:24px 32px;">'
         '<div style="height:1px;background:#e5e7eb;line-height:1px;font-size:1px;">&nbsp;</div>'
         '</td></tr>'
         '<tr><td style="padding:0 32px 28px 32px;font-family:-apple-system,BlinkMacSystemFont,'
-        'Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#9ca3af;">'
+        'Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#6b7280;">'
         'You receive this email because feedback notifications are on for your Critique account. '
         'No marketing, ever. '
         '<a href="' + safe_preferences + '" style="color:#6b7280;text-decoration:underline;">'
         'Change notification preferences</a>.'
         '<br><br>Critique &middot; <a href="' + html.escape(base or "#", quote=True) + '" '
-        'style="color:#9ca3af;text-decoration:underline;">' + footer_text + '</a>'
+        'style="color:#6b7280;text-decoration:underline;">' + footer_text + '</a>'
         '</td></tr>'
         '</table></td></tr></table>'
         '</body></html>'
@@ -408,7 +413,7 @@ def _render_notification_text(
         f"{project_title} has {count_label}.\n\n"
         "Sign in to read the private feedback on your results page. "
         "This email never includes what people wrote.\n\n"
-        f"View feedback: {results_url}\n\n"
+        f"View Feedback: {results_url}\n\n"
         "You receive this email because feedback notifications are on for your "
         "Critique account. No marketing, ever.\n"
         f"Change notification preferences: {preferences_url}\n"

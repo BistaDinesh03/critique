@@ -34,10 +34,37 @@ def test_notification_html_escapes_project_title_and_urls():
     assert 'onmouseover="' not in html
     assert 'onclick="bad()' not in html
     assert "3 responses" in html
-    assert "View feedback" in html
+    assert "View Feedback" in html
     assert "Change notification preferences" in html
     assert "New feedback since your last digest" in html
     assert "No marketing" in html
+
+
+def test_notification_html_mobile_button_preheader_and_contrast():
+    html = email_module._render_notification_html(
+        project_title="My Japanese Learning App",
+        response_count=3,
+        results_url="https://critique.page/project/4242/results",
+        preferences_url="https://critique.page/email-preferences?token=fictional",
+        kind="first_response",
+    )
+
+    # Mobile CTA fills the cell without content-box padding overflow.
+    assert ".critique-button a{display:block!important;width:auto!important;}" in html
+    assert ".critique-button a{display:block!important;width:100%!important;}" not in html
+
+    # Privacy-safe hidden preview text; no project title or reviewer content.
+    assert "New feedback is waiting on your results page" in html
+    assert "This email never includes what people wrote." in html
+
+    # Footer text and preference link meet WCAG AA on white (>= 4.5:1).
+    assert "line-height:20px;color:#6b7280;" in html
+    assert "#9ca3af" not in html
+    assert "color:#6b7280;text-decoration:underline;" in html
+
+    # Explicit light-mode intent and iOS text-size control.
+    assert "color-scheme:light only" in html
+    assert "-webkit-text-size-adjust:100%" in html
 
 
 def test_notification_text_has_facts_only_and_singular_plural():
