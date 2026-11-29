@@ -23,6 +23,9 @@ RATE_LIMITS = {
     "project_delete": {"max_requests": 20, "window": 300},
     "email_login_start": {"max_requests": 3, "window": 900},
     "email_login_verify": {"max_requests": 10, "window": 60},
+    "notification_preferences": {"max_requests": 20, "window": 300},
+    "notification_token": {"max_requests": 20, "window": 300},
+    "feedback_mark_read": {"max_requests": 60, "window": 300},
 }
 
 

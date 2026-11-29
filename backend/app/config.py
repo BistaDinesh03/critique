@@ -72,6 +72,20 @@ class Settings:
     RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
     EMAIL_FROM: str = os.getenv("EMAIL_FROM", "")
 
+    # Maker feedback notifications. NOTIFICATIONS_EMAIL_FROM is deliberately
+    # separate from EMAIL_FROM so magic-link sign-in keeps its sender identity.
+    NOTIFICATIONS_EMAIL_FROM: str = os.getenv("NOTIFICATIONS_EMAIL_FROM", "")
+    FEEDBACK_NOTIFICATIONS_ENABLED: bool = os.getenv(
+        "FEEDBACK_NOTIFICATIONS_ENABLED", "true"
+    ).lower() == "true"
+    NOTIFICATION_DISPATCH_INTERVAL_SECONDS: int = int(
+        os.getenv("NOTIFICATION_DISPATCH_INTERVAL_SECONDS", "30")
+    )
+    NOTIFICATION_MAX_ATTEMPTS: int = int(os.getenv("NOTIFICATION_MAX_ATTEMPTS", "4"))
+    NOTIFICATION_PREFERENCE_TOKEN_MAX_AGE_DAYS: int = int(
+        os.getenv("NOTIFICATION_PREFERENCE_TOKEN_MAX_AGE_DAYS", "365")
+    )
+
     def __init__(self):
         self.APP_ENV = os.getenv("APP_ENV", "development")
         self.APP_URL = os.getenv("APP_URL", "http://127.0.0.1:8000")
@@ -88,6 +102,17 @@ class Settings:
         self.SESSION_COOKIE_MAX_AGE = int(os.getenv("SESSION_COOKIE_MAX_AGE", "604800"))
         self.RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
         self.EMAIL_FROM = os.getenv("EMAIL_FROM", "")
+        self.NOTIFICATIONS_EMAIL_FROM = os.getenv("NOTIFICATIONS_EMAIL_FROM", "")
+        self.FEEDBACK_NOTIFICATIONS_ENABLED = os.getenv(
+            "FEEDBACK_NOTIFICATIONS_ENABLED", "true"
+        ).lower() == "true"
+        self.NOTIFICATION_DISPATCH_INTERVAL_SECONDS = int(
+            os.getenv("NOTIFICATION_DISPATCH_INTERVAL_SECONDS", "30")
+        )
+        self.NOTIFICATION_MAX_ATTEMPTS = int(os.getenv("NOTIFICATION_MAX_ATTEMPTS", "4"))
+        self.NOTIFICATION_PREFERENCE_TOKEN_MAX_AGE_DAYS = int(
+            os.getenv("NOTIFICATION_PREFERENCE_TOKEN_MAX_AGE_DAYS", "365")
+        )
         self.SECRET_KEY = os.getenv("SECRET_KEY") or getattr(self.__class__, "SECRET_KEY", None) or _resolve_secret_key(self.APP_ENV)
 
     @property

@@ -220,7 +220,9 @@ curl -s https://critique.page/api/projects/
 
 The response is paginated and includes each project’s title, question, and
 response count. See [docs/feedback-reliability.md](docs/feedback-reliability.md)
-for how feedback submissions can end and how to diagnose failures.
+for how feedback submissions can end and how to diagnose failures, and
+[docs/maker-notifications.md](docs/maker-notifications.md) for the maker
+feedback email loop and its configuration.
 
 ## Security & privacy
 
@@ -229,6 +231,7 @@ for how feedback submissions can end and how to diagnose failures.
 | Sessions | `HttpOnly`, `SameSite=Lax` cookies; `Secure` when configured |
 | CSRF | Double-submit token on state-changing requests, with the documented analytics exception |
 | Feedback | Written suggestions are returned only to the project owner |
+| Maker emails | Separate verified sender, opaque preference links, no feedback text or reviewer details in email |
 | Analytics | Allowlisted events, no raw IP addresses, no feedback text, no third-party trackers |
 | Secrets | Supplied through environment variables, never stored in the repository |
 

@@ -2,7 +2,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func, update, or_
 from app.database import get_db, in_int64_range
-from app.models import Project, Question, Response, User, ProjectView, AnalyticsEvent
+from app.models import (
+    AnalyticsEvent,
+    MakerFeedbackEvent,
+    MakerNotification,
+    MakerNotificationAttempt,
+    Project,
+    ProjectView,
+    Question,
+    Response,
+    User,
+)
 from app.schemas import (
     ProjectCreate,
     ProjectOut,
@@ -317,21 +327,33 @@ def list_my_projects(
         .subquery()
     )
 
+    unread_subq = (
+        db.query(
+            MakerFeedbackEvent.project_id,
+            func.count(MakerFeedbackEvent.id).label("unread_count"),
+        )
+        .filter(MakerFeedbackEvent.read_at.is_(None))
+        .group_by(MakerFeedbackEvent.project_id)
+        .subquery()
+    )
+
     projects = (
         db.query(
             Project,
             question_subq.c.question_text,
             func.coalesce(response_count_subq.c.response_count, 0).label("response_count"),
+            func.coalesce(unread_subq.c.unread_count, 0).label("unread_count"),
         )
         .outerjoin(question_subq, question_subq.c.project_id == Project.id)
         .outerjoin(response_count_subq, response_count_subq.c.project_id == Project.id)
+        .outerjoin(unread_subq, unread_subq.c.project_id == Project.id)
         .filter(Project.owner_id == user.id)
         .order_by(Project.created_at.desc())
         .all()
     )
 
     items = []
-    for project, question_text, response_count in projects:
+    for project, question_text, response_count, unread_count in projects:
         items.append(
             ProjectListItem(
                 id=project.id,
@@ -343,6 +365,7 @@ def list_my_projects(
                 created_at=project.created_at,
                 question_text=question_text,
                 response_count=response_count,
+                unread_count=unread_count,
             )
         )
 
@@ -439,6 +462,23 @@ def delete_project(
     # Delete dependent records that reference this project
     db.query(AnalyticsEvent).filter(AnalyticsEvent.project_id == project_id).delete()
     db.query(ProjectView).filter(ProjectView.project_id == project_id).delete()
+
+    notification_ids = [
+        row.id
+        for row in db.query(MakerNotification.id)
+        .filter(MakerNotification.project_id == project_id)
+        .all()
+    ]
+    if notification_ids:
+        db.query(MakerNotificationAttempt).filter(
+            MakerNotificationAttempt.notification_id.in_(notification_ids)
+        ).delete(synchronize_session=False)
+    db.query(MakerFeedbackEvent).filter(
+        MakerFeedbackEvent.project_id == project_id
+    ).delete(synchronize_session=False)
+    db.query(MakerNotification).filter(
+        MakerNotification.project_id == project_id
+    ).delete(synchronize_session=False)
 
     db.delete(project)
     db.commit()

@@ -29,6 +29,14 @@ services:
         sync: false
       - key: EMAIL_FROM
         sync: false
+      # Dedicated verified sender for maker feedback emails. Set only after the
+      # address/domain is verified in Resend. Magic links keep using EMAIL_FROM.
+      - key: NOTIFICATIONS_EMAIL_FROM
+        sync: false
+      # Staged rollout: keep false until the sender is verified and one
+      # approved recipient test has succeeded. Unread tracking stays active.
+      - key: FEEDBACK_NOTIFICATIONS_ENABLED
+        value: "false"
 
 databases:
   - name: critique-db

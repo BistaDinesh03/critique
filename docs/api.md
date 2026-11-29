@@ -12,7 +12,7 @@ by FastAPI from `frontend/`; everything below returns JSON unless noted.
 - **Authentication** is cookie-based: a session cookie is set when you sign
   in. Endpoints marked *Optional* work signed-out with reduced data; endpoints
   marked *Required* return `401` without a session.
-- **CSRF:** state-changing mutation requests (`POST /api/projects/`, `DELETE /api/projects/{id}`, `POST .../responses`, `POST /auth/email/start`) must include the header `X-CSRF-Token` whose value matches the `critique_csrf` cookie (set with `httponly=False` so JavaScript can read it). Missing or mismatched tokens return `403 {"detail": "Invalid or missing CSRF token"}`. Lightweight analytics telemetry (`POST /api/analytics/track`) is exempt from CSRF tokens to support browser beacons and unauthenticated event tracking; it is guarded by IP rate limiting (`analytics`) and an allowlist of valid event names.
+- **CSRF:** state-changing mutation requests (`POST /api/projects/`, `DELETE /api/projects/{id}`, `POST .../responses`, `POST /auth/email/start`, `PUT /api/notifications/preferences`, `POST /api/projects/{id}/feedback/mark-read`) must include the header `X-CSRF-Token` whose value matches the `critique_csrf` cookie (set with `httponly=False` so JavaScript can read it). Missing or mismatched tokens return `403 {"detail": "Invalid or missing CSRF token"}`. Lightweight analytics telemetry (`POST /api/analytics/track`) is exempt from CSRF tokens to support browser beacons and unauthenticated event tracking; it is guarded by IP rate limiting (`analytics`) and an allowlist of valid event names.
 - **Rate limiting** is per client IP and endpoint; exceeding a limit returns
   `429 {"detail": "Too many requests. Please slow down."}`.
 - **Validation errors** return `422` (FastAPI/Pydantic) or `400` with a
@@ -92,7 +92,7 @@ else is ignored.
 |---|---|---|---|---|---|
 | POST | `/api/projects/` | Required | Required | `project_create` | Creates a project and its first question. Returns `201` with `{project, question}`. |
 | GET | `/api/projects/` | — | — | — | Discover feed. Query: `page` (≥1, default 1), `page_size` (1–50, default 10), `hide_answered` (boolean, signed-in only), `search` (optional keyword, max 100 chars, case-insensitive match on title, description, and question). Deterministically ranked. |
-| GET | `/api/projects/my/list` | Required | — | — | All projects owned by the session user. |
+| GET | `/api/projects/my/list` | Required | — | — | All projects owned by the session user. Each item includes `unread_count`, the number of post-deployment responses not yet marked read. |
 | GET | `/api/projects/{project_id}` | — | — | — | One project with its active question; `404` if not found. |
 | DELETE | `/api/projects/{project_id}` | Required | Required | `project_delete` | Owner-only. `204` on success; `404` if the project does not exist; `403` if you are signed in but not the owner. |
 
@@ -164,8 +164,21 @@ If the project does not exist, the endpoint returns `404 Not Found`:
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| GET | `.../results` | Optional | `{project_id, project_title, question_text, stats, responses, is_owner, discover_impressions, views_count}`. `stats` (clarity/would-use aggregates) is public; `responses` (including written suggestions) as well as `discover_impressions` and `views_count` reach metrics are populated only for the owner — determined server-side from the session. `404` for unknown projects. |
+| GET | `.../results` | Optional | `{project_id, project_title, question_text, stats, responses, is_owner, discover_impressions, views_count, unread_count}`. `stats` (clarity/would-use aggregates) is public; `responses` (including written suggestions) as well as `discover_impressions`, `views_count`, and `unread_count` are populated only for the owner — determined server-side from the session. `404` for unknown projects. |
 | GET | `.../results.csv` | Required (Owner) | Returns feedback as `text/csv; charset=utf-8` attachment (`Content-Disposition: attachment; filename="project-{id}-feedback.csv"`). Columns: `created_at,clarity,would_use,suggestion`. Cells starting with formula triggers (`=`, `+`, `-`, `@`, `\t`, `\r`) are escaped with a leading single quote to neutralize spreadsheet injection. `401` for anonymous, `403` for non-owners, `404` for unknown projects. |
+| POST | `.../feedback/mark-read` | Required (Owner) | CSRF required; rate limit `feedback_mark_read`. Marks this owner's unread post-deployment feedback as read after a successful results render. Returns `{"marked_read": n, "unread_count": 0}`. `401` for anonymous, `403` for non-owners, `404` for unknown projects. |
+
+## Maker notifications — `/api/notifications`
+
+| Method | Path | Auth | CSRF | Rate limit | Notes |
+|---|---|---|---|---|---|
+| GET | `/api/notifications/preferences` | Required | — | — | Returns `feedback_emails_enabled`, `digest_enabled`, and `has_usable_email`. Never returns an email address or raw token. |
+| PUT | `/api/notifications/preferences` | Required | Required | `notification_preferences` | Body: `feedback_emails_enabled` (bool), `digest_enabled` (bool, default `true`). Saves preferences, immediately cancels pending disallowed work, rotates the preference link, and returns the new opaque `token`. |
+| GET | `/api/notifications/preferences/token?token=...` | Opaque token | — | `notification_token` | Reads preference state from the emailed capability link. `404` for invalid links and `410` for expired links. A GET never changes preferences. |
+| POST | `/api/notifications/preferences/token` | Opaque token | — | `notification_token` | Body: `token`, `feedback_emails_enabled`, `digest_enabled`. Explicitly saves preferences from the emailed link, cancels pending disallowed work, and returns a fresh rotated `token`. |
+
+See [maker-notifications.md](maker-notifications.md) for delivery behavior,
+privacy guarantees, configuration, and the GitHub-only-no-email limitation.
 
 ## Badge — `/badge`
 

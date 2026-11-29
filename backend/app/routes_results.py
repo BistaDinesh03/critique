@@ -7,9 +7,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.database import get_db, in_int64_range
 from app.models import Project, Question, Response, User, ProjectView
-from app.schemas import ResponseOwnerOut
+from app.notifications import mark_feedback_read, unread_count as count_unread_feedback
+from app.schemas import MarkFeedbackReadOut, ResponseOwnerOut
 from app.stats import calculate_stats
 from app.auth import get_current_user, get_current_user_optional
+from app.csrf import require_csrf
+from app.rate_limit import rate_limit
 
 router = APIRouter(prefix="/api/projects", tags=["results"])
 
@@ -20,6 +23,30 @@ def _sanitize_csv_cell(value: str) -> str:
         if value[0] in ("=", "+", "-", "@", "\t", "\r"):
             return "'" + value
     return value if value is not None else ""
+
+
+@router.post(
+    "/{project_id}/feedback/mark-read", response_model=MarkFeedbackReadOut
+)
+def mark_project_feedback_read(
+    project_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _: None = Depends(require_csrf),
+    __: None = Depends(rate_limit("feedback_mark_read")),
+):
+    """Mark this owner's unread feedback as read after a successful page load."""
+    if not in_int64_range(project_id):
+        raise HTTPException(status_code=404, detail="Project not found")
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if project.owner_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    try:
+        return mark_feedback_read(db, project_id, current_user.id)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Forbidden") from None
 
 
 @router.get("/{project_id}/results.csv")
@@ -91,7 +118,9 @@ def get_project_results(
     is_owner = current_user is not None and project.owner_id == current_user.id
     discover_impressions = None
     views_count = None
+    unread_feedback_count = 0
     if is_owner:
+        unread_feedback_count = count_unread_feedback(db, project_id, current_user.id)
         discover_impressions = project.discover_impressions or 0
         views_count = (
             db.query(func.count(ProjectView.id))
@@ -116,6 +145,7 @@ def get_project_results(
             "is_owner": is_owner,
             "discover_impressions": discover_impressions,
             "views_count": views_count,
+            "unread_count": unread_feedback_count,
         }
 
     responses = (
@@ -150,4 +180,5 @@ def get_project_results(
         "is_owner": is_owner,
         "discover_impressions": discover_impressions,
         "views_count": views_count,
+        "unread_count": unread_feedback_count,
     }

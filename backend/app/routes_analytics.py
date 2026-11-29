@@ -32,6 +32,11 @@ VALID_EVENTS = {
     "share_copy_link",
     "share_copy_post",
     "share_option_clicked",
+    "feedback_notification_queued",
+    "feedback_notification_sent",
+    "feedback_notification_failed",
+    "maker_feedback_viewed",
+    "maker_returned_to_feedback",
 }
 
 
