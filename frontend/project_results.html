@@ -165,7 +165,7 @@
             margin-bottom: var(--space-4);
         }
 
-        .summary-title-row h3 {
+        .summary-title-row h2 {
             margin: 0;
             font-size: var(--text-base);
             font-weight: 700;
@@ -250,11 +250,18 @@
 
         /* ---------- Written feedback ---------- */
 
-        .written-feedback h3 {
+        .written-feedback h2 {
             font-size: var(--text-lg);
             font-weight: 700;
             margin: 0 0 var(--space-4);
             color: var(--text-primary);
+        }
+
+        .empty-state h2 {
+            font-size: var(--text-lg);
+            font-weight: 600;
+            color: var(--text-primary);
+            margin-bottom: var(--space-2);
         }
 
         .feedback-list {
@@ -562,7 +569,7 @@
             const leaders = topLabels(counts, keys, labelFn);
             let html = '<section class="summary-card" aria-labelledby="' + headingId + '">';
             html += '<div class="summary-title-row">';
-            html += '<h3 id="' + headingId + '">' + title + '</h3>';
+            html += '<h2 id="' + headingId + '">' + title + '</h2>';
             if (leaders.length > 0) {
                 html += '<span class="summary-chip"><span class="sr-only">Most common: </span>' +
                     escapeHtml(leaders.join(', ')) + '</span>';
@@ -742,7 +749,7 @@
                         : 'This project does not have an active question yet.';
                 }
                 html += '<div class="empty-state">';
-                html += '<h3>No feedback yet</h3>';
+                html += '<h2>No feedback yet</h2>';
                 html += '<p>' + emptyMessage + '</p>';
                 html += '</div>';
                 html += '<div class="action-buttons centered">';
@@ -777,7 +784,7 @@
                     });
 
                     html += '<section class="written-feedback" aria-labelledby="written-feedback-title">';
-                    html += '<h3 id="written-feedback-title">Written feedback</h3>';
+                    html += '<h2 id="written-feedback-title">Written feedback</h2>';
                     html += '<div class="filter-bar" role="group" aria-label="Filter feedback by clarity">';
                     html += '<button type="button" class="filter-btn active" data-filter="all" aria-pressed="true">All (' + countsByClarity.all + ')</button>';
                     html += '<button type="button" class="filter-btn" data-filter="very_clear" aria-pressed="false">Very clear (' + countsByClarity.very_clear + ')</button>';

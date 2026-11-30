@@ -219,12 +219,36 @@ def test_summary_cards_and_bars_are_semantic(tmp_path):
     assert '<section class="summary-card" aria-labelledby="would-use-summary-title">' in html
     assert html.count('<ul class="bar-list">') == 2
     assert html.count('<div class="bar-track" aria-hidden="true">') == 6
-    assert '<h3 id="clarity-summary-title">How clear is it?</h3>' in html
-    assert '<h3 id="would-use-summary-title">Would you use it?</h3>' in html
+    assert '<h2 id="clarity-summary-title">How clear is it?</h2>' in html
+    assert '<h2 id="would-use-summary-title">Would you use it?</h2>' in html
 
     # No inline event handlers may ever be rendered (XSS invariant).
     assert " onclick=" not in html
     assert " onerror=" not in html
+
+
+@pytest.mark.parametrize(
+    "total, owner, sections",
+    [
+        (0, False, ["No feedback yet"]),
+        (0, True, ["No feedback yet"]),
+        (3, False, ["How clear is it?", "Would you use it?"]),
+        (3, True, ["How clear is it?", "Would you use it?", "Written feedback"]),
+    ],
+)
+def test_results_sections_are_h2_under_the_one_h1(tmp_path, total, owner, sections):
+    """Screen reader users navigate by heading level: every top-level section of
+    the results (empty state, summary cards, written feedback) is an h2 directly
+    under the page's single h1, never an h3 (#925)."""
+    clarity, would_use = mixed_stats() if total else ({"very_clear": 0, "mostly_clear": 0, "confusing": 0}, {"yes": 0, "maybe": 0, "no": 0})
+    responses = [{"id": 1, "clarity": "very_clear", "would_use": "yes", "suggestion": "Add pricing."}] if total else None
+    html = render_results(tmp_path, results_data(total, clarity, would_use, owner=owner, responses=responses))
+
+    assert re.findall(r"<h1\b", html) == ["<h1"]
+    assert "<h3" not in html
+    assert [re.sub(r"<[^>]+>", "", h) for h in re.findall(r"<h2\b[^>]*>.*?</h2>", html)] == sections
+    for target in re.findall(r'aria-labelledby="([^"]+)"', html):
+        assert re.search(rf'<h2 id="{target}">', html), target
 
 
 def test_rendered_output_escapes_user_controlled_content(tmp_path):
