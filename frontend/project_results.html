@@ -716,6 +716,7 @@
             }
             html += '</div>';
             html += '<p class="project-name">' + escapeHtml(data.project_title) + '</p>';
+            html += '<div class="results-share-panel" id="results-share-panel"></div>';
             if (data.is_owner && data.unread_count > 0) {
                 html += '<p class="unread-notice">' + data.unread_count + ' new response' + (data.unread_count !== 1 ? 's' : '') + ' · marked as read</p>';
             }
@@ -757,6 +758,16 @@
                 html += '<a href="/discover" class="btn btn-secondary">Discover projects</a>';
                 html += '</div>';
                 content.innerHTML = html;
+                if (window.CritiqueShare && typeof window.CritiqueShare.renderCardShareRow === 'function') {
+                    window.CritiqueShare.renderCardShareRow(
+                        document.getElementById('results-share-panel'),
+                        {
+                            projectId: projectId,
+                            title: data.project_title || '',
+                            question: data.question_text || ''
+                        }
+                        );
+                    }
                 return;
             }
 
@@ -810,6 +821,16 @@
             html += renderActions(data.is_owner, Boolean(data.question_text));
 
             content.innerHTML = html;
+            if (window.CritiqueShare && typeof window.CritiqueShare.renderCardShareRow === 'function') {
+                window.CritiqueShare.renderCardShareRow(
+                    document.getElementById('results-share-panel'),
+                    {
+                        projectId: projectId,
+                        title: data.project_title || '',
+                        question: data.question_text || ''
+                    }
+                    );
+                }
 
             // Delegated filtering (no inline onclick handlers).
             var filterBar = content.querySelector('.filter-bar');
@@ -903,6 +924,7 @@
         try { checkAuth(); } catch(e) {}
     </script>
     <script src="/static/ui.js"></script>
+    <script src="/static/share.js"></script>
     <script src="/static/analytics_events.js"></script>
 <script src="/static/analytics.js"></script>
     <script>trackPageView();</script>
