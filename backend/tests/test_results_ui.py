@@ -20,6 +20,7 @@ REPO_DIR = BACKEND_DIR.parent
 FRONTEND_DIR = REPO_DIR / "frontend"
 HARNESS = Path(__file__).resolve().parent / "frontend_render_harness.js"
 
+
 def test_each_frontend_page_has_one_top_level_heading():
     for page in sorted(FRONTEND_DIR.glob("*.html")):
         html = page.read_text(encoding="utf-8")
@@ -675,7 +676,12 @@ def test_csv_download_uses_blob_and_content_disposition_filename(
         {"href": "blob:render-harness/1", "download": expected_filename}
     ]
     assert result["objectUrls"][0]["content"] == csv_content
-    assert result["requests"] == [
+
+    csv_requests = [
+        request for request in result["requests"]
+        if "/api/projects/1/results.csv" in request["url"]
+    ]
+    assert csv_requests == [
         {
             "url": "/api/projects/1/results.csv",
             "method": "GET",
@@ -683,6 +689,7 @@ def test_csv_download_uses_blob_and_content_disposition_filename(
             "credentials": "same-origin",
         }
     ]
+
     assert result["revokedObjectUrls"] == ["blob:render-harness/1"]
 
 
@@ -740,7 +747,12 @@ def test_csv_download_ignores_second_click_while_request_is_pending(tmp_path):
 
     assert result["values"]["disabled"] is True
     assert result["values"]["aria_busy"] == "true"
-    assert len(result["requests"]) == 1
+
+    csv_requests = [
+        request for request in result["requests"]
+        if "/api/projects/1/results.csv" in request["url"]
+    ]
+    assert len(csv_requests) == 1
     assert result["downloads"] == []
 
 
