@@ -6,7 +6,7 @@ Critique uses Playwright (Python) with Chromium for visual regression tests.
 
 ```bash
 cd backend
-pip install -r requirements.txt
+pip install -r requirements-test.txt
 python -m playwright install chromium
 python -m pytest tests/test_visual_regression.py -q
 ```
