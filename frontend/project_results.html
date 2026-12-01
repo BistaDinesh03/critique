@@ -250,6 +250,15 @@
 
         /* ---------- Written feedback ---------- */
 
+        /* Responses arrived but nobody wrote a comment: the note keeps the
+           section and its heading, so the page does not read as a failed load. */
+        .no-comments-note {
+            margin: 0;
+            font-size: var(--text-sm);
+            line-height: 1.6;
+            color: var(--text-secondary);
+        }
+
         .written-feedback h2 {
             font-size: var(--text-lg);
             font-weight: 700;
@@ -814,6 +823,14 @@
                         html += '</li>';
                     });
                     html += '</ul>';
+                    html += '</section>';
+                } else {
+                    // Comments are optional, so "responses exist, none wrote one"
+                    // is a normal state. Dropping the section entirely makes it
+                    // look like the written feedback failed to load.
+                    html += '<section class="written-feedback" aria-labelledby="written-feedback-title">';
+                    html += '<h2 id="written-feedback-title">Written feedback</h2>';
+                    html += '<p class="no-comments-note">No written comments yet. Reviewers rated this project but did not add a note. The ratings above still count.</p>';
                     html += '</section>';
                 }
             }
