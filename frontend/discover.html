@@ -37,6 +37,21 @@
     </script>
     <link rel="alternate" type="application/rss+xml" title="Critique - new projects" href="/feed.xml">
     <link rel="stylesheet" href="/static/shared.css">
+    <script>
+        document.addEventListener('keydown', function(e) {
+            // Check if pressed key is '/' and not in an input/textarea field
+            if (e.key === '/' && 
+                !(e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+                e.preventDefault(); // Prevent default '/' behavior (like finding in page)
+                
+                // Find and focus the search input
+                const searchInput = document.querySelector('.discover-search input');
+                if (searchInput) {
+                    searchInput.focus();
+                }
+            }
+        });
+    </script>
     <style>
         .page-title {
             margin-bottom: var(--space-6);
