@@ -160,3 +160,77 @@ def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
     assert 'aria-label="View project: Notes CLI"' in html
     assert 'aria-label="View feedback: Notes CLI"' in html
     assert 'aria-label="Share: Notes CLI"' in html
+
+
+# Confirms the delete straight away and records how the modal was closed, so
+# the 401 branch of deleteProject() runs without a real confirm dialog.
+CONFIRM_IMMEDIATELY = {
+    "evaluate": (
+        "var modalOutcome = [];"
+        "CritiqueUI.showConfirmModal = function(options) {"
+        "  options.onConfirm("
+        "    function() { modalOutcome.push('success'); },"
+        "    function() { modalOutcome.push('fail'); }"
+        "  );"
+        "};"
+        "true"
+    )
+}
+WAIT_FOR_DELETE = {"evaluate": "new Promise(function(resolve) { setTimeout(resolve, 0); })"}
+
+# The sign-in prompt is built with appendChild, which the harness does not
+# serialize into innerHTML, so read #content back as class, children and link.
+READ_CONTENT = {
+    "evaluate": (
+        "(function() {"
+        "  var el = document.getElementById('content');"
+        "  var link = el.querySelector('a');"
+        "  return JSON.stringify({"
+        "    className: el.className,"
+        "    children: el.children.map(function(c) {"
+        "      return [c.tagName, c.className, c.textContent];"
+        "    }),"
+        "    href: link ? String(link.href) : null"
+        "  });"
+        "})()"
+    ),
+    "as": "content",
+}
+
+
+def test_my_projects_delete_with_expired_session_shows_sign_in_prompt(tmp_path):
+    """A 401 on delete closes the modal and swaps the list for the sign-in prompt."""
+    result = run_harness(
+        tmp_path,
+        [
+            CONFIRM_IMMEDIATELY,
+            {"fn": "deleteProject", "args": [7, None]},
+            WAIT_FOR_DELETE,
+            {"evaluate": "modalOutcome.join(',')", "as": "modal"},
+            READ_CONTENT,
+        ],
+        fetch={"/api/projects/7": {"status": 401, "body": {}}},
+    )
+    content = json.loads(result["values"]["content"])
+
+    # The modal is closed (success), not left open for a retry (fail).
+    assert result["values"]["modal"] == "success"
+    assert {
+        "message": "Session expired. Please sign in again.",
+        "type": "error",
+    } in result["toasts"]
+
+    # The list area in #content now holds the sign-in prompt.
+    assert content["className"] == "login-prompt"
+    texts = [text for _tag, _cls, text in content["children"]]
+    assert "Sign in required" in texts
+    assert "Sign in to see and manage your projects." in texts
+    assert content["href"] == "/auth/login?return_to=%2Fmy-projects"
+
+    # It is the same prompt loadProjects() renders for a 401.
+    load_result = run_harness(
+        tmp_path,
+        [{"fn": "loadProjects", "args": []}, READ_CONTENT],
+        fetch={MY_PROJECTS_ENDPOINT: {"status": 401, "body": {}}},
+    )
+    assert content == json.loads(load_result["values"]["content"])
