@@ -16,12 +16,12 @@ Ensure you have created and activated the virtualenv:
 # macOS / Linux:
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r backend/requirements.txt
+pip install -r backend/requirements-test.txt
 
 # Windows (PowerShell):
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -r backend/requirements.txt
+pip install -r backend/requirements-test.txt
 ```
 
 ---

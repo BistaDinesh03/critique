@@ -1,16 +1,15 @@
 version: 2
 updates:
-  - package-ecosystem: pip
-    directory: /
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 3
-
+  # The real Python pins live in backend/requirements.txt and
+  # backend/requirements-test.txt. Dependabot scans every .txt manifest in the
+  # configured directory, so a single /backend entry covers both files.
+  # Do not add a second pip entry for "/": the root requirements.txt only
+  # delegates to backend/, which caused duplicate update PRs.
   - package-ecosystem: pip
     directory: /backend
     schedule:
       interval: weekly
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 10
 
   - package-ecosystem: github-actions
     directory: /

@@ -1,1 +1,4 @@
-﻿-r backend/requirements.txt
+﻿# Convenience manifest for contributors working from the repository root.
+# Runtime pins live in backend/requirements.txt; this file adds the test-only
+# tooling so `pip install -r requirements.txt` is enough to run the suite.
+-r backend/requirements-test.txt

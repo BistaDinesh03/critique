@@ -44,7 +44,7 @@ Critique tags issues designed for newcomers:
    # Windows cmd.exe
    .venv\Scripts\activate.bat
 
-   pip install -r backend/requirements.txt
+   pip install -r backend/requirements-test.txt
    ```
 
    If PowerShell blocks `Activate.ps1`, run
