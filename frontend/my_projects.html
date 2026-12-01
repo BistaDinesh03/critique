@@ -472,7 +472,7 @@
                         } else if (response.status === 401) {
                             success();
                             CritiqueUI.showToast('Session expired. Please sign in again.', 'error');
-                            var content = document.getElementById('my-projects-content');
+                            var content = document.getElementById('content');
                             if (content) {
                                 showLoginRequired(content);
                             }
