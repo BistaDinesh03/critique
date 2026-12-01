@@ -450,6 +450,65 @@ def test_written_feedback_comment_leads_choices_follow(tmp_path):
     assert comment_pos < meta_pos, "comment must render before its metadata"
     assert html.index('class="feedback-text"') < html.index('class="feedback-meta"')
     assert "Would use: Yes" in html
+    # With a comment to show, the empty note stays away.
+    assert "No written comments yet." not in html
+
+
+def test_owner_with_responses_but_no_comments_sees_the_empty_note(tmp_path):
+    """Ratings without a comment are a normal state (#932), not a failed load."""
+    data = results_data(
+        2,
+        {"very_clear": 50, "mostly_clear": 50, "confusing": 0},
+        {"yes": 50, "maybe": 50, "no": 0},
+        owner=True,
+        responses=[
+            {"id": 1, "clarity": "very_clear", "would_use": "yes",
+             "suggestion": None},
+            {"id": 2, "clarity": "mostly_clear", "would_use": "maybe",
+             "suggestion": ""},
+        ],
+    )
+    html = render_results(tmp_path, data)
+
+    assert "2 total responses" in html
+    assert "Written feedback" in html
+    assert "No written comments yet." in html
+    assert "The ratings above still count." in html
+    # The heading stays; the filter bar and the empty cards do not appear.
+    assert 'class="filter-bar"' not in html
+    assert 'class="feedback-card"' not in html
+    assert 'class="no-comments-note"' in html
+
+
+def test_public_view_never_sees_the_empty_comment_note(tmp_path):
+    data = results_data(
+        2,
+        {"very_clear": 100, "mostly_clear": 0, "confusing": 0},
+        {"yes": 100, "maybe": 0, "no": 0},
+        owner=False,
+        responses=[
+            {"id": 1, "clarity": "very_clear", "would_use": "yes",
+             "suggestion": None},
+        ],
+    )
+    html = render_results(tmp_path, data)
+
+    assert "Written feedback" not in html
+    assert "No written comments yet." not in html
+
+
+def test_zero_response_owner_keeps_the_no_feedback_state(tmp_path):
+    data = results_data(
+        0,
+        {"very_clear": 0, "mostly_clear": 0, "confusing": 0},
+        {"yes": 0, "maybe": 0, "no": 0},
+        owner=True,
+        responses=[],
+    )
+    html = render_results(tmp_path, data)
+
+    assert "No feedback yet" in html
+    assert "No written comments yet." not in html
 
 
 # ---------------------------------------------------------------------------
