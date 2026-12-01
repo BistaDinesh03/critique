@@ -3,7 +3,7 @@ uvicorn[standard]==0.54.0
 pytest==9.2.0
 pytest-cov==7.1.0
 httpx==0.28.1
-python-dotenv==1.0.1
+python-dotenv==1.2.4
 sqlalchemy==2.1.9
 itsdangerous==2.2.0
 psycopg[binary]==3.3.9
