@@ -188,16 +188,24 @@ def test_discover_out_of_range_page_shows_recovery_and_returns_to_page_1(tmp_pat
     assert any("First Page Project" in html for html in result["created"])
 
 
-def test_discover_out_of_range_page_preserves_search_and_keeps_page1_search_empty(tmp_path):
-    """Returning to page 1 from an out-of-range search page keeps the search filter and page-1 empty copy."""
+def test_discover_out_of_range_page_with_search_results_preserves_search(tmp_path):
+    """An out-of-range page whose search still has matches keeps page-not-found and the filter on the way back (#931)."""
+    sample_project = {
+        "id": 7,
+        "title": "Search Result Project",
+        "description": "A project matching the search.",
+        "question_text": "Is this clear?",
+        "response_count": 1,
+        "has_responded": False,
+    }
     fetch_routes = {
-        "/api/projects/?page=99&page_size=9&search=nonexistent": {
+        "/api/projects/?page=99&page_size=9&search=alpha": {
             "status": 200,
-            "body": {"items": [], "total_pages": 0, "total": 0, "page": 99, "page_size": 9},
+            "body": {"items": [], "total_pages": 2, "total": 12, "page": 99, "page_size": 9},
         },
-        "/api/projects/?page=1&page_size=9&search=nonexistent": {
+        "/api/projects/?page=1&page_size=9&search=alpha": {
             "status": 200,
-            "body": {"items": [], "total_pages": 0, "total": 0, "page": 1, "page_size": 9},
+            "body": {"items": [sample_project], "total_pages": 2, "total": 12, "page": 1, "page_size": 9},
         },
     }
     calls = [
@@ -226,12 +234,63 @@ def test_discover_out_of_range_page_preserves_search_and_keeps_page1_search_empt
         "discover.html",
         calls,
         fetch=fetch_routes,
-        location="/discover?page=99&search=nonexistent",
+        location="/discover?page=99&search=alpha",
         read={"byId": "project-list"},
     )
     values = result["values"]
 
     assert "That page doesn't exist" in values["outOfRangeHtml"]
-    assert values["pushedUrls"] == ["/discover?search=nonexistent"]
-    assert "No projects match your search" in values["page1Html"]
-    assert "Clear search" in values["page1Html"]
+    assert values["pushedUrls"] == ["/discover?search=alpha"]
+    # Project cards are appended as DOM nodes, so they show up in the captured
+    # markup rather than in the #project-list innerHTML string.
+    assert any("Search Result Project" in html for html in result["created"])
+
+
+def test_discover_page_2_empty_search_keeps_search_empty_state(tmp_path):
+    """A page > 1 whose search matches nothing keeps the search-empty copy and action (#931)."""
+    fetch_routes = {
+        "/api/projects/?page=2&page_size=9&search=nonexistent": {
+            "status": 200,
+            "body": {"items": [], "total_pages": 1, "total": 0, "page": 2, "page_size": 9},
+        },
+    }
+    result = run_harness(
+        tmp_path,
+        "discover.html",
+        [{"fn": "loadProjects", "args": [2]}],
+        fetch=fetch_routes,
+        location="/discover?page=2&search=nonexistent",
+        read={"byId": "project-list"},
+    )
+    html = result["html"]
+
+    assert "No projects match your search" in html
+    assert "Clear search" in html
+    assert "That page doesn't exist" not in html
+
+
+def test_discover_page_2_hide_answered_empty_keeps_caught_up_state(tmp_path):
+    """A signed-in page > 1 with every project answered keeps the hide_answered caught-up state (#931)."""
+    fetch_routes = {
+        "/auth/check": {"status": 200, "body": {"authenticated": True}},
+        "/api/projects/?page=2&page_size=9&hide_answered=true": {
+            "status": 200,
+            "body": {"items": [], "total_pages": 1, "total": 0, "page": 2, "page_size": 9},
+        },
+    }
+    result = run_harness(
+        tmp_path,
+        "discover.html",
+        [
+            {"fn": "loadProjects", "args": [2]},
+            {"evaluate": "document.getElementById('project-list').innerHTML", "as": "caughtUpHtml"},
+        ],
+        fetch=fetch_routes,
+        location="/discover?page=2&hide_answered=1",
+        read={"byId": "project-list"},
+    )
+    html = result["values"]["caughtUpHtml"]
+
+    assert "You're all caught up" in html
+    assert "Show answered projects" in html
+    assert "That page doesn't exist" not in html

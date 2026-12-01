@@ -396,6 +396,7 @@
         let currentPage = 1;
         const pageSize = 9;
         let totalPages = 1;
+        let lastTotal = null;
         let lastPaginationFocus = null;
         let isAuthenticated = !!(document.documentElement && document.documentElement.getAttribute('data-auth') === 'in');
         let hideAnswered = parseHideAnsweredParam(window.location.search);
@@ -525,7 +526,12 @@
             list.removeAttribute('role');
             list.removeAttribute('aria-label');
             const iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="empty-state-icon" aria-hidden="true" style="margin:0 auto var(--space-3);color:var(--text-muted);display:block;"><rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>';
-            if (currentPage > 1) {
+            // An out-of-range page and a filtered empty result can both return
+            // zero items. Only treat it as a missing page when a filter is not
+            // the reason the feed is empty, so search-empty and hide_answered
+            // keep their own copy and recovery actions (#931).
+            const filteredEmpty = lastTotal === 0 && (searchTerm || (hideAnswered && isAuthenticated));
+            if (currentPage > 1 && !filteredEmpty) {
                 list.innerHTML = '<div class="empty-state" role="status">' + iconSvg +
                     '<h3>That page doesn\'t exist</h3>' +
                     '<p>There aren\'t that many pages of projects right now. Head back to page 1 to keep browsing.</p>' +
@@ -705,6 +711,7 @@
                 const data = await response.json();
                 if (requestId !== latestLoadId) return;
                 totalPages = data.total_pages;
+                lastTotal = typeof data.total === 'number' ? data.total : null;
                 if (data.items.length === 0) { showEmpty(); } else { showProjects(data.items); }
             } catch (error) {
                 if (requestId !== latestLoadId) return;
