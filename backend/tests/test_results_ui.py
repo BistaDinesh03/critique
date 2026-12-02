@@ -170,6 +170,45 @@ def test_mixed_results_show_header_question_counts_and_bars(tmp_path):
     assert 'href="/discover" class="btn btn-secondary">Discover projects' in html
 
 
+def test_results_share_is_one_collapsed_disclosure(tmp_path):
+    """Sharing must not compete with the charts: one Share control, one
+    compact panel, and reopening never duplicates its actions."""
+    clarity, would_use = mixed_stats()
+    data = results_data(3, clarity, would_use, owner=True)
+    result = run(
+        tmp_path,
+        "project_results.html",
+        [
+            {"fn": "countResponses", "args": [data]},
+            {"fn": "renderPage", "args": [data]},
+            {
+                "evaluate": "document.querySelectorAll('.share-action').length",
+                "as": "before",
+            },
+            {"clickId": "toggle-results-share"},
+            {
+                "evaluate": "document.querySelectorAll('.share-action').length",
+                "as": "opened",
+            },
+            {"clickId": "toggle-results-share"},
+            {"clickId": "toggle-results-share"},
+            {
+                "evaluate": "document.querySelectorAll('.share-action').length",
+                "as": "reopened",
+            },
+        ],
+        read={"byId": "content"},
+        location="/project/1/results",
+    )
+
+    assert result["values"]["before"] == 0
+    assert result["values"]["opened"] == 4
+    assert result["values"]["reopened"] == 4
+    assert result["flags"]["results-share-panel"]["hidden"] is False
+    assert result["flags"]["toggle-results-share"]["ariaExpanded"] == "true"
+    assert result["ids"]["content"].count('id="toggle-results-share"') == 1
+
+
 def test_non_owner_with_responses_gets_give_feedback_cta(tmp_path):
     """A visitor on a public results page must not be told to get feedback (#902)."""
     clarity, would_use = mixed_stats()

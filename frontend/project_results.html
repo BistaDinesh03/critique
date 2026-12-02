@@ -48,10 +48,42 @@
             gap: var(--space-3);
         }
 
-        .print-btn {
+        .results-title-group {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: var(--space-3);
+            min-width: 0;
+        }
+
+        .results-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: var(--space-2);
+        }
+
+        .results-actions .btn {
             display: inline-flex;
             align-items: center;
             gap: var(--space-2);
+            min-height: 40px;
+            white-space: nowrap;
+        }
+
+        .results-share-panel {
+            margin-top: var(--space-3);
+        }
+
+        .results-share-panel[hidden] {
+            display: none;
+        }
+
+        .results-share-panel .share-grid {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+
+        .print-btn {
             cursor: pointer;
         }
 
@@ -365,6 +397,19 @@
 
             .results-title-row h2 {
                 font-size: var(--text-xl);
+            }
+
+            .results-actions {
+                width: 100%;
+            }
+
+            .results-actions .btn {
+                flex: 1 1 auto;
+                justify-content: center;
+            }
+
+            .results-share-panel .share-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
             }
         }
 
@@ -701,6 +746,38 @@
             }
         }
 
+        // One disclosure for sharing, rendered lazily so the results stay the
+        // focus and the actions only exist after someone asks for them.
+        function initResultsShare(data) {
+            const toggle = document.getElementById('toggle-results-share');
+            const panel = document.getElementById('results-share-panel');
+            if (!toggle || !panel) return;
+            let rendered = false;
+            panel.hidden = true;
+            toggle.addEventListener('click', function() {
+                const opening = panel.hidden;
+                if (opening && !rendered) {
+                    rendered = true;
+                    const lib = window.CritiqueShare;
+                    const renderPanel = (lib && typeof lib.renderSharePanel === 'function')
+                        ? lib.renderSharePanel
+                        : lib.renderCardShareRow;
+                    if (typeof renderPanel === 'function') {
+                        renderPanel(panel, {
+                            projectId: projectId,
+                            title: data.project_title || '',
+                            question: data.question_text || ''
+                        });
+                        if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                            window.CritiqueAnalytics.trackEvent('share_ui_shown', projectId);
+                        }
+                    }
+                }
+                panel.hidden = !opening;
+                toggle.setAttribute('aria-expanded', opening ? 'true' : 'false');
+            });
+        }
+
         function renderPage(data) {
             // Derive counts on demand so the page also renders correctly when
             // renderPage is invoked without a preceding countResponses call.
@@ -710,13 +787,22 @@
             const total = data.stats.total;
             let html = '';
 
-            // Compact header: title + total, project name, the question.
+            // Compact header: the result count and the project's question lead;
+            // sharing and print stay quiet in the top-right corner.
+            const hasShare = Boolean(window.CritiqueShare && typeof window.CritiqueShare.renderCardShareRow === 'function');
             html += '<header class="results-header">';
             html += '<div class="results-title-row">';
-            html += '<div style="display:flex;align-items:center;gap:var(--space-3);flex-wrap:wrap;">';
+            html += '<div class="results-title-group">';
             html += '<h1>Feedback results</h1>';
             html += '<span class="total-badge">' + total + ' total response' + (total !== 1 ? 's' : '') + '</span>';
             html += '</div>';
+            html += '<div class="results-actions no-print">';
+            if (hasShare) {
+                html += '<button type="button" class="btn btn-secondary" id="toggle-results-share" aria-expanded="false" aria-controls="results-share-panel">';
+                html += '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>';
+                html += 'Share';
+                html += '</button>';
+            }
             if (total > 0) {
                 html += '<button type="button" class="btn btn-secondary print-btn" id="print-results-btn" aria-label="Print or save feedback as PDF">';
                 html += '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>';
@@ -724,8 +810,17 @@
                 html += '</button>';
             }
             html += '</div>';
+            html += '</div>';
             html += '<p class="project-name">' + escapeHtml(data.project_title) + '</p>';
-            html += '<div class="results-share-panel" id="results-share-panel"></div>';
+            if (data.question_text) {
+                html += '<div class="question-card">';
+                html += '<p class="question-label">The Question</p>';
+                html += '<p class="question-text">' + escapeHtml(data.question_text) + '</p>';
+                html += '</div>';
+            }
+            if (hasShare) {
+                html += '<div class="results-share-panel no-print" id="results-share-panel" hidden></div>';
+            }
             if (data.is_owner && data.unread_count > 0) {
                 html += '<p class="unread-notice">' + data.unread_count + ' new response' + (data.unread_count !== 1 ? 's' : '') + ' · marked as read</p>';
             }
@@ -736,12 +831,6 @@
                 html += '<span class="reach-metric"><strong>' + impressions + '</strong> discover impression' + (impressions !== 1 ? 's' : '') + '</span>';
                 html += '<span class="reach-separator" aria-hidden="true">·</span>';
                 html += '<span class="reach-metric"><strong>' + views + '</strong> page view' + (views !== 1 ? 's' : '') + '</span>';
-                html += '</div>';
-            }
-            if (data.question_text) {
-                html += '<div class="question-card">';
-                html += '<p class="question-label">The Question</p>';
-                html += '<p class="question-text">' + escapeHtml(data.question_text) + '</p>';
                 html += '</div>';
             }
             html += '</header>';
@@ -767,16 +856,7 @@
                 html += '<a href="/discover" class="btn btn-secondary">Discover projects</a>';
                 html += '</div>';
                 content.innerHTML = html;
-                if (window.CritiqueShare && typeof window.CritiqueShare.renderCardShareRow === 'function') {
-                    window.CritiqueShare.renderCardShareRow(
-                        document.getElementById('results-share-panel'),
-                        {
-                            projectId: projectId,
-                            title: data.project_title || '',
-                            question: data.question_text || ''
-                        }
-                        );
-                    }
+                initResultsShare(data);
                 return;
             }
 
@@ -838,16 +918,7 @@
             html += renderActions(data.is_owner, Boolean(data.question_text));
 
             content.innerHTML = html;
-            if (window.CritiqueShare && typeof window.CritiqueShare.renderCardShareRow === 'function') {
-                window.CritiqueShare.renderCardShareRow(
-                    document.getElementById('results-share-panel'),
-                    {
-                        projectId: projectId,
-                        title: data.project_title || '',
-                        question: data.question_text || ''
-                    }
-                    );
-                }
+            initResultsShare(data);
 
             // Delegated filtering (no inline onclick handlers).
             var filterBar = content.querySelector('.filter-bar');
@@ -920,7 +991,14 @@
             }
         }
 
-        loadResults();
+        // The shared scripts that provide CritiqueShare are parsed after this
+        // block; render only once they exist so the Share control is never
+        // silently missing on a fast response.
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', loadResults);
+        } else {
+            loadResults();
+        }
 
         async function checkAuth() {
             try {
@@ -955,30 +1033,10 @@
                 </div>
                 <p>Ask one question. Get real answers.</p>
             </div>
-            <div class="footer-links">
-                <div class="footer-col">
-                    <h4>Explore</h4>
-                    <ul>
-                        <li><a href="/discover">Discover</a></li>
-                        <li><a href="/#submit">Submit a project</a></li>
-                    </ul>
-                </div>
-                <div class="footer-col">
-                    <h4>Community</h4>
-                    <ul>
-                        <li><a href="https://github.com/BistaDinesh03/critique/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">Contribute</a></li>
-                        <li><a href="https://github.com/BistaDinesh03/critique" target="_blank" rel="noopener noreferrer" aria-label="Critique on GitHub"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:4px;"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>GitHub</a></li>
-                        <li><a href="https://github.com/BistaDinesh03/critique/issues/new" target="_blank" rel="noopener noreferrer">Report an issue</a></li>
-                    </ul>
-                </div>
-            </div>
-        </div>
-        <div class="footer-contribute">
-            <div class="footer-contribute-copy">
-                <h4>Want to help improve Critique?</h4>
-                <p>Contribute code, report an issue, or help make feedback better for everyone.</p>
-            </div>
-            <a href="https://github.com/BistaDinesh03/critique/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer" class="btn btn-secondary footer-contribute-btn">Explore contributions</a>
+            <a class="footer-github" href="https://github.com/BistaDinesh03/critique" target="_blank" rel="noopener noreferrer" aria-label="Critique on GitHub">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+                GitHub
+            </a>
         </div>
         <div class="footer-bottom">
             <span>© <span id="footer-year" class="footer-year">2026</span> Critique · Open source · Free to use</span>

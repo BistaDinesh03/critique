@@ -148,13 +148,14 @@ def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
     assert 'href="/project/1"' in html
     assert 'href="/project/2/results"' in html
     assert "View project" in html
-    assert "View Feedback" in html
+    assert "View feedback" in html
+    # A project with no responses does not link to an empty results page.
+    assert 'href="/project/1/results"' not in html
     assert "toggleShare(this)" in html
     assert "deleteProject(2, this)" in html
 
     # Each card action has an accessible name that includes its project title.
     assert 'aria-label="View project: Weather App"' in html
-    assert 'aria-label="View feedback: Weather App"' in html
     assert 'aria-label="Share: Weather App"' in html
 
     assert 'aria-label="View project: Notes CLI"' in html

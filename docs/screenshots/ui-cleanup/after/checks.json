@@ -1,0 +1,664 @@
+{
+  "summary": {
+    "total": 101,
+    "passed": 101,
+    "failed": 0,
+    "failures": []
+  },
+  "checks": [
+    {
+      "check": "detail: exactly one Share entry point",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "check": "detail: standalone Copy link is gone",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "detail: share actions stay hidden before opening",
+      "ok": true,
+      "detail": {
+        "panels": 0,
+        "native": 0,
+        "actions": 0,
+        "copyLink": 0
+      }
+    },
+    {
+      "check": "detail: content is present before sharing",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "detail: opening reveals four actions",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "detail: opening reveals one native control",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "detail: exactly one Copy link in the panel",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "detail: panel is expanded and not hidden",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "detail: copy link confirms",
+      "ok": true,
+      "detail": [
+        "\u2713\nLink copied\n\u00d7"
+      ]
+    },
+    {
+      "check": "detail: copy link yields canonical URL",
+      "ok": true,
+      "detail": "http://127.0.0.1:8098/project/46"
+    },
+    {
+      "check": "detail: repeated open/close leaves one surface",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "detail: Share toggle takes keyboard focus",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "detail: Enter collapses the panel",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "detail: Enter expands the panel again",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "detail: feedback area is taller than the share panel",
+      "ok": true,
+      "detail": {
+        "content": {
+          "x": 304,
+          "y": 752.5,
+          "width": 672,
+          "height": 731.875
+        },
+        "panel": {
+          "x": 304,
+          "y": 243.375,
+          "width": 672,
+          "height": 105.59375
+        }
+      }
+    },
+    {
+      "check": "detail: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "detail: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "detail: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "detail mobile: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "check": "detail mobile: actions wrap to two columns",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "check": "detail mobile: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "detail mobile: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "detail mobile: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "detail dark: dark theme applied",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "detail dark: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "check": "detail dark: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "detail dark: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "detail dark: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "results: total response count is clear",
+      "ok": true,
+      "detail": "3 total responses"
+    },
+    {
+      "check": "results: question is visible",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "results: charts are primary",
+      "ok": true,
+      "detail": {
+        "cards": 2,
+        "bars": 6
+      }
+    },
+    {
+      "check": "results: print / PDF is available",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "results: exactly one Share entry point",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "results: share actions stay collapsed",
+      "ok": true,
+      "detail": {
+        "panels": 0,
+        "native": 0,
+        "actions": 0,
+        "copyLink": 0
+      }
+    },
+    {
+      "check": "results: opening reveals four actions",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "results: opening reveals one native control",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "results: exactly one Copy link in the panel",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "results: repeated open/close leaves one surface",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "results: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "results: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "results: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "results mobile: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "check": "results mobile: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "results mobile: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "results mobile: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "results dark: dark theme applied",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "results dark: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "results dark: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "results dark: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "my projects: one Share control per card",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "check": "my projects: no native control before opening",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "check": "my projects: feedback link only where responses exist",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "my projects: every card still links to its project",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "my projects: opening a card reveals four actions",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "my projects: opening a card reveals one native control",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "my projects: exactly one Copy link in the card panel",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "my projects: closing removes the whole surface",
+      "ok": true,
+      "detail": {
+        "panels": 0,
+        "native": 0,
+        "actions": 0,
+        "copyLink": 0
+      }
+    },
+    {
+      "check": "my projects: reopening never leaves duplicate controls",
+      "ok": true,
+      "detail": {
+        "panels": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "my projects: other card is untouched",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "my projects: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "my projects: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "my projects: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "my projects mobile: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "check": "my projects mobile: action labels never break mid-word",
+      "ok": true,
+      "detail": [
+        {
+          "text": "View project",
+          "height": 38,
+          "whiteSpace": "nowrap"
+        },
+        {
+          "text": "View feedback",
+          "height": 38,
+          "whiteSpace": "nowrap"
+        },
+        {
+          "text": "Share",
+          "height": 38,
+          "whiteSpace": "nowrap"
+        },
+        {
+          "text": "Delete",
+          "height": 32,
+          "whiteSpace": "nowrap"
+        },
+        {
+          "text": "View project",
+          "height": 38,
+          "whiteSpace": "nowrap"
+        },
+        {
+          "text": "Share",
+          "height": 38,
+          "whiteSpace": "nowrap"
+        },
+        {
+          "text": "Delete",
+          "height": 32,
+          "whiteSpace": "nowrap"
+        }
+      ]
+    },
+    {
+      "check": "my projects mobile: opening share keeps layout contained",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "check": "my projects mobile: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "my projects mobile: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "my projects mobile: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "my projects dark: dark theme applied",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "my projects dark: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "my projects dark: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "my projects dark: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "submission failure: success is never shown",
+      "ok": true,
+      "detail": "Server exploded"
+    },
+    {
+      "check": "submission failure: error is shown",
+      "ok": true,
+      "detail": "Server exploded"
+    },
+    {
+      "check": "submission failure: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "submission failure: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "submission failure: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "submission success: not shown before the server answers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "submission success: confirmed after 201",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "submission success: one Share project path",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "submission success: share options stay collapsed",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "submission success: one Copy link in the revealed panel",
+      "ok": true,
+      "detail": {
+        "sections": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "submission success: four compact actions, one native control",
+      "ok": true,
+      "detail": {
+        "sections": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "submission success: no repeated large share buttons",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "submission success: reopening never duplicates the panel",
+      "ok": true,
+      "detail": {
+        "sections": 1,
+        "native": 1,
+        "actions": 4,
+        "copyLink": 1
+      }
+    },
+    {
+      "check": "submission success: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "submission success: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "submission success: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "footer: brand tagline is present",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "footer: exactly one GitHub link",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "footer: duplicate nav columns are gone",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "footer: contribution banner is gone",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "footer: copyright year is current",
+      "ok": true,
+      "detail": "2026"
+    },
+    {
+      "check": "footer: compact height",
+      "ok": true,
+      "detail": {
+        "x": 0,
+        "y": 752.046875,
+        "width": 1280,
+        "height": 147.78125
+      }
+    },
+    {
+      "check": "footer: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "footer: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "footer: no failed requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "footer dark: dark theme applied",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "footer dark: no JS page errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "footer dark: no unexpected console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "check": "footer dark: no failed requests",
+      "ok": true,
+      "detail": []
+    }
+  ]
+}
