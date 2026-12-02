@@ -179,7 +179,7 @@ var CritiqueShare = (function() {
         if (!nativeShareSupported()) return null;
 
         var current = getPost || function() { return data.post; };
-        var button = make('button', 'btn btn-primary share-native', label || 'Share project');
+        var button = make('button', 'btn btn-secondary share-native', label || 'Share via device');
         button.type = 'button';
         button.title = 'Open your device share sheet';
 
@@ -431,33 +431,43 @@ var CritiqueShare = (function() {
         return panel;
     }
 
-    // The inline share row on a My Projects card: the same four actions in a
-    // balanced 2×2, sized for the card. `host` is where the row lives (the
-    // card's info column in the page, any container in tests).
-    function renderCardShareRow(host, data) {
-        var url = projectUrl(data.projectId);
-        var post = suggestedPost(data.title, url, data.question);
+    // One sharing surface for every place that offers it: the optional native
+    // sheet (where the browser has one) above the same four compact actions.
+    // Everything is returned inside a single wrapper, so a caller that opens
+    // and closes the surface can remove all of it in one move and never leave
+    // a stray native button behind.
+    function renderSharePanel(host, data, options) {
+        var opts = options || {};
+        var url = data.url || projectUrl(data.projectId);
+        var post = data.post || suggestedPost(data.title, url, data.question);
+        var getPost = opts.getPost || null;
 
-        var row = buildActions({
-            projectId: data.projectId,
-            title: data.title,
-            url: url,
-            post: post
-        }, null, 'card-share');
-        row.setAttribute('role', 'group');
-        row.setAttribute('aria-label', 'Share ' + data.title);
-
-        // Same native control above the card's four actions, and only where
-        // the browser offers the sheet.
+        var wrap = make('div', 'share-panel-actions');
+        wrap.setAttribute('role', 'group');
+        wrap.setAttribute('aria-label', 'Share ' + data.title);
         var nativeShare = nativeShareAction({
             projectId: data.projectId,
             title: data.title,
             url: url,
             post: post
-        }, null, data.projectId);
-        if (nativeShare) host.appendChild(nativeShare);
+        }, getPost, data.projectId, opts.nativeLabel || 'Share via device');
+        if (nativeShare) wrap.appendChild(nativeShare);
 
-        host.appendChild(row);
+        wrap.appendChild(buildActions({
+            projectId: data.projectId,
+            title: data.title,
+            url: url,
+            post: post
+        }, getPost, opts.gridClass));
+        host.appendChild(wrap);
+        return wrap;
+    }
+
+    // The inline share row on a My Projects card: the same actions in a
+    // balanced 2×2, sized for the card. `host` is where the row lives (the
+    // card's info column in the page, any container in tests).
+    function renderCardShareRow(host, data) {
+        var row = renderSharePanel(host, data, { gridClass: 'card-share' });
         track('share_ui_shown', data.projectId);
         return row;
     }
@@ -467,6 +477,7 @@ var CritiqueShare = (function() {
         suggestedPost: suggestedPost,
         shareUrls: shareUrls,
         renderSuccess: renderSuccess,
+        renderSharePanel: renderSharePanel,
         renderCardShareRow: renderCardShareRow
     };
 })();

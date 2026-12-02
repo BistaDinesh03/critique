@@ -808,7 +808,7 @@ def test_view_feedback_and_delete_survive_next_to_share(tmp_path):
     # The old actions are untouched...
     assert 'href="/project/1/results"' in content
     assert 'aria-label="View feedback: Sentry bot"' in content
-    assert '>View Feedback</a>' in content
+    assert '>View feedback</a>' in content
     assert "deleteProject(1, this)" in content
     # ...and Share is wired to that card's own data, collapsed by default.
     assert 'onclick="toggleShare(this)"' in content
@@ -976,7 +976,7 @@ def test_the_share_ui_stays_calm_stacks_on_a_phone_and_keeps_focus_visible():
 # name there.
 REVEAL_BUTTON = "Share project"
 NATIVE_BUTTON = "Share via device"
-CARD_NATIVE_BUTTON = "Share project"
+CARD_NATIVE_BUTTON = "Share via device"
 
 
 def share_stub(outcome="resolve"):
@@ -1239,6 +1239,73 @@ def test_the_card_row_offers_the_native_sheet_too(tmp_path):
     assert shares[0]["text"].endswith(TEST_ORIGIN + "/project/1")
     assert share_action_texts(result) == ["X", "Reddit", "Copy link", "Copy post"]
     assert result["clipboard"] == []
+
+
+def test_reopening_a_card_share_never_leaves_duplicate_controls(tmp_path):
+    """Regression: each open used to append a native button that close never
+    removed, so the card accumulated "Share project" buttons.
+
+    Open, close, then open again. Closing must remove the whole share
+    surface, and reopening must leave exactly one of it.
+    """
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [
+            share_stub(),
+            {"fn": "loadProjects", "args": []},
+            WAIT_FOR_RENDER,
+            {
+                "evaluate": (
+                    "toggleShare(document.getElementById('share-toggle-1')); 'open'"
+                ),
+                "as": "open",
+            },
+            {
+                "evaluate": (
+                    "({panels: document.querySelectorAll('.share-panel-actions').length, "
+                    "native: document.querySelectorAll('.share-native').length, "
+                    "actions: document.querySelectorAll('.share-action').length})"
+                ),
+                "as": "opened",
+            },
+            {
+                "evaluate": (
+                    "toggleShare(document.getElementById('share-toggle-1')); 'close'"
+                ),
+                "as": "close",
+            },
+            {
+                "evaluate": (
+                    "({panels: document.querySelectorAll('.share-panel-actions').length, "
+                    "native: document.querySelectorAll('.share-native').length, "
+                    "actions: document.querySelectorAll('.share-action').length})"
+                ),
+                "as": "closed",
+            },
+            {
+                "evaluate": (
+                    "toggleShare(document.getElementById('share-toggle-1')); 'reopen'"
+                ),
+                "as": "reopen",
+            },
+            {
+                "evaluate": (
+                    "({panels: document.querySelectorAll('.share-panel-actions').length, "
+                    "native: document.querySelectorAll('.share-native').length, "
+                    "actions: document.querySelectorAll('.share-action').length})"
+                ),
+                "as": "reopened",
+            },
+        ],
+        fetch={MY_PROJECTS_URL: {"status": 200, "body": [MY_PROJECTS_LIST[0]]}},
+    )
+
+    assert result["values"]["opened"] == {"panels": 1, "native": 1, "actions": 4}
+    assert result["values"]["closed"] == {"panels": 0, "native": 0, "actions": 0}
+    assert result["values"]["reopened"] == {"panels": 1, "native": 1, "actions": 4}
+    # The card still has exactly one visible Share entry point.
+    assert result["ids"]["content"].count('onclick="toggleShare(this)"') == 1
 
 
 def test_the_native_share_path_is_gated_on_the_api_existing():
