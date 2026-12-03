@@ -812,3 +812,94 @@ def test_owner_reach_metrics_rendering(tmp_path):
     visitor_data["views_count"] = None
     visitor_html = render_results(tmp_path, visitor_data)
     assert 'class="reach-metrics"' not in visitor_html
+
+
+# ---------------------------------------------------------------------------
+# Clarity filter announcements (#958)
+# ---------------------------------------------------------------------------
+
+
+def click_filter(filter_value, label):
+    """Fire the filter bar's delegated click for one button.
+
+    The harness cannot click a button that the page created through innerHTML
+    (it only finds created elements by their own text), so the test hands the
+    delegated handler the same event a real click would: a target that answers
+    `closest('.filter-btn')` and carries the button's data-filter and label.
+    """
+    return (
+        "(function(){"
+        f"var value = {filter_value!r};"
+        f"var label = {label!r};"
+        "var fake = {"
+        "  closest: function () { return this; },"
+        "  getAttribute: function (name) { return name === 'data-filter' ? value : null; },"
+        "  setAttribute: function () {},"
+        "  classList: { add: function () {}, remove: function () {} },"
+        "  textContent: label"
+        "};"
+        "var bar = document.querySelector('.filter-bar');"
+        "bar.handlers.filter(function (h) { return h.type === 'click'; })"
+        ".forEach(function (h) { h.fn({ target: fake, preventDefault: function () {} }); });"
+        "return true;"
+        "})()"
+    )
+
+
+def filter_click_calls(filter_value, label):
+    """Render the results page, click one clarity filter, and read the announcement."""
+    return [
+        {"evaluate": click_filter(filter_value, label), "as": "clicked"},
+        {"evaluate": "new Promise(function (resolve) { setTimeout(resolve, 5); })", "as": "tick"},
+        {"evaluate": "document.getElementById('filter-status').textContent", "as": "announcement"},
+        {"evaluate": "document.getElementById('filter-status').getAttribute('role')", "as": "role"},
+        {"evaluate": "document.getElementById('filter-status').getAttribute('aria-live')", "as": "live"},
+        {
+            "evaluate": (
+                "Array.prototype.map.call("
+                "document.querySelectorAll('.filter-btn'),"
+                "function (b) { return b.getAttribute('aria-controls'); }).join(',')"
+            ),
+            "as": "controls",
+        },
+    ]
+
+
+def filtered_results(tmp_path, filter_value, label):
+    data = results_data(
+        3,
+        {"very_clear": 66.7, "mostly_clear": 0, "confusing": 33.3},
+        {"yes": 66.7, "maybe": 0, "no": 33.3},
+        owner=True,
+        responses=[
+            {"id": 1, "clarity": "very_clear", "would_use": "yes", "suggestion": "Clear."},
+            {"id": 2, "clarity": "very_clear", "would_use": "yes", "suggestion": "Nice."},
+            {"id": 3, "clarity": "confusing", "would_use": "no", "suggestion": "Unclear."},
+        ],
+    )
+    result = run(
+        tmp_path,
+        "project_results.html",
+        [{"fn": "countResponses", "args": [data]}, {"fn": "renderPage", "args": [data]}]
+        + filter_click_calls(filter_value, label),
+        read={"byId": "content"},
+        location="/project/1/results",
+    )
+    return result["values"]
+
+
+def test_a_clarity_filter_announces_the_visible_count(tmp_path):
+    values = filtered_results(tmp_path, "very_clear", "Very clear (2)")
+
+    assert values["announcement"] == (
+        "Showing 2 of 3 written feedback comments. Filter: Very clear."
+    )
+    assert values["role"] == "status"
+    assert values["live"] == "polite"
+    assert values["controls"] == "feedback-list,feedback-list,feedback-list,feedback-list"
+
+
+def test_a_filter_with_no_matches_announces_that_none_match(tmp_path):
+    values = filtered_results(tmp_path, "mostly_clear", "Mostly clear (0)")
+
+    assert values["announcement"] == "No written feedback matches Mostly clear."
