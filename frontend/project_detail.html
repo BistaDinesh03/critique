@@ -413,11 +413,27 @@
             <ol class="breadcrumbs">
                 <li><a href="/">Home</a></li>
                 <li aria-hidden="true" class="breadcrumb-separator">/</li>
-                <li><a href="/discover">Discover</a></li>
+                <li><a id="breadcrumb-discover" href="/discover">Discover</a></li>
                 <li aria-hidden="true" class="breadcrumb-separator">/</li>
                 <li aria-current="page"><span id="breadcrumb-current">Project</span></li>
             </ol>
         </nav>
+        <script>
+        // The breadcrumb returns to the Discover feed the visitor came from, search and filters included (#960).
+        // A direct visit has no stored context, so the link keeps its plain /discover target.
+        (function () {
+            var link = document.getElementById('breadcrumb-discover');
+            if (!link) return;
+            var stored = null;
+            try {
+                stored = sessionStorage.getItem('critique_discover_return');
+            } catch (err) {
+                return;
+            }
+            if (typeof stored !== 'string') return;
+            if (stored === '/discover' || stored.indexOf('/discover?') === 0) link.setAttribute('href', stored);
+        })();
+        </script>
         <noscript>
             <div class="alert alert-warning" role="note">
                 Critique needs JavaScript to show live content.

@@ -809,6 +809,8 @@
                 try {
                     sessionStorage.setItem('critique_discover_scroll', window.scrollY.toString());
                     sessionStorage.setItem('critique_discover_page', currentPage.toString());
+                    // The project detail breadcrumb returns to this exact feed, search and filters included (#960).
+                    sessionStorage.setItem('critique_discover_return', window.location.pathname + window.location.search);
                 } catch (err) {}
             }
         });
