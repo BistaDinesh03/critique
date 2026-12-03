@@ -442,7 +442,10 @@
             }
         }
 
-        function updateDiscoverUrl(page, shouldHide, term) {
+        // replace: in-place updates (the search box) overwrite the current history
+        // entry, so typing does not fill Back with every debounced query (#959).
+        // Page and hide_answered changes stay real navigation steps.
+        function updateDiscoverUrl(page, shouldHide, term, replace) {
             try {
                 const url = new URL(window.location.pathname + window.location.search, window.location.origin);
                 if (page > 1) {
@@ -460,7 +463,13 @@
                 } else {
                     url.searchParams.delete('search');
                 }
-                history.pushState({ page: page, hide_answered: shouldHide, search: term || '' }, '', url.pathname + url.search + (window.location.hash || ''));
+                const state = { page: page, hide_answered: shouldHide, search: term || '' };
+                const target = url.pathname + url.search + (window.location.hash || '');
+                if (replace) {
+                    history.replaceState(state, '', target);
+                } else {
+                    history.pushState(state, '', target);
+                }
             } catch (e) {}
         }
 
@@ -747,7 +756,7 @@
         function setSearch(term) {
             searchTerm = (term || '').trim();
             syncSearchControl();
-            updateDiscoverUrl(1, hideAnswered, searchTerm);
+            updateDiscoverUrl(1, hideAnswered, searchTerm, true);
             return loadProjects(1);
         }
 
