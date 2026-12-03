@@ -97,8 +97,6 @@
         --accent-solid: #2563eb;    /* filled buttons: white text = 5.17:1 */
         --accent-solid-hover: #1d4ed8;
         --text-muted: #a5b4c8;      /* 4.91:1 on #334155 */
-        --heading-label-accent: #6391f2;
-        --steps: #8aacf4;
 
         --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
         --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.6);
@@ -1364,7 +1362,7 @@ img {
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.08em;
-    color: var(--heading-label-accent);
+    color: var(--accent);
     margin-bottom: var(--space-3);
 }
 
