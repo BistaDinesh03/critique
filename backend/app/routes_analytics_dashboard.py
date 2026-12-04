@@ -71,6 +71,20 @@ def get_analytics_dashboard(
     total_feedback_starts = count_event("feedback_start")
     total_feedback_submits = count_event("feedback_submit")
     total_project_submits = count_event("project_submit")
+    total_project_create_attempts = count_event("project_create_attempt")
+    total_project_published = count_event("project_published")
+    total_project_create_validation_failed = count_event("project_create_validation_failed")
+    total_project_create_rate_limited = count_event("project_create_rate_limited")
+    total_project_create_unauthorized = count_event("project_create_unauthorized")
+    total_project_create_forbidden = count_event("project_create_forbidden")
+    total_project_create_server_error = count_event("project_create_server_error")
+    total_project_create_network_error = count_event("project_create_network_error")
+    total_first_feedback_received = count_event("first_feedback_received")
+    total_maker_feedback_viewed = count_event("maker_feedback_viewed")
+    total_maker_returned_to_feedback = count_event("maker_returned_to_feedback")
+    total_feedback_notification_queued = count_event("feedback_notification_queued")
+    total_feedback_notification_sent = count_event("feedback_notification_sent")
+    total_feedback_notification_failed = count_event("feedback_notification_failed")
     total_login_prompts = count_event("login_prompt_shown")
     total_login_starts = count_event("login_started")
     total_login_successes = count_event("login_success")
@@ -132,6 +146,14 @@ def get_analytics_dashboard(
         + total_feedback_server_error
         + total_feedback_network_error
     )
+    project_create_recorded_failures = (
+        total_project_create_validation_failed
+        + total_project_create_rate_limited
+        + total_project_create_unauthorized
+        + total_project_create_forbidden
+        + total_project_create_server_error
+        + total_project_create_network_error
+    )
     # For a new time range, reason errors and legacy errors describe the same
     # failures, so max() reconciles both without double counting. Historical
     # periods have only the legacy event, which keeps them reconcilable too.
@@ -155,6 +177,21 @@ def get_analytics_dashboard(
             "feedback_starts": total_feedback_starts,
             "feedback_submits": total_feedback_submits,
             "project_submits": total_project_submits,
+            "project_create_attempts": total_project_create_attempts,
+            "project_published": total_project_published,
+            "project_create_validation_failed": total_project_create_validation_failed,
+            "project_create_rate_limited": total_project_create_rate_limited,
+            "project_create_unauthorized": total_project_create_unauthorized,
+            "project_create_forbidden": total_project_create_forbidden,
+            "project_create_server_error": total_project_create_server_error,
+            "project_create_network_error": total_project_create_network_error,
+            "project_create_recorded_failures": project_create_recorded_failures,
+            "first_feedback_received": total_first_feedback_received,
+            "maker_feedback_viewed": total_maker_feedback_viewed,
+            "maker_returned_to_feedback": total_maker_returned_to_feedback,
+            "feedback_notification_queued": total_feedback_notification_queued,
+            "feedback_notification_sent": total_feedback_notification_sent,
+            "feedback_notification_failed": total_feedback_notification_failed,
             "unique_visitors": unique_visitors,
             "login_prompts_shown": total_login_prompts,
             "login_started": total_login_starts,
@@ -220,6 +257,19 @@ def get_analytics_dashboard(
             "email_link_expired_per_email_verification_sent": f"{pct(count_event('email_link_expired'), total_email_verification_sent)}%",
             "email_link_invalid_per_email_verification_sent": f"{pct(count_event('email_link_invalid'), total_email_verification_sent)}%",
             "email_link_failed_per_email_verification_sent": f"{pct(count_event('email_link_failed'), total_email_verification_sent)}%",
+            "project_published_per_project_create_attempt": f"{pct(total_project_published, total_project_create_attempts)}%",
+            "project_create_failures_per_project_create_attempt": f"{pct(project_create_recorded_failures, total_project_create_attempts)}%",
+            "project_create_validation_failed_per_project_create_attempt": f"{pct(total_project_create_validation_failed, total_project_create_attempts)}%",
+            "project_create_rate_limited_per_project_create_attempt": f"{pct(total_project_create_rate_limited, total_project_create_attempts)}%",
+            "project_create_unauthorized_per_project_create_attempt": f"{pct(total_project_create_unauthorized, total_project_create_attempts)}%",
+            "project_create_forbidden_per_project_create_attempt": f"{pct(total_project_create_forbidden, total_project_create_attempts)}%",
+            "project_create_server_error_per_project_create_attempt": f"{pct(total_project_create_server_error, total_project_create_attempts)}%",
+            "project_create_network_error_per_project_create_attempt": f"{pct(total_project_create_network_error, total_project_create_attempts)}%",
+            "first_feedback_received_per_project_published": f"{pct(total_first_feedback_received, total_project_published)}%",
+            "maker_feedback_viewed_per_first_feedback_received": f"{pct(total_maker_feedback_viewed, total_first_feedback_received)}%",
+            "maker_returned_to_feedback_per_maker_feedback_viewed": f"{pct(total_maker_returned_to_feedback, total_maker_feedback_viewed)}%",
+            "feedback_notification_sent_per_feedback_notification_queued": f"{pct(total_feedback_notification_sent, total_feedback_notification_queued)}%",
+            "feedback_notification_failed_per_feedback_notification_queued": f"{pct(total_feedback_notification_failed, total_feedback_notification_queued)}%",
         },
         "labels": {
             "event_ratios": "Event counts divided by event counts. These are not unique-user conversion rates.",
@@ -230,5 +280,11 @@ def get_analytics_dashboard(
             "feedback_submit_rate_limited": "Intentional HTTP 429 throttling, not an application defect.",
             "feedback_recorded_outcomes": "Submits plus already-responded, unauthorized, and error outcomes. For a new range, reason errors and legacy errors describe the same failures, so the larger count is used instead of summing both.",
             "feedback_application_defects": "Validation, forbidden, missing-project, server, and network failures. Excludes intentional rate limiting and the defensive 401 gate.",
+            "project_submit": "Legacy client-side project submission success event. Kept for historical continuity; project_published is the authoritative server-side publication event.",
+            "project_published": "Authoritative server-side event emitted only after a project and its first question are committed successfully.",
+            "first_feedback_received": "Server-side event emitted when a project receives its first stored feedback response.",
+            "maker_feedback_viewed": "Recorded when a maker loads feedback and unread feedback is marked as read for the first time in that state.",
+            "maker_returned_to_feedback": "Recorded when a maker returns and new unread feedback is marked as read after a prior read.",
+            "project_create_recorded_failures": "Sum of project creation reason-specific failure events recorded by the client.",
         },
     }
