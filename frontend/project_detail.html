@@ -757,10 +757,24 @@
             if (q) {
                 html += '<div class="question-block"><div class="question-label">The Maker\'s Question</div><div class="question-text">' + escapeHtml(q.text) + '</div></div>';
                 if (data.is_owner) {
-                    // Owners cannot self-review: no "Your feedback" section at all,
-                    // just a banner that tells them where others' answers live.
-                    html += '<div class="eyebrow">Project owner</div>'
-                        + '<div class="response-form-card" style="margin-block:var(--space-2);font-size:var(--text-sm);color:var(--text-secondary); padding:var(--space-4)">This is your project, so you can\'t submit feedback on it yourself. See how others responded on the <a href="/project/' + encodeURIComponent(String(p.id)) + '/results" style="color:var(--accent);">results page</a></div></div>';
+                    // Owners cannot self-review: no "Your feedback" section at all.
+                    var ownerCount = (Array.isArray(responses) && responses.length > 0) ? responses.length : (p.response_count || 0);
+                    html += '<div class="eyebrow">Project owner</div>';
+                    html += '<div class="response-form-card" style="margin-block:var(--space-2);font-size:var(--text-sm);color:var(--text-secondary); padding:var(--space-4)">';
+                    html += '<p style="margin:0 0 var(--space-2) 0;">This is your project, so you can\'t submit feedback on it yourself.</p>';
+                    if (ownerCount > 0) {
+                        html += '<p style="margin:0;">See how others responded on the <a href="/project/' + encodeURIComponent(String(p.id)) + '/results" style="color:var(--accent);">results page</a>.</p>';
+                    } else {
+                        html += '<div id="owner-empty-feedback" class="owner-empty-feedback">';
+                        html += '<h3 style="margin:0 0 var(--space-2) 0;font-size:var(--text-base);color:var(--text-primary);">No feedback yet</h3>';
+                        html += '<p style="margin:0 0 var(--space-3) 0;">Share this project with 2\u20133 people who can answer your question to get your first response.</p>';
+                        html += '<div class="owner-empty-actions" style="display:flex;gap:var(--space-2);flex-wrap:wrap;align-items:center;">';
+                        html += '<button type="button" class="btn btn-primary" id="owner-copy-link">Copy link</button>';
+                        html += '<button type="button" class="btn btn-secondary" id="owner-share-project">Share project</button>';
+                        html += '<a href="/project/' + encodeURIComponent(String(p.id)) + '/results" class="btn btn-ghost">View results</a>';
+                        html += '</div></div>';
+                    }
+                    html += '</div>';
                 } else {
                     html += '<div class="eyebrow">Your feedback</div>';
                     if (serverResponded || sessionSubmitted) {
@@ -840,6 +854,26 @@
                         shareToggle.setAttribute('aria-expanded', opening ? 'true' : 'false');
                     });
                 }
+            }
+            const ownerCopyBtn = document.getElementById('owner-copy-link');
+            if (ownerCopyBtn) {
+                ownerCopyBtn.addEventListener('click', function() {
+                    copyProjectLink(resolvedProjectId);
+                });
+            }
+            const ownerShareBtn = document.getElementById('owner-share-project');
+            if (ownerShareBtn) {
+                ownerShareBtn.addEventListener('click', function() {
+                    const shareToggle = document.getElementById('toggle-project-share');
+                    const sharePanel = document.getElementById('project-share-panel');
+                    if (shareToggle && sharePanel) {
+                        if (sharePanel.hidden) shareToggle.click();
+                        sharePanel.scrollIntoView({ behavior: (window.CritiqueUI && CritiqueUI.scrollBehavior) ? CritiqueUI.scrollBehavior() : 'auto', block: 'nearest' });
+                        shareToggle.focus({ preventScroll: true });
+                    } else {
+                        copyProjectLink(resolvedProjectId);
+                    }
+                });
             }
             const form = document.getElementById('response-form');
             if (form) {
@@ -926,23 +960,31 @@
         function copyProjectLink(id) {
             var targetId = (id !== undefined && id !== null && id !== '') ? id : (currentProjectId || projectId);
             var url = canonicalProjectUrl(targetId);
+            if (window.CritiqueShare && typeof window.CritiqueShare.copyText === 'function') {
+                return window.CritiqueShare.copyText(url, 'Link copied').then(function(success) {
+                    if (success && window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                        window.CritiqueAnalytics.trackEvent('share_copy_link', targetId);
+                    }
+                    return success;
+                });
+            }
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 return navigator.clipboard.writeText(url).then(function() {
                     if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
                         window.CritiqueAnalytics.trackEvent('share_copy_link', targetId);
                     }
                     if (window.CritiqueUI && CritiqueUI.showToast) {
-                        CritiqueUI.showToast('Link copied', 'success');
+                        window.CritiqueUI.showToast('Link copied', 'success');
                     }
                     return true;
                 }).catch(function() {
                     if (window.CritiqueUI && CritiqueUI.showToast) {
-                        CritiqueUI.showToast('Could not copy link.', 'error');
+                        window.CritiqueUI.showToast('Could not copy link.', 'error');
                     }
                     return false;
                 });
             } else if (window.CritiqueUI && CritiqueUI.showToast) {
-                CritiqueUI.showToast('Copying not supported in this browser', 'error');
+                window.CritiqueUI.showToast('Could not copy link.', 'error');
             }
             return Promise.resolve(false);
         }

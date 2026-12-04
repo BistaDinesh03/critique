@@ -72,7 +72,7 @@ var CritiqueShare = (function() {
         }
     }
 
-    function fallbackCopy(text, confirmation) {
+    function fallbackCopy(text, confirmation, errorMessage) {
         // Legacy fallback for browsers without the async Clipboard API (or
         // where it is unavailable, e.g. non-secure contexts). Returns a
         // resolved promise whose value reports whether the copy succeeded.
@@ -109,7 +109,7 @@ var CritiqueShare = (function() {
         if (successful) {
             CritiqueUI.showToast(confirmation, 'success');
         } else {
-            CritiqueUI.showToast('Could not copy. Try again.', 'error');
+            CritiqueUI.showToast(errorMessage || 'Could not copy. Try again.', 'error');
         }
 
         document.body.removeChild(textarea);
@@ -126,7 +126,8 @@ var CritiqueShare = (function() {
         return Promise.resolve(successful);
     }
 
-    function copyText(text, confirmation) {
+    function copyText(text, confirmation, errorMessage) {
+        var failureMessage = errorMessage || 'Could not copy. Try again.';
         // Prefer the async Clipboard API when it is available.
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
             return navigator.clipboard.writeText(text).then(function() {
@@ -136,11 +137,11 @@ var CritiqueShare = (function() {
                 // The Clipboard API rejected (often a non-secure context or
                 // a permission denial). Fall back to execCommand instead of
                 // reporting failure immediately.
-                return fallbackCopy(text, confirmation);
+                return fallbackCopy(text, confirmation, failureMessage);
             });
         }
         // No async Clipboard API: use the legacy fallback directly.
-        return fallbackCopy(text, confirmation);
+        return fallbackCopy(text, confirmation, failureMessage);
     }
 
     // The native share sheet, if this browser has one. The control is only
@@ -267,11 +268,25 @@ var CritiqueShare = (function() {
         return button;
     }
 
+    function makeCopyLinkButton(url, projectId, className, label) {
+        var btn = make('button', className || 'btn btn-secondary', label || 'Copy link');
+        btn.type = 'button';
+        btn.title = 'Copy the project link';
+        btn.addEventListener('click', function() {
+            copyText(url, 'Link copied').then(function(success) {
+                if (success) track('share_copy_link', projectId);
+            });
+        });
+        return btn;
+    }
+
     // The four actions, compact and balanced: X, Reddit, Copy link, Copy post.
     // `getPost` (optional) returns the post text as it stands right now, so
     // an edited suggested post is what reaches the compose window or the
     // clipboard — the edit is never overwritten or ignored.
-    function buildActions(data, getPost, extraClass) {
+    // `options.omitCopyLink` avoids duplicating a Copy link already shown.
+    function buildActions(data, getPost, extraClass, options) {
+        var opts = options || {};
         var current = getPost || function() { return data.post; };
         var urls = shareUrls(current(), data.title, data.url);
         var grid = make('div', 'share-grid' + (extraClass ? ' ' + extraClass : ''));
@@ -291,12 +306,14 @@ var CritiqueShare = (function() {
 
         grid.appendChild(externalShareLink('Reddit', 'reddit', urls.reddit, data.projectId));
 
-        grid.appendChild(copyAction(
-            'link', 'Copy link',
-            function() { return data.url; },
-            'Link copied', 'share_copy_link', data.projectId,
-            'Copy the project link'
-        ));
+        if (!opts.omitCopyLink) {
+            grid.appendChild(copyAction(
+                'link', 'Copy link',
+                function() { return data.url; },
+                'Link copied', 'share_copy_link', data.projectId,
+                'Copy the project link'
+            ));
+        }
         grid.appendChild(copyAction(
             'copy', 'Copy post',
             current,
@@ -310,13 +327,10 @@ var CritiqueShare = (function() {
     // The post-submission success state. Called only after the API has
     // confirmed creation (201 with the created project), never before.
     //
-    // It is deliberately compact — the confirmation, the title, one primary
-    // action (View project) and one secondary one (Share project) — and the
-    // sharing lives inside the section that secondary action reveals. The
-    // controls are all built up front (so the copy actions and the editable
-    // post stay addressable) but hidden until asked for; `share_ui_shown`
-    // follows that truth and fires the first time the options really are on
-    // screen, not when the confirmation appears.
+    // Compact and actionable: confirmation, visible project link with an
+    // immediate Copy link action, practical sharing guidance, and optional
+    // extra share options behind a secondary toggle. The URL/copy action are
+    // visible without opening more options.
     function renderSuccess(container, data) {
         var url = data.url || projectUrl(data.projectId);
         var defaultPost = suggestedPost(data.title, url, data.question);
@@ -334,22 +348,34 @@ var CritiqueShare = (function() {
         announcement.appendChild(make('strong', 'success-project-title', data.title));
         panel.appendChild(announcement);
 
-        // One primary action: the named destination (never the raw URL) the
-        // whole confirmation is about.
-        var link = make('a', 'btn btn-primary', 'View project');
-        link.href = url;
+        // Canonical link is visible so makers can copy/share it immediately.
+        var linkBlock = make('div', 'success-link-block');
+        linkBlock.appendChild(make('p', 'success-link-label', 'Project link'));
+        var urlRow = make('div', 'success-link-row');
+        var urlText = make('a', 'success-link-url', url);
+        urlText.href = url;
+        urlText.target = '_blank';
+        urlText.rel = 'noopener noreferrer';
+        urlText.setAttribute('aria-label', 'Open project link');
+        urlRow.appendChild(urlText);
+        var copyBtn = makeCopyLinkButton(url, data.projectId, 'btn btn-secondary success-copy-link', 'Copy link');
+        urlRow.appendChild(copyBtn);
+        linkBlock.appendChild(urlRow);
+        linkBlock.appendChild(make('p', 'success-link-guidance', 'Share this link with 2\u20133 people who can answer your question.'));
+        panel.appendChild(linkBlock);
 
-        // One secondary action reveals the share options; the way onward
-        // stays quiet beside them.
-        var toggle = make('button', 'btn btn-secondary share-toggle', 'Share project');
+        var actions = make('div', 'success-actions');
+        var viewLink = make('a', 'btn btn-primary', 'View project');
+        viewLink.href = url;
+        actions.appendChild(viewLink);
+
+        var toggle = make('button', 'btn btn-secondary share-toggle', 'More share options');
         toggle.id = 'share-toggle';
         toggle.type = 'button';
         toggle.setAttribute('aria-expanded', 'false');
         toggle.setAttribute('aria-controls', 'share-section');
-
-        var actions = make('div', 'success-actions');
-        actions.appendChild(link);
         actions.appendChild(toggle);
+
         actions.appendChild(make('span', 'success-actions-spacer'));
         var myProjects = make('a', 'btn btn-ghost share-continue', 'Continue to My Projects');
         myProjects.href = '/my-projects';
@@ -359,14 +385,14 @@ var CritiqueShare = (function() {
         var share = make('section', 'share-section');
         share.id = 'share-section';
         share.hidden = true;
-        share.setAttribute('aria-label', 'Share your project (optional)');
+        share.setAttribute('aria-label', 'More share options (optional)');
 
         // The suggested post is real but optional: it stays in the DOM (so
         // the copy and compose actions always carry the live text, edits
         // included) and is revealed only when someone asks to work on it.
         var postInput = make('textarea', 'share-post');
         postInput.value = defaultPost;
-        postInput.setAttribute('aria-label', 'Suggested post — edit it before copying or sharing');
+        postInput.setAttribute('aria-label', 'Suggested post \u2014 edit it before copying or sharing');
         postInput.setAttribute('rows', '4');
         var getLivePost = function() { return postInput.value || defaultPost; };
 
@@ -390,10 +416,8 @@ var CritiqueShare = (function() {
             postToggle.setAttribute('aria-expanded', opening ? 'true' : 'false');
         });
 
-        // The native sheet sits above the four compact actions, so the
-        // primary way to share comes first — under a name of its own, so it
-        // can never be confused with the "Share project" toggle. Rendered
-        // only where a browser has one; nothing changes where it does not.
+        // The native sheet sits above the compact actions. Rendered only
+        // where a browser has one; nothing changes where it does not.
         var nativeShare = nativeShareAction({
             projectId: data.projectId,
             title: data.title,
@@ -407,7 +431,7 @@ var CritiqueShare = (function() {
             title: data.title,
             url: url,
             post: defaultPost
-        }, getLivePost));
+        }, getLivePost, '', { omitCopyLink: true }));
         share.appendChild(postToggle);
         share.appendChild(postWrap);
         panel.appendChild(share);
@@ -478,7 +502,8 @@ var CritiqueShare = (function() {
         shareUrls: shareUrls,
         renderSuccess: renderSuccess,
         renderSharePanel: renderSharePanel,
-        renderCardShareRow: renderCardShareRow
+        renderCardShareRow: renderCardShareRow,
+        copyText: copyText
     };
 })();
 
