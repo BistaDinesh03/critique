@@ -690,19 +690,21 @@ def email_verify(
                 email=normalized_email,
                 username=synthetic,
             )
-            db.add(user)
+            savepoint = db.begin_nested()
             try:
-                with db.begin_nested():
-                    db.flush()
+                db.add(user)
+                db.flush()
+                savepoint.commit()
                 account_created = True
             except IntegrityError:
                 # Race: another concurrent verification created the user.
-                # Roll back the nested transaction, then reload the existing user
-                # by email. This was previously crashing with PendingRollbackError
-                # because the flush inside a savepoint invalidates the session.
-                # We issue a full rollback + expire all objects to reset the session.
-                db.rollback()
-                db.expire_all()
+                # Roll back only this savepoint so the outer transaction keeps
+                # the atomic token-consumption update intact.
+                savepoint.rollback()
+                try:
+                    db.expunge(user)
+                except Exception:
+                    pass
                 user = db.query(User).filter(User.email == normalized_email).first()
                 if not user:
                     return _email_link_error_response(db, "email_link_failed", visitor_id)

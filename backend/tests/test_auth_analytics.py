@@ -213,3 +213,92 @@ def test_unexpected_verification_failure_is_recorded_as_failed():
         assert names == ["email_link_failed"]
     finally:
         _cleanup(email, blocker_email, visitor=visitor)
+
+
+def test_email_verify_user_creation_race_preserves_token_and_session(monkeypatch):
+    """IntegrityError during user creation must not roll back token consumption.
+
+    Simulates the concurrent race where another request created the account
+    between our pre-check and nested-savepoint flush. The outer transaction
+    (token consumption) must remain intact.
+    """
+    from sqlalchemy.orm import Session as SASession
+
+    email = _unique_email()
+    visitor = _visitor()
+    _cleanup(email, visitor=visitor)
+    raw = _insert_token(email)
+
+    # Pre-create the "winning" user, but hide it from the first pre-check so the
+    # route takes the create path and hits a real unique constraint on flush.
+    db = SessionLocal()
+    try:
+        db.add(User(email=email, username=_synthetic_username(email)))
+        db.commit()
+        winner_id = db.query(User.id).filter(User.email == email).scalar()
+    finally:
+        db.close()
+
+    real_query = SASession.query
+    state = {"hidden": False}
+
+    def racing_query(self, *entities, **kwargs):
+        q = real_query(self, *entities, **kwargs)
+        if len(entities) == 1 and entities[0] is User and not state["hidden"]:
+            real_first = q.first
+
+            def first_once(*a, **k):
+                result = real_first(*a, **k)
+                if result is not None and getattr(result, "email", None) == email:
+                    state["hidden"] = True
+                    return None
+                return result
+
+            q.first = first_once
+        return q
+
+    monkeypatch.setattr(SASession, "query", racing_query)
+    try:
+        response = _verify(raw, visitor)
+        assert response.status_code in (302, 303, 307)
+        assert "error=email_link" not in response.headers.get("location", "")
+
+        db = SessionLocal()
+        try:
+            users = db.query(User).filter(User.email == email).all()
+            assert len(users) == 1
+            user = users[0]
+            assert user.id == winner_id
+
+            token_rows = db.query(EmailLoginToken).filter(
+                EmailLoginToken.token_hash == hashlib.sha256(raw.encode()).hexdigest()
+            ).all()
+            assert len(token_rows) == 1
+            assert token_rows[0].used_at is not None
+
+            names = [
+                row[0]
+                for row in db.query(AnalyticsEvent.event_name)
+                .filter(AnalyticsEvent.user_id == user.id)
+                .all()
+            ]
+        finally:
+            db.close()
+
+        assert names.count("login_succeeded") == 1
+        assert names.count("account_created") == 0
+        assert [e.event_name for e in _events_for(visitor)].count("email_link_opened") == 1
+
+        # Replaying the same token must fail.
+        replay_visitor = _visitor()
+        _cleanup(visitor=replay_visitor)
+        try:
+            replay = _verify(raw, replay_visitor)
+            assert replay.status_code in (302, 303, 307)
+            assert "error=email_link" in replay.headers.get("location", "")
+            replay_names = [e.event_name for e in _events_for(replay_visitor)]
+            assert replay_names == ["email_link_invalid"]
+        finally:
+            _cleanup(visitor=replay_visitor)
+    finally:
+        _cleanup(email, visitor=visitor)
