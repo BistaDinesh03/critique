@@ -59,6 +59,8 @@ VALID_EVENTS = {
     "feedback_notification_failed",
     "maker_feedback_viewed",
     "maker_returned_to_feedback",
+    "maker_my_projects_viewed",
+    "maker_results_page_viewed",
 }
 
 
