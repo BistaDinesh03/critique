@@ -361,6 +361,9 @@
                 var projects = await response.json();
                 // Only signed-in makers see the notification disclosure.
                 showNotificationDisclosure();
+                if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                    window.CritiqueAnalytics.trackEvent('maker_my_projects_viewed', null);
+                }
                 if (projects.length === 0) {
                     content.innerHTML = '<div class="empty-container"><h2>No projects yet</h2><p>Share something you have built and ask one question you genuinely want answered.</p><a href="/#submit" class="btn btn-primary">Submit your first project</a></div>';
                     return;

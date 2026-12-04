@@ -32,6 +32,8 @@ window.CRITIQUE_VALID_ANALYTICS_EVENTS = [
     "login_succeeded",
     "login_success",
     "maker_feedback_viewed",
+    "maker_my_projects_viewed",
+    "maker_results_page_viewed",
     "maker_returned_to_feedback",
     "page_view",
     "project_create_attempt",

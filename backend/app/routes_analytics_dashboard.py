@@ -82,6 +82,8 @@ def get_analytics_dashboard(
     total_first_feedback_received = count_event("first_feedback_received")
     total_maker_feedback_viewed = count_event("maker_feedback_viewed")
     total_maker_returned_to_feedback = count_event("maker_returned_to_feedback")
+    total_maker_results_page_viewed = count_event("maker_results_page_viewed")
+    total_maker_my_projects_viewed = count_event("maker_my_projects_viewed")
     total_feedback_notification_queued = count_event("feedback_notification_queued")
     total_feedback_notification_sent = count_event("feedback_notification_sent")
     total_feedback_notification_failed = count_event("feedback_notification_failed")
@@ -107,6 +109,68 @@ def get_analytics_dashboard(
     total_share_copy_link = count_event("share_copy_link")
     total_share_copy_post = count_event("share_copy_post")
     total_share_option_clicked = count_event("share_option_clicked")
+
+    # Funnel/timing (event data only; no schema changes). Use published events as the
+    # cohort anchor when a range is supplied.
+    pub_q = db.query(AnalyticsEvent.project_id, AnalyticsEvent.created_at).filter(
+        AnalyticsEvent.event_name == "project_published",
+        AnalyticsEvent.project_id.isnot(None),
+    )
+    for f in filters:
+        pub_q = pub_q.filter(f)
+    published_rows = pub_q.all()
+    published_project_ids = {pid for pid, _ in published_rows if pid is not None}
+    first_published_at = {}
+    for pid, created_at in published_rows:
+        if pid is None:
+            continue
+        if pid not in first_published_at or (created_at and created_at < first_published_at[pid]):
+            first_published_at[pid] = created_at
+
+    share_names = ("share_ui_shown", "share_copy_link", "share_copy_post", "share_option_clicked")
+    shared_project_ids = set()
+    first_feedback_project_ids = set()
+    first_feedback_at = {}
+    if published_project_ids:
+        share_q = db.query(AnalyticsEvent.project_id).filter(
+            AnalyticsEvent.event_name.in_(share_names),
+            AnalyticsEvent.project_id.in_(published_project_ids),
+        )
+        for f in filters:
+            share_q = share_q.filter(f)
+        shared_project_ids = {pid for (pid,) in share_q.all() if pid is not None}
+
+        ff_q = db.query(AnalyticsEvent.project_id, AnalyticsEvent.created_at).filter(
+            AnalyticsEvent.event_name == "first_feedback_received",
+            AnalyticsEvent.project_id.in_(published_project_ids),
+        )
+        for f in filters:
+            ff_q = ff_q.filter(f)
+        for pid, created_at in ff_q.all():
+            if pid is None:
+                continue
+            first_feedback_project_ids.add(pid)
+            if pid not in first_feedback_at or (created_at and created_at < first_feedback_at[pid]):
+                first_feedback_at[pid] = created_at
+
+    deltas_seconds = []
+    for pid, pub_at in first_published_at.items():
+        ff_at = first_feedback_at.get(pid)
+        if pub_at is None or ff_at is None:
+            continue
+        delta = (ff_at - pub_at).total_seconds()
+        if delta >= 0:
+            deltas_seconds.append(delta)
+    deltas_seconds.sort()
+    avg_seconds_to_first_feedback = round(sum(deltas_seconds) / len(deltas_seconds), 1) if deltas_seconds else None
+    if deltas_seconds:
+        mid = len(deltas_seconds) // 2
+        if len(deltas_seconds) % 2 == 1:
+            median_seconds_to_first_feedback = round(deltas_seconds[mid], 1)
+        else:
+            median_seconds_to_first_feedback = round((deltas_seconds[mid - 1] + deltas_seconds[mid]) / 2, 1)
+    else:
+        median_seconds_to_first_feedback = None
 
     q_uv = db.query(func.count(func.distinct(AnalyticsEvent.visitor_id)))
     for f in filters:
@@ -189,6 +253,8 @@ def get_analytics_dashboard(
             "first_feedback_received": total_first_feedback_received,
             "maker_feedback_viewed": total_maker_feedback_viewed,
             "maker_returned_to_feedback": total_maker_returned_to_feedback,
+            "maker_results_page_viewed": total_maker_results_page_viewed,
+            "maker_my_projects_viewed": total_maker_my_projects_viewed,
             "feedback_notification_queued": total_feedback_notification_queued,
             "feedback_notification_sent": total_feedback_notification_sent,
             "feedback_notification_failed": total_feedback_notification_failed,
@@ -226,6 +292,11 @@ def get_analytics_dashboard(
             "share_copy_link": total_share_copy_link,
             "share_copy_post": total_share_copy_post,
             "share_option_clicked": total_share_option_clicked,
+            "published_projects": len(published_project_ids),
+            "published_projects_with_any_share": len(shared_project_ids),
+            "published_projects_with_first_feedback": len(first_feedback_project_ids),
+            "avg_seconds_to_first_feedback": avg_seconds_to_first_feedback,
+            "median_seconds_to_first_feedback": median_seconds_to_first_feedback,
         },
         "event_ratios": {
             "project_views_per_page_view": f"{homepage_to_project}%",
@@ -270,6 +341,10 @@ def get_analytics_dashboard(
             "maker_returned_to_feedback_per_maker_feedback_viewed": f"{pct(total_maker_returned_to_feedback, total_maker_feedback_viewed)}%",
             "feedback_notification_sent_per_feedback_notification_queued": f"{pct(total_feedback_notification_sent, total_feedback_notification_queued)}%",
             "feedback_notification_failed_per_feedback_notification_queued": f"{pct(total_feedback_notification_failed, total_feedback_notification_queued)}%",
+            "maker_results_page_viewed_per_project_published": f"{pct(total_maker_results_page_viewed, total_project_published)}%",
+            "maker_my_projects_viewed_per_project_published": f"{pct(total_maker_my_projects_viewed, total_project_published)}%",
+            "published_projects_with_any_share_per_project_published": f"{pct(len(shared_project_ids), len(published_project_ids))}%",
+            "published_projects_with_first_feedback_per_project_published": f"{pct(len(first_feedback_project_ids), len(published_project_ids))}%",
         },
         "labels": {
             "event_ratios": "Event counts divided by event counts. These are not unique-user conversion rates.",
@@ -286,5 +361,10 @@ def get_analytics_dashboard(
             "maker_feedback_viewed": "Recorded when a maker loads feedback and unread feedback is marked as read for the first time in that state.",
             "maker_returned_to_feedback": "Recorded when a maker returns and new unread feedback is marked as read after a prior read.",
             "project_create_recorded_failures": "Sum of project creation reason-specific failure events recorded by the client.",
+            "maker_results_page_viewed": "Owner-only event recorded when an authenticated project owner loads the results page. Independent of mark-read transitions.",
+            "maker_my_projects_viewed": "Owner-only event recorded when an authenticated maker loads My Projects successfully.",
+            "published_projects_with_any_share": "Distinct published projects in range with at least one share UI/copy/click event.",
+            "avg_seconds_to_first_feedback": "Average seconds from project_published to first_feedback_received for published projects in range with both events (null when unavailable).",
+            "median_seconds_to_first_feedback": "Median seconds from project_published to first_feedback_received for published projects in range with both events (null when unavailable).",
         },
     }

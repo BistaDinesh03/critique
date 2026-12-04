@@ -1057,6 +1057,13 @@
             }
         }
 
+        function trackOwnerResultsPageView(data) {
+            if (!data || !data.is_owner) return;
+            if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                window.CritiqueAnalytics.trackEvent('maker_results_page_viewed', projectId);
+            }
+        }
+
         async function loadResults() {
             const content = document.getElementById('content');
             try {
@@ -1067,6 +1074,7 @@
                 const data = await response.json();
                 countResponses(data);
                 renderPage(data);
+                trackOwnerResultsPageView(data);
                 await markFeedbackAsRead(data);
             } catch (error) {
                 content.innerHTML = '<div class="error-state" role="alert"><p>Something went wrong. Please try again.</p><button type="button" class="btn btn-secondary" onclick="loadResults()" style="margin-top:var(--space-3);">Try again</button></div>';

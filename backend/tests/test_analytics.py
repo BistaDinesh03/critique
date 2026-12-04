@@ -145,6 +145,10 @@ def test_dashboard_event_ratios_naming():
             "maker_returned_to_feedback_per_maker_feedback_viewed",
             "feedback_notification_sent_per_feedback_notification_queued",
             "feedback_notification_failed_per_feedback_notification_queued",
+            "maker_results_page_viewed_per_project_published",
+            "maker_my_projects_viewed_per_project_published",
+            "published_projects_with_any_share_per_project_published",
+            "published_projects_with_first_feedback_per_project_published",
         }
         assert set(ratios.keys()) == expected_fields
     finally:
@@ -278,6 +282,13 @@ DASHBOARD_TOTALS_KEYS = {
     "share_copy_link",
     "share_copy_post",
     "share_option_clicked",
+    "maker_results_page_viewed",
+    "maker_my_projects_viewed",
+    "published_projects",
+    "published_projects_with_any_share",
+    "published_projects_with_first_feedback",
+    "avg_seconds_to_first_feedback",
+    "median_seconds_to_first_feedback",
 }
 
 DASHBOARD_RATIO_KEYS = {
@@ -322,6 +333,10 @@ DASHBOARD_RATIO_KEYS = {
     "maker_returned_to_feedback_per_maker_feedback_viewed",
     "feedback_notification_sent_per_feedback_notification_queued",
     "feedback_notification_failed_per_feedback_notification_queued",
+    "maker_results_page_viewed_per_project_published",
+    "maker_my_projects_viewed_per_project_published",
+    "published_projects_with_any_share_per_project_published",
+    "published_projects_with_first_feedback_per_project_published",
 }
 
 
@@ -365,7 +380,9 @@ def test_dashboard_response_contract_with_zero_denominators():
 
         # With no events every denominator is zero. No ZeroDivisionError, and
         # every ratio is the explicit "0%" fallback rather than None or NaN.
-        assert all(value == 0 for value in data["totals"].values())
+        nullable_totals = {"avg_seconds_to_first_feedback", "median_seconds_to_first_feedback"}
+        assert all(value is None for k, value in data["totals"].items() if k in nullable_totals)
+        assert all(value == 0 for k, value in data["totals"].items() if k not in nullable_totals)
         assert all(value == "0%" for value in data["event_ratios"].values())
     finally:
         app.dependency_overrides.pop(override, None)
@@ -492,6 +509,13 @@ def test_dashboard_ratios_from_a_controlled_fixture():
             "share_copy_link": 2,
             "share_copy_post": 1,
             "share_option_clicked": 3,
+            "maker_results_page_viewed": 0,
+            "maker_my_projects_viewed": 0,
+            "published_projects": 0,
+            "published_projects_with_any_share": 0,
+            "published_projects_with_first_feedback": 0,
+            "avg_seconds_to_first_feedback": None,
+            "median_seconds_to_first_feedback": None,
         }
         assert set(expected_totals) == DASHBOARD_TOTALS_KEYS
 
@@ -542,6 +566,10 @@ def test_dashboard_ratios_from_a_controlled_fixture():
             "maker_returned_to_feedback_per_maker_feedback_viewed": "0%",
             "feedback_notification_sent_per_feedback_notification_queued": "0%",
             "feedback_notification_failed_per_feedback_notification_queued": "0%",
+            "maker_results_page_viewed_per_project_published": "0%",
+            "maker_my_projects_viewed_per_project_published": "0%",
+            "published_projects_with_any_share_per_project_published": "0%",
+            "published_projects_with_first_feedback_per_project_published": "0%",
         }
     finally:
         app.dependency_overrides.pop(override, None)
