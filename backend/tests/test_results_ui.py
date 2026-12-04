@@ -351,7 +351,10 @@ def test_zero_responses_renders_owner_empty_state(tmp_path):
     )
 
     assert "No feedback yet" in html
-    assert "Waiting for the first response. Share your project to start collecting honest feedback." in html
+    assert "Share this link with 2" in html
+    assert "people who can answer your question." in html
+    assert 'id="owner-results-copy-link"' in html
+    assert 'id="owner-results-share-project"' in html
     assert 'href="/project/1" class="btn btn-primary">Get more feedback</a>' in html
     assert 'href="/discover" class="btn btn-secondary">Discover projects</a>' in html
     assert "Be the first to give feedback on this project." not in html
