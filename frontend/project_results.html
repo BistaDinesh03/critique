@@ -886,11 +886,12 @@
                     html += '<section class="written-feedback" aria-labelledby="written-feedback-title">';
                     html += '<h2 id="written-feedback-title">Written feedback</h2>';
                     html += '<div class="filter-bar" role="group" aria-label="Filter feedback by clarity">';
-                    html += '<button type="button" class="filter-btn active" data-filter="all" aria-pressed="true">All (' + countsByClarity.all + ')</button>';
-                    html += '<button type="button" class="filter-btn" data-filter="very_clear" aria-pressed="false">Very clear (' + countsByClarity.very_clear + ')</button>';
-                    html += '<button type="button" class="filter-btn" data-filter="mostly_clear" aria-pressed="false">Mostly clear (' + countsByClarity.mostly_clear + ')</button>';
-                    html += '<button type="button" class="filter-btn" data-filter="confusing" aria-pressed="false">Confusing (' + countsByClarity.confusing + ')</button>';
+                    html += '<button type="button" class="filter-btn active" data-filter="all" aria-pressed="true" aria-controls="feedback-list">All (' + countsByClarity.all + ')</button>';
+                    html += '<button type="button" class="filter-btn" data-filter="very_clear" aria-pressed="false" aria-controls="feedback-list">Very clear (' + countsByClarity.very_clear + ')</button>';
+                    html += '<button type="button" class="filter-btn" data-filter="mostly_clear" aria-pressed="false" aria-controls="feedback-list">Mostly clear (' + countsByClarity.mostly_clear + ')</button>';
+                    html += '<button type="button" class="filter-btn" data-filter="confusing" aria-pressed="false" aria-controls="feedback-list">Confusing (' + countsByClarity.confusing + ')</button>';
                     html += '</div>';
+                    html += '<p id="filter-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>';
 
                     html += '<ul class="feedback-list" id="feedback-list">';
                     withSuggestions.forEach(function (r) {
@@ -956,6 +957,18 @@
                         emptyLi.className = 'empty-filter-msg';
                         emptyLi.textContent = 'No feedback matching this clarity filter.';
                         list.appendChild(emptyLi);
+                    }
+                    // One polite announcement per click, in the button's own words: the
+                    // visual list and the empty item tell a screen reader nothing (#958).
+                    var status = document.getElementById('filter-status');
+                    if (status) {
+                        var label = (btn.textContent || '').replace(/\s*\(\d+\)\s*$/, '').trim();
+                        var message = visibleCount === 0
+                            ? 'No written feedback matches ' + label + '.'
+                            : 'Showing ' + visibleCount + ' of ' + cards.length + ' written feedback comments. Filter: ' + label + '.';
+                        // Clearing first makes a repeated click on the same filter announce again.
+                        status.textContent = '';
+                        setTimeout(function () { status.textContent = message; }, 0);
                     }
                 });
             }
