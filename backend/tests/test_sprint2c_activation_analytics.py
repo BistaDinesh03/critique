@@ -198,8 +198,10 @@ def test_dashboard_includes_new_activation_fields_and_keeps_existing():
             # new keys
             for k in ["maker_results_page_viewed", "maker_my_projects_viewed", "published_projects", "published_projects_with_any_share", "published_projects_with_first_feedback", "avg_seconds_to_first_feedback", "median_seconds_to_first_feedback"]:
                 assert k in totals
-            for k in ["maker_results_page_viewed_per_project_published", "maker_my_projects_viewed_per_project_published", "published_projects_with_any_share_per_project_published", "published_projects_with_first_feedback_per_project_published"]:
+            for k in ["published_projects_with_any_share_per_project_published", "published_projects_with_first_feedback_per_project_published"]:
                 assert k in ratios
+            assert "maker_results_page_viewed_per_project_published" not in ratios
+            assert "maker_my_projects_viewed_per_project_published" not in ratios
             assert "independent of mark-read" in labels["maker_results_page_viewed"].lower()
             assert "my projects" in labels["maker_my_projects_viewed"].lower()
         finally:

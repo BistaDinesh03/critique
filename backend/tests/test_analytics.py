@@ -145,8 +145,6 @@ def test_dashboard_event_ratios_naming():
             "maker_returned_to_feedback_per_maker_feedback_viewed",
             "feedback_notification_sent_per_feedback_notification_queued",
             "feedback_notification_failed_per_feedback_notification_queued",
-            "maker_results_page_viewed_per_project_published",
-            "maker_my_projects_viewed_per_project_published",
             "published_projects_with_any_share_per_project_published",
             "published_projects_with_first_feedback_per_project_published",
         }
@@ -333,8 +331,6 @@ DASHBOARD_RATIO_KEYS = {
     "maker_returned_to_feedback_per_maker_feedback_viewed",
     "feedback_notification_sent_per_feedback_notification_queued",
     "feedback_notification_failed_per_feedback_notification_queued",
-    "maker_results_page_viewed_per_project_published",
-    "maker_my_projects_viewed_per_project_published",
     "published_projects_with_any_share_per_project_published",
     "published_projects_with_first_feedback_per_project_published",
 }
@@ -566,8 +562,6 @@ def test_dashboard_ratios_from_a_controlled_fixture():
             "maker_returned_to_feedback_per_maker_feedback_viewed": "0%",
             "feedback_notification_sent_per_feedback_notification_queued": "0%",
             "feedback_notification_failed_per_feedback_notification_queued": "0%",
-            "maker_results_page_viewed_per_project_published": "0%",
-            "maker_my_projects_viewed_per_project_published": "0%",
             "published_projects_with_any_share_per_project_published": "0%",
             "published_projects_with_first_feedback_per_project_published": "0%",
         }

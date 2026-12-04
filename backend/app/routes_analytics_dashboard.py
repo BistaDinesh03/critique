@@ -341,8 +341,6 @@ def get_analytics_dashboard(
             "maker_returned_to_feedback_per_maker_feedback_viewed": f"{pct(total_maker_returned_to_feedback, total_maker_feedback_viewed)}%",
             "feedback_notification_sent_per_feedback_notification_queued": f"{pct(total_feedback_notification_sent, total_feedback_notification_queued)}%",
             "feedback_notification_failed_per_feedback_notification_queued": f"{pct(total_feedback_notification_failed, total_feedback_notification_queued)}%",
-            "maker_results_page_viewed_per_project_published": f"{pct(total_maker_results_page_viewed, total_project_published)}%",
-            "maker_my_projects_viewed_per_project_published": f"{pct(total_maker_my_projects_viewed, total_project_published)}%",
             "published_projects_with_any_share_per_project_published": f"{pct(len(shared_project_ids), len(published_project_ids))}%",
             "published_projects_with_first_feedback_per_project_published": f"{pct(len(first_feedback_project_ids), len(published_project_ids))}%",
         },
