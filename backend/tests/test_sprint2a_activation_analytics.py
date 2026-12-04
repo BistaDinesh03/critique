@@ -300,3 +300,85 @@ def test_maker_feedback_view_and_return_events_emitted():
         db.close()
         _cleanup_user(reviewer_id)
         _cleanup_user(owner_id)
+
+
+def test_first_feedback_received_uses_system_visitor_not_reviewer_cookie():
+    owner_id, _ = _make_user("owner_attr")
+    reviewer_id, _ = _make_user("rev_attr")
+    owner_c = _auth_client(owner_id)
+    reviewer_c = _auth_client(reviewer_id)
+    try:
+        pr = owner_c.post("/api/projects/", json=_project_payload())
+        assert pr.status_code == 201
+        project_id = pr.json()["project"]["id"]
+        reviewer_visitor = reviewer_c.cookies.get(VISITOR_COOKIE_NAME)
+
+        rr = reviewer_c.post(f"/api/projects/{project_id}/responses", json={
+            "clarity": "very_clear",
+            "would_use": "yes",
+            "suggestion": "nice"
+        })
+        assert rr.status_code == 201
+
+        db = SessionLocal()
+        try:
+            ev = db.query(AnalyticsEvent).filter(
+                AnalyticsEvent.project_id == project_id,
+                AnalyticsEvent.event_name == "first_feedback_received",
+            ).first()
+            assert ev is not None
+            assert ev.user_id == owner_id
+            assert ev.visitor_id != reviewer_visitor
+            assert len(ev.visitor_id) == 32
+        finally:
+            db.close()
+    finally:
+        owner_c.close(); reviewer_c.close()
+        _cleanup_user(reviewer_id)
+        _cleanup_user(owner_id)
+
+
+def test_concurrent_first_feedback_emits_single_first_feedback_received_event():
+    import threading
+
+    owner_id, _ = _make_user("owner_conc")
+    reviewer1_id, _ = _make_user("rev_conc1")
+    reviewer2_id, _ = _make_user("rev_conc2")
+    owner_c = _auth_client(owner_id)
+    r1_c = _auth_client(reviewer1_id)
+    r2_c = _auth_client(reviewer2_id)
+    try:
+        pr = owner_c.post("/api/projects/", json=_project_payload())
+        assert pr.status_code == 201
+        project_id = pr.json()["project"]["id"]
+
+        results = {}
+
+        def submit(c, key, suggestion):
+            results[key] = c.post(f"/api/projects/{project_id}/responses", json={
+                "clarity": "very_clear",
+                "would_use": "yes",
+                "suggestion": suggestion,
+            })
+
+        t1 = threading.Thread(target=submit, args=(r1_c, "r1", "a"))
+        t2 = threading.Thread(target=submit, args=(r2_c, "r2", "b"))
+        t1.start(); t2.start(); t1.join(); t2.join()
+
+        codes = sorted([results["r1"].status_code, results["r2"].status_code])
+        assert codes == [201, 201]
+
+        db = SessionLocal()
+        try:
+            events = db.query(AnalyticsEvent).filter(
+                AnalyticsEvent.project_id == project_id,
+                AnalyticsEvent.event_name == "first_feedback_received",
+            ).all()
+            assert len(events) == 1
+        finally:
+            db.close()
+    finally:
+        owner_c.close(); r1_c.close(); r2_c.close()
+        _cleanup_user(reviewer1_id)
+        _cleanup_user(reviewer2_id)
+        _cleanup_user(owner_id)

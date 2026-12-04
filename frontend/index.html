@@ -2459,9 +2459,15 @@
             msg.className = 'alert';
             msg.textContent = '';
 
-            if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
-                window.CritiqueAnalytics.trackEvent('project_create_attempt', null);
+            function safeTrack(name) {
+                try {
+                    if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                        window.CritiqueAnalytics.trackEvent(name, null);
+                    }
+                } catch (_) {}
             }
+
+            safeTrack('project_create_attempt');
 
             const csrfToken = getCsrfToken();
             const payload = {
@@ -2489,7 +2495,7 @@
                 });
                 const data = await response.json();
                 if (response.ok) {
-                    window.CritiqueAnalytics.trackEvent('project_submit', null);
+                    safeTrack('project_submit');
                     CritiqueUI.showToast('Project submitted', 'success');
                     clearProjectDraft();
                     projectFormDirty = false;
@@ -2497,11 +2503,11 @@
                     syncProjectFormCharCounts();
                     showProjectLive(data);
                 } else if (response.status === 401) {
-                    window.CritiqueAnalytics.trackEvent('project_create_unauthorized', null);
+                    safeTrack('project_create_unauthorized');
                     saveProjectDraft();
                     showProjectInlineLoginPrompt(msg);
                 } else if (response.status === 403) {
-                    window.CritiqueAnalytics.trackEvent('project_create_forbidden', null);
+                    safeTrack('project_create_forbidden');
                     // Refreshing fixes a stale CSRF/session pair but reloads
                     // the page, so keep the project first.
                     saveProjectDraft();
@@ -2509,32 +2515,32 @@
                     msg.setAttribute('role', 'alert');
                     msg.textContent = 'Session expired. Your project is saved — refresh and try again.';
                 } else if (response.status === 422) {
-                    window.CritiqueAnalytics.trackEvent('project_create_validation_failed', null);
+                    safeTrack('project_create_validation_failed');
                     saveProjectDraft();
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
                     msg.textContent = projectSubmitErrorMessage(response, data);
                 } else if (response.status === 429) {
-                    window.CritiqueAnalytics.trackEvent('project_create_rate_limited', null);
+                    safeTrack('project_create_rate_limited');
                     saveProjectDraft();
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
                     msg.textContent = projectSubmitErrorMessage(response, data);
                 } else if (response.status >= 500) {
-                    window.CritiqueAnalytics.trackEvent('project_create_server_error', null);
+                    safeTrack('project_create_server_error');
                     saveProjectDraft();
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
                     msg.textContent = projectSubmitErrorMessage(response, data);
                 } else {
-                    window.CritiqueAnalytics.trackEvent('project_create_server_error', null);
+                    safeTrack('project_create_server_error');
                     saveProjectDraft();
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
                     msg.textContent = projectSubmitErrorMessage(response, data);
                 }
             } catch (error) {
-                window.CritiqueAnalytics.trackEvent('project_create_network_error', null);
+                safeTrack('project_create_network_error');
                 saveProjectDraft();
                 msg.className = 'alert alert-error';
                 msg.setAttribute('role', 'alert');

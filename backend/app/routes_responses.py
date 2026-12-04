@@ -1,13 +1,15 @@
 import logging
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 from app.database import get_db, in_int64_range
-from app.models import Project, Question, Response, User
+from app.models import AnalyticsEvent, Project, Question, Response, User
 from app.schemas import ResponseCreate, ResponseOut, ResponseOwnerOut
-from app.analytics import get_or_create_visitor_id, track_event
+from app.analytics import get_or_create_visitor_id
 from app.auth import get_current_user, get_current_user_optional
 from app.csrf import require_csrf
 from app.rate_limit import rate_limit
@@ -36,7 +38,12 @@ def create_response(
     """Submit a structured response. Supports guest and authenticated submissions."""
     if not in_int64_range(project_id):
         raise HTTPException(status_code=404, detail="Project not found")
-    project = db.query(Project).filter(Project.id == project_id).first()
+    project = (
+        db.query(Project)
+        .filter(Project.id == project_id)
+        .with_for_update()
+        .first()
+    )
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
@@ -107,16 +114,51 @@ def create_response(
     )
     db.add(response)
 
-    is_first_feedback = (project.feedback_count or 0) == 0
-
-    # Increment project feedback counters
-    project.feedback_count = (project.feedback_count or 0) + 1
-    project.last_feedback_at = datetime.now(timezone.utc)
+    # Atomically claim "first feedback" when counter is still 0. This prevents
+    # duplicate first_feedback_received events under concurrent submissions.
+    # The project row lock above serializes on Postgres; the conditional update
+    # provides an atomic guard on SQLite as well.
+    now = datetime.now(timezone.utc)
+    first_claim = db.execute(
+        update(Project)
+        .where(Project.id == project.id)
+        .where((Project.feedback_count == 0) | (Project.feedback_count.is_(None)))
+        .values(feedback_count=1, last_feedback_at=now)
+    )
+    is_first_feedback = first_claim.rowcount == 1
+    if not is_first_feedback:
+        db.execute(
+            update(Project)
+            .where(Project.id == project.id)
+            .values(
+                feedback_count=Project.feedback_count + 1,
+                last_feedback_at=now,
+            )
+        )
 
     # Increment user feedback counters (only for authenticated users)
     if user is not None:
         user.feedback_given_count = (user.feedback_given_count or 0) + 1
         user.feedback_score = (user.feedback_score or 0) + 1
+
+    # Emit first-feedback event in the same transaction. Existence guard is
+    # defense-in-depth; the atomic counter claim above is the primary guard.
+    if is_first_feedback:
+        existing_first = (
+            db.query(AnalyticsEvent.id)
+            .filter(
+                AnalyticsEvent.project_id == project.id,
+                AnalyticsEvent.event_name == "first_feedback_received",
+            )
+            .first()
+        )
+        if existing_first is None:
+            db.add(AnalyticsEvent(
+                event_name="first_feedback_received",
+                visitor_id=secrets.token_hex(16),  # system ID; never reviewer cookie
+                user_id=project.owner_id,           # attributed to maker
+                project_id=project.id,
+            ))
 
     db.commit()
     db.refresh(response)
@@ -134,18 +176,6 @@ def create_response(
         )
     except Exception:
         logger.exception("feedback notification scheduling failed at route boundary")
-
-    if is_first_feedback:
-        try:
-            track_event(
-                db=db,
-                event_name="first_feedback_received",
-                visitor_id=get_or_create_visitor_id(request),
-                user_id=project.owner_id,
-                project_id=project.id,
-            )
-        except Exception:
-            logger.exception("first feedback analytics tracking failed")
 
     return response
 
