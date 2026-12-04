@@ -489,6 +489,45 @@
             return '';
         }
 
+        function canonicalProjectUrl() {
+            if (window.CritiqueShare && typeof window.CritiqueShare.projectUrl === 'function') {
+                return window.CritiqueShare.projectUrl(projectId);
+            }
+            return window.location.origin + '/project/' + encodeURIComponent(String(projectId));
+        }
+
+        function copyResultsProjectLink() {
+            var url = canonicalProjectUrl();
+            if (window.CritiqueShare && typeof window.CritiqueShare.copyText === 'function') {
+                return window.CritiqueShare.copyText(url, 'Link copied').then(function(success) {
+                    if (success && window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                        window.CritiqueAnalytics.trackEvent('share_copy_link', projectId);
+                    }
+                    return success;
+                });
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                return navigator.clipboard.writeText(url).then(function() {
+                    if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                        window.CritiqueAnalytics.trackEvent('share_copy_link', projectId);
+                    }
+                    if (window.CritiqueUI && typeof window.CritiqueUI.showToast === 'function') {
+                        window.CritiqueUI.showToast('Link copied', 'success');
+                    }
+                    return true;
+                }).catch(function() {
+                    if (window.CritiqueUI && typeof window.CritiqueUI.showToast === 'function') {
+                        window.CritiqueUI.showToast('Could not copy link.', 'error');
+                    }
+                    return false;
+                });
+            }
+            if (window.CritiqueUI && typeof window.CritiqueUI.showToast === 'function') {
+                window.CritiqueUI.showToast('Could not copy link.', 'error');
+            }
+            return Promise.resolve(false);
+        }
+
         // Only the authenticated owner can mark feedback read. Called after the
         // results page has rendered successfully, never on a failed API load.
         async function markFeedbackAsRead(data) {
@@ -840,7 +879,7 @@
                 let emptyMessage;
                 if (data.is_owner) {
                     emptyMessage = hasQuestion
-                        ? 'Waiting for the first response. Share your project to start collecting honest feedback.'
+                        ? 'No feedback yet. Share this link with 2\u20133 people who can answer your question.'
                         : 'This project has no active question yet.';
                 } else {
                     emptyMessage = hasQuestion
@@ -850,6 +889,16 @@
                 html += '<div class="empty-state">';
                 html += '<h2>No feedback yet</h2>';
                 html += '<p>' + emptyMessage + '</p>';
+                if (data.is_owner && hasQuestion) {
+                    var ownerShareUrl = (window.CritiqueShare && typeof window.CritiqueShare.projectUrl === 'function')
+                        ? window.CritiqueShare.projectUrl(projectId)
+                        : (window.location.origin + '/project/' + encodeURIComponent(String(projectId)));
+                    html += '<p class="empty-state-link"><a href="' + escapeHtml(ownerShareUrl) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(ownerShareUrl) + '</a></p>';
+                    html += '<div class="action-buttons centered" style="margin-top:var(--space-3);">';
+                    html += '<button type="button" class="btn btn-primary" id="owner-results-copy-link">Copy link</button>';
+                    html += '<button type="button" class="btn btn-secondary" id="owner-results-share-project">Share project</button>';
+                    html += '</div>';
+                }
                 html += '</div>';
                 html += '<div class="action-buttons centered">';
                 html += '<a href="/project/' + escapeHtml(projectId) + '" class="btn btn-primary">' + primaryActionLabel(data.is_owner, hasQuestion) + '</a>';
@@ -857,6 +906,26 @@
                 html += '</div>';
                 content.innerHTML = html;
                 initResultsShare(data);
+                var ownerResultsCopy = document.getElementById('owner-results-copy-link');
+                if (ownerResultsCopy) {
+                    ownerResultsCopy.addEventListener('click', function() {
+                        copyResultsProjectLink();
+                    });
+                }
+                var ownerResultsShare = document.getElementById('owner-results-share-project');
+                if (ownerResultsShare) {
+                    ownerResultsShare.addEventListener('click', function() {
+                        var shareToggle = document.getElementById('toggle-results-share');
+                        var sharePanel = document.getElementById('results-share-panel');
+                        if (shareToggle && sharePanel) {
+                            if (sharePanel.hidden) shareToggle.click();
+                            sharePanel.scrollIntoView({ behavior: (window.CritiqueUI && CritiqueUI.scrollBehavior) ? CritiqueUI.scrollBehavior() : 'auto', block: 'nearest' });
+                            shareToggle.focus({ preventScroll: true });
+                        } else {
+                            copyResultsProjectLink();
+                        }
+                    });
+                }
                 return;
             }
 
