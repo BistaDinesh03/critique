@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db, in_int64_range
 from app.models import Project, Question, Response, User
 from app.schemas import ResponseCreate, ResponseOut, ResponseOwnerOut
+from app.analytics import get_or_create_visitor_id, track_event
 from app.auth import get_current_user, get_current_user_optional
 from app.csrf import require_csrf
 from app.rate_limit import rate_limit
@@ -106,6 +107,8 @@ def create_response(
     )
     db.add(response)
 
+    is_first_feedback = (project.feedback_count or 0) == 0
+
     # Increment project feedback counters
     project.feedback_count = (project.feedback_count or 0) + 1
     project.last_feedback_at = datetime.now(timezone.utc)
@@ -131,6 +134,18 @@ def create_response(
         )
     except Exception:
         logger.exception("feedback notification scheduling failed at route boundary")
+
+    if is_first_feedback:
+        try:
+            track_event(
+                db=db,
+                event_name="first_feedback_received",
+                visitor_id=get_or_create_visitor_id(request),
+                user_id=project.owner_id,
+                project_id=project.id,
+            )
+        except Exception:
+            logger.exception("first feedback analytics tracking failed")
 
     return response
 

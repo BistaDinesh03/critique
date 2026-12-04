@@ -2459,6 +2459,10 @@
             msg.className = 'alert';
             msg.textContent = '';
 
+            if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                window.CritiqueAnalytics.trackEvent('project_create_attempt', null);
+            }
+
             const csrfToken = getCsrfToken();
             const payload = {
                 project_data: {
@@ -2493,22 +2497,44 @@
                     syncProjectFormCharCounts();
                     showProjectLive(data);
                 } else if (response.status === 401) {
+                    window.CritiqueAnalytics.trackEvent('project_create_unauthorized', null);
                     saveProjectDraft();
                     showProjectInlineLoginPrompt(msg);
                 } else if (response.status === 403) {
+                    window.CritiqueAnalytics.trackEvent('project_create_forbidden', null);
                     // Refreshing fixes a stale CSRF/session pair but reloads
                     // the page, so keep the project first.
                     saveProjectDraft();
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
                     msg.textContent = 'Session expired. Your project is saved — refresh and try again.';
+                } else if (response.status === 422) {
+                    window.CritiqueAnalytics.trackEvent('project_create_validation_failed', null);
+                    saveProjectDraft();
+                    msg.className = 'alert alert-error';
+                    msg.setAttribute('role', 'alert');
+                    msg.textContent = projectSubmitErrorMessage(response, data);
+                } else if (response.status === 429) {
+                    window.CritiqueAnalytics.trackEvent('project_create_rate_limited', null);
+                    saveProjectDraft();
+                    msg.className = 'alert alert-error';
+                    msg.setAttribute('role', 'alert');
+                    msg.textContent = projectSubmitErrorMessage(response, data);
+                } else if (response.status >= 500) {
+                    window.CritiqueAnalytics.trackEvent('project_create_server_error', null);
+                    saveProjectDraft();
+                    msg.className = 'alert alert-error';
+                    msg.setAttribute('role', 'alert');
+                    msg.textContent = projectSubmitErrorMessage(response, data);
                 } else {
+                    window.CritiqueAnalytics.trackEvent('project_create_server_error', null);
                     saveProjectDraft();
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
                     msg.textContent = projectSubmitErrorMessage(response, data);
                 }
             } catch (error) {
+                window.CritiqueAnalytics.trackEvent('project_create_network_error', null);
                 saveProjectDraft();
                 msg.className = 'alert alert-error';
                 msg.setAttribute('role', 'alert');
