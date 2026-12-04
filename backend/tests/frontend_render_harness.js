@@ -916,6 +916,19 @@ async function main() {
         parentOf().appendChild(el);
       }
 
+      // Opt-in (scenario.keepSubmitButtons): a submit button has no id, but a page
+      // reaches it through form.querySelector('button[type="submit"]') before it
+      // sends its request. Keep it as a child of its form so that lookup answers.
+      if (!el && scenario.keepSubmitButtons && tag === 'button' && !selfClosing) {
+        const typeMatch = /\stype\s*=\s*["']([^"']*)["']/.exec(attrs);
+        if (typeMatch && typeMatch[1] === 'submit') {
+          el = makeElement(tag);
+          el.type = 'submit';
+          if (classMatch) el.className = classMatch[1];
+          parentOf().appendChild(el);
+        }
+      }
+
       if (!selfClosing) stack.push({ tag, el });
     }
   };
