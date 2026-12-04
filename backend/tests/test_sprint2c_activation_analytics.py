@@ -118,6 +118,23 @@ def test_repeated_owner_results_views_counted_consistently(tmp_path):
     assert len(analytics_requests(result, "maker_results_page_viewed")) == 2
 
 
+def test_owner_results_loadResults_flow_emits_single_view_event_without_mark_read(tmp_path):
+    # Integration-level: exercise the real loadResults() flow (fetch -> render -> track -> mark-read guard).
+    fetch = {"/api/projects/42/results": {"status": 200, "body": owner_results_data()}}
+    result = run_harness(
+        tmp_path,
+        "project_results.html",
+        [{"fn": "loadResults", "args": []}],
+        read={"byId": "content"},
+        fetch=fetch,
+        location="/project/42/results",
+    )
+    events = analytics_requests(result, "maker_results_page_viewed")
+    assert len(events) == 1
+    assert "project_id=42" in events[0]["url"]
+    assert not any("/feedback/mark-read" in r.get("url", "") for r in result.get("requests", []))
+
+
 def test_owner_my_projects_view_emitted_on_successful_load(tmp_path):
     fetch = {
         "/api/projects/my/list": {
