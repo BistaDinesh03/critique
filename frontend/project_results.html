@@ -498,6 +498,14 @@
 
         function copyResultsProjectLink() {
             var url = canonicalProjectUrl();
+            if (window.CritiqueShare && typeof window.CritiqueShare.copyText === 'function') {
+                return window.CritiqueShare.copyText(url, 'Link copied').then(function(success) {
+                    if (success && window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                        window.CritiqueAnalytics.trackEvent('share_copy_link', projectId);
+                    }
+                    return success;
+                });
+            }
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 return navigator.clipboard.writeText(url).then(function() {
                     if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
@@ -515,7 +523,7 @@
                 });
             }
             if (window.CritiqueUI && typeof window.CritiqueUI.showToast === 'function') {
-                window.CritiqueUI.showToast('Copying not supported in this browser', 'error');
+                window.CritiqueUI.showToast('Could not copy link.', 'error');
             }
             return Promise.resolve(false);
         }

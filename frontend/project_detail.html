@@ -960,23 +960,31 @@
         function copyProjectLink(id) {
             var targetId = (id !== undefined && id !== null && id !== '') ? id : (currentProjectId || projectId);
             var url = canonicalProjectUrl(targetId);
+            if (window.CritiqueShare && typeof window.CritiqueShare.copyText === 'function') {
+                return window.CritiqueShare.copyText(url, 'Link copied').then(function(success) {
+                    if (success && window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                        window.CritiqueAnalytics.trackEvent('share_copy_link', targetId);
+                    }
+                    return success;
+                });
+            }
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 return navigator.clipboard.writeText(url).then(function() {
                     if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
                         window.CritiqueAnalytics.trackEvent('share_copy_link', targetId);
                     }
                     if (window.CritiqueUI && CritiqueUI.showToast) {
-                        CritiqueUI.showToast('Link copied', 'success');
+                        window.CritiqueUI.showToast('Link copied', 'success');
                     }
                     return true;
                 }).catch(function() {
                     if (window.CritiqueUI && CritiqueUI.showToast) {
-                        CritiqueUI.showToast('Could not copy link.', 'error');
+                        window.CritiqueUI.showToast('Could not copy link.', 'error');
                     }
                     return false;
                 });
             } else if (window.CritiqueUI && CritiqueUI.showToast) {
-                CritiqueUI.showToast('Copying not supported in this browser', 'error');
+                window.CritiqueUI.showToast('Could not copy link.', 'error');
             }
             return Promise.resolve(false);
         }

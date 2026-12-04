@@ -72,7 +72,7 @@ var CritiqueShare = (function() {
         }
     }
 
-    function fallbackCopy(text, confirmation) {
+    function fallbackCopy(text, confirmation, errorMessage) {
         // Legacy fallback for browsers without the async Clipboard API (or
         // where it is unavailable, e.g. non-secure contexts). Returns a
         // resolved promise whose value reports whether the copy succeeded.
@@ -109,7 +109,7 @@ var CritiqueShare = (function() {
         if (successful) {
             CritiqueUI.showToast(confirmation, 'success');
         } else {
-            CritiqueUI.showToast('Could not copy. Try again.', 'error');
+            CritiqueUI.showToast(errorMessage || 'Could not copy. Try again.', 'error');
         }
 
         document.body.removeChild(textarea);
@@ -126,7 +126,8 @@ var CritiqueShare = (function() {
         return Promise.resolve(successful);
     }
 
-    function copyText(text, confirmation) {
+    function copyText(text, confirmation, errorMessage) {
+        var failureMessage = errorMessage || 'Could not copy. Try again.';
         // Prefer the async Clipboard API when it is available.
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
             return navigator.clipboard.writeText(text).then(function() {
@@ -136,11 +137,11 @@ var CritiqueShare = (function() {
                 // The Clipboard API rejected (often a non-secure context or
                 // a permission denial). Fall back to execCommand instead of
                 // reporting failure immediately.
-                return fallbackCopy(text, confirmation);
+                return fallbackCopy(text, confirmation, failureMessage);
             });
         }
         // No async Clipboard API: use the legacy fallback directly.
-        return fallbackCopy(text, confirmation);
+        return fallbackCopy(text, confirmation, failureMessage);
     }
 
     // The native share sheet, if this browser has one. The control is only
@@ -501,7 +502,8 @@ var CritiqueShare = (function() {
         shareUrls: shareUrls,
         renderSuccess: renderSuccess,
         renderSharePanel: renderSharePanel,
-        renderCardShareRow: renderCardShareRow
+        renderCardShareRow: renderCardShareRow,
+        copyText: copyText
     };
 })();
 
