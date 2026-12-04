@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from app.config import settings
 from app.database import get_db
 from app.models import User
+from app.analytics import get_or_create_visitor_id, set_visitor_cookie, track_event
 from app.csrf import generate_csrf_token, set_csrf_cookie, require_csrf
 from app.rate_limit import rate_limit
 from app.ip_hash import hash_ip as _shared_hash_ip
@@ -22,6 +23,57 @@ from app.models import EmailLoginToken
 from app.email import send_login_link
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# --- Server-side auth analytics -------------------------------------------
+# These events are the authoritative record of a completed sign-in. Client
+# events such as ``login_success`` remain for historical continuity, but they
+# only fire on draft-resume flows; the server records every successful login
+# regardless of where the browser goes afterwards. Events carry only the
+# anonymous visitor cookie and the internal user id -- never an email address,
+# token, IP address, or other authentication material.
+def _track_auth_event(db: Session, event_name: str, visitor_id: str, user_id: int = None) -> bool:
+    """Record an auth event without ever letting analytics break sign-in."""
+    try:
+        return track_event(
+            db=db,
+            event_name=event_name,
+            visitor_id=visitor_id,
+            user_id=user_id,
+        )
+    except Exception:
+        return False
+
+
+def _email_link_error_response(
+    db: Session,
+    event_name: str,
+    visitor_id: str,
+) -> RedirectResponse:
+    """Redirect to the friendly error page after recording what happened."""
+    _track_auth_event(db, event_name, visitor_id)
+    response = RedirectResponse("/?error=email_link")
+    set_visitor_cookie(response, visitor_id)
+    return response
+
+
+def _consume_email_token(db: Session, token_hash: str, now: datetime):
+    """Atomically mark a magic-link token used and return its row, if valid."""
+    from sqlalchemy import update as sa_update
+
+    stmt = (
+        sa_update(EmailLoginToken)
+        .where(EmailLoginToken.token_hash == token_hash)
+        .where(EmailLoginToken.used_at.is_(None))
+        .where(EmailLoginToken.expires_at > now)
+        .values(used_at=now)
+        .returning(
+            EmailLoginToken.id,
+            EmailLoginToken.email,
+            EmailLoginToken.return_to,
+        )
+    )
+    return db.execute(stmt).first()
+
 
 # --- Per-email cooldown for magic-link requests ---
 # Separate from the IP-based rate limiter in app/rate_limit.py.
@@ -388,6 +440,7 @@ async def github_callback(
         return _auth_failed()
 
     user = db.query(User).filter(User.github_id == github_user["id"]).first()
+    account_created = False
     if not user:
         user = User(
             github_id=github_user["id"],
@@ -398,6 +451,7 @@ async def github_callback(
         try:
             db.commit()
             db.refresh(user)
+            account_created = True
         except IntegrityError:
             db.rollback()
             failure = JSONResponse(
@@ -425,6 +479,14 @@ async def github_callback(
 
     session_token = create_session_token(user.id)
     csrf_token = generate_csrf_token()
+    user_id = user.id
+
+    # Authoritative success record. Emitted for every GitHub sign-in, not just
+    # the draft-resume paths that still fire the legacy client event.
+    visitor_id = get_or_create_visitor_id(request)
+    if account_created:
+        _track_auth_event(db, "account_created", visitor_id, user_id)
+    _track_auth_event(db, "login_succeeded", visitor_id, user_id)
 
     # Determine redirect target from safe return_to cookie
     redirect_target = "/"
@@ -442,6 +504,7 @@ async def github_callback(
         secure=settings.SESSION_COOKIE_SECURE,
     )
     set_csrf_cookie(response, csrf_token)
+    set_visitor_cookie(response, visitor_id)
     # Clear the return_to cookie
     response.delete_cookie(RETURN_TO_COOKIE_NAME)
     # Persist consumption of the accepted state (single-use).
@@ -575,37 +638,43 @@ def email_start(
 
 @router.get("/email/verify")
 def email_verify(
+    request: Request,
     token: Optional[str] = None,
     db: Session = Depends(get_db),
     _: None = Depends(rate_limit("email_login_verify")),
 ):
     """Consume a magic-link token, establish a session, and redirect."""
+    visitor_id = get_or_create_visitor_id(request)
+
     if not token or len(token) > 200:
-        return RedirectResponse("/?error=email_link")
+        return _email_link_error_response(db, "email_link_invalid", visitor_id)
 
     token_hash = _hash_token(token)
     now = datetime.now(timezone.utc)
 
     # Atomic consume: UPDATE ... WHERE used_at IS NULL AND expires_at > now RETURNING *.
-    from sqlalchemy import update as sa_update
-    stmt = (
-        sa_update(EmailLoginToken)
-        .where(EmailLoginToken.token_hash == token_hash)
-        .where(EmailLoginToken.used_at.is_(None))
-        .where(EmailLoginToken.expires_at > now)
-        .values(used_at=now)
-        .returning(
-            EmailLoginToken.id,
-            EmailLoginToken.email,
-            EmailLoginToken.return_to,
-        )
-    )
-    result = db.execute(stmt).first()
+    result = _consume_email_token(db, token_hash, now)
     if not result:
         db.rollback()
-        return RedirectResponse("/?error=email_link")
+        # The atomic update failed. A read-only lookup classifies the outcome
+        # (expired, replayed, unknown) without exposing the token or email.
+        existing = (
+            db.query(EmailLoginToken)
+            .filter(EmailLoginToken.token_hash == token_hash)
+            .first()
+        )
+        if existing is None or existing.used_at is not None:
+            return _email_link_error_response(db, "email_link_invalid", visitor_id)
+        expires_at = existing.expires_at
+        if expires_at is not None:
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at <= now:
+                return _email_link_error_response(db, "email_link_expired", visitor_id)
+        return _email_link_error_response(db, "email_link_failed", visitor_id)
 
     token_id, normalized_email, stored_return_to = result
+    account_created = False
 
     # Find or create the user within the same atomic transaction so token consumption
     # commits simultaneously with user creation and session establishment.
@@ -625,12 +694,18 @@ def email_verify(
             try:
                 with db.begin_nested():
                     db.flush()
+                account_created = True
             except IntegrityError:
-                # Race: another concurrent verification created the user. Reload existing user.
+                # Race: another concurrent verification created the user.
+                # Roll back the nested transaction, then reload the existing user
+                # by email. This was previously crashing with PendingRollbackError
+                # because the flush inside a savepoint invalidates the session.
+                # We issue a full rollback + expire all objects to reset the session.
+                db.rollback()
+                db.expire_all()
                 user = db.query(User).filter(User.email == normalized_email).first()
                 if not user:
-                    db.rollback()
-                    return RedirectResponse("/?error=email_link")
+                    return _email_link_error_response(db, "email_link_failed", visitor_id)
 
         # Determine redirect target from stored return_to, re-validated.
         redirect_target = "/"
@@ -639,11 +714,20 @@ def email_verify(
 
         session_token = create_session_token(user.id)
         csrf_token = generate_csrf_token()
+        user_id = user.id
 
         db.commit()
     except Exception:
         db.rollback()
+        _track_auth_event(db, "email_link_failed", visitor_id)
         raise
+
+    # Authoritative server-side outcomes. ``email_link_opened`` means the token
+    # was consumed successfully, not merely that the URL was visited.
+    _track_auth_event(db, "email_link_opened", visitor_id, user_id)
+    if account_created:
+        _track_auth_event(db, "account_created", visitor_id, user_id)
+    _track_auth_event(db, "login_succeeded", visitor_id, user_id)
 
     response = RedirectResponse(redirect_target)
     response.set_cookie(
@@ -655,4 +739,5 @@ def email_verify(
         secure=settings.SESSION_COOKIE_SECURE,
     )
     set_csrf_cookie(response, csrf_token)
+    set_visitor_cookie(response, visitor_id)
     return response

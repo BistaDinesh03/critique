@@ -1389,6 +1389,7 @@
             const clarityEl = document.querySelector('input[name="clarity"]:checked');
             const wouldUseEl = document.querySelector('input[name="would_use"]:checked');
             if (!clarityEl || !wouldUseEl) {
+                window.CritiqueAnalytics.trackEvent('feedback_submit_validation_failed', projectId);
                 msg.className = 'alert alert-error';
                 msg.setAttribute('role', 'alert');
                 msg.textContent = 'Please answer both required questions before submitting.';
@@ -1467,6 +1468,7 @@
                     // this only fires if a future policy re-introduces the
                     // sign-in gate. The draft is kept and login_prompt_shown
                     // records the gate; it is not a submit error.
+                    window.CritiqueAnalytics.trackEvent('feedback_submit_unauthorized', projectId);
                     saveFeedbackDraft();
                     gated = true;
                     showInlineLoginPrompt(msg);
@@ -1484,6 +1486,7 @@
                 } else if (response.status === 404) {
                     // The project or its active question is gone: retrying
                     // cannot succeed, so close the form calmly.
+                    window.CritiqueAnalytics.trackEvent('feedback_submit_project_missing', projectId);
                     window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
                     finished = true;
                     disableResponseForm();
@@ -1499,7 +1502,10 @@
                     // Throttling, not a bug: keep the answers and tell the
                     // visitor when they can try again. The button stays usable
                     // (the server still enforces the limit), so no client timer
-                    // is left running.
+                    // is left running. The reason event separates intentional
+                    // throttling from application defects; the legacy error
+                    // event stays for historical continuity.
+                    window.CritiqueAnalytics.trackEvent('feedback_submit_rate_limited', projectId);
                     window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
                     saveFeedbackDraft();
                     const wait = retryAfterSeconds(response) || 60;
@@ -1507,6 +1513,7 @@
                     msg.setAttribute('role', 'alert');
                     msg.textContent = submitFailureMessage(429, wait);
                 } else if (response.status === 403) {
+                    window.CritiqueAnalytics.trackEvent('feedback_submit_forbidden', projectId);
                     window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
                     // A stale CSRF/session pair is fixed by refreshing, which
                     // reloads the page. Keep the answers first, or the retry
@@ -1516,6 +1523,11 @@
                     msg.setAttribute('role', 'alert');
                     msg.textContent = 'Session expired. Your answers are saved — refresh and try again.';
                 } else {
+                    if (response.status === 422) {
+                        window.CritiqueAnalytics.trackEvent('feedback_submit_validation_failed', projectId);
+                    } else if (response.status >= 500) {
+                        window.CritiqueAnalytics.trackEvent('feedback_submit_server_error', projectId);
+                    }
                     window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
@@ -1523,6 +1535,7 @@
                     msg.textContent = submitFailureMessage(response.status);
                 }
             } catch (e) {
+                window.CritiqueAnalytics.trackEvent('feedback_submit_network_error', projectId);
                 window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
                 console.error('Submit error:', e);
                 msg.className = 'alert alert-error';

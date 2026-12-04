@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.database import init_db, SessionLocal
-from app.models import User, EmailLoginToken
+from app.models import AnalyticsEvent, User, EmailLoginToken
 from app.config import settings
 from app.csrf import generate_csrf_token, CSRF_COOKIE_NAME
 from app import auth as auth_module
@@ -65,6 +65,10 @@ def _cleanup_user_by_email(email):
     try:
         u = db.query(User).filter(User.email == email).first()
         if u:
+            # Verification now records server-side analytics with a user FK.
+            db.query(AnalyticsEvent).filter(AnalyticsEvent.user_id == u.id).delete(
+                synchronize_session=False
+            )
             db.delete(u)
             db.commit()
     finally:
