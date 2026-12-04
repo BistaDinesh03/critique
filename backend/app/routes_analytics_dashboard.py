@@ -78,6 +78,13 @@ def get_analytics_dashboard(
     total_feedback_submit_attempts = count_event("feedback_submit_attempt")
     total_feedback_submit_errors = count_event("feedback_submit_error")
     total_feedback_already_responded = count_event("feedback_already_responded")
+    total_feedback_validation_failed = count_event("feedback_submit_validation_failed")
+    total_feedback_rate_limited = count_event("feedback_submit_rate_limited")
+    total_feedback_unauthorized = count_event("feedback_submit_unauthorized")
+    total_feedback_forbidden = count_event("feedback_submit_forbidden")
+    total_feedback_project_missing = count_event("feedback_submit_project_missing")
+    total_feedback_server_error = count_event("feedback_submit_server_error")
+    total_feedback_network_error = count_event("feedback_submit_network_error")
     total_auth_method_github = count_event("auth_method_selected_github")
     total_auth_method_email = count_event("auth_method_selected_email")
     total_email_verification_sent = count_event("email_verification_sent")
@@ -104,6 +111,37 @@ def get_analytics_dashboard(
     email_share = round((total_auth_method_email / auth_selections_total) * 100, 1) if auth_selections_total > 0 else 0
     email_success_rate = round((total_email_verification_success / total_email_verification_sent) * 100, 1) if total_email_verification_sent > 0 else 0
 
+    def pct(numerator: int, denominator: int):
+        return round((numerator / denominator) * 100, 1) if denominator > 0 else 0
+
+    # The legacy error event still includes intentional 429 throttling so its
+    # historical counts stay comparable. New reason events let the dashboard
+    # separate throttling from defects without redefining that legacy metric.
+    feedback_reason_errors = (
+        total_feedback_validation_failed
+        + total_feedback_rate_limited
+        + total_feedback_forbidden
+        + total_feedback_project_missing
+        + total_feedback_server_error
+        + total_feedback_network_error
+    )
+    feedback_application_defects = (
+        total_feedback_validation_failed
+        + total_feedback_forbidden
+        + total_feedback_project_missing
+        + total_feedback_server_error
+        + total_feedback_network_error
+    )
+    # For a new time range, reason errors and legacy errors describe the same
+    # failures, so max() reconciles both without double counting. Historical
+    # periods have only the legacy event, which keeps them reconcilable too.
+    feedback_recorded_outcomes = (
+        total_feedback_submits
+        + total_feedback_already_responded
+        + total_feedback_unauthorized
+        + max(total_feedback_submit_errors, feedback_reason_errors)
+    )
+
     return {
         "range": {
             "start": start_dt.isoformat() if start_dt else None,
@@ -125,10 +163,28 @@ def get_analytics_dashboard(
             "feedback_submit_attempts": total_feedback_submit_attempts,
             "feedback_submit_errors": total_feedback_submit_errors,
             "feedback_already_responded": total_feedback_already_responded,
+            "feedback_submit_validation_failed": total_feedback_validation_failed,
+            "feedback_submit_rate_limited": total_feedback_rate_limited,
+            "feedback_submit_unauthorized": total_feedback_unauthorized,
+            "feedback_submit_forbidden": total_feedback_forbidden,
+            "feedback_submit_project_missing": total_feedback_project_missing,
+            "feedback_submit_server_error": total_feedback_server_error,
+            "feedback_submit_network_error": total_feedback_network_error,
+            "feedback_recorded_outcomes": feedback_recorded_outcomes,
+            "feedback_unaccounted_attempts": max(
+                total_feedback_submit_attempts - feedback_recorded_outcomes, 0
+            ),
+            "feedback_application_defects": feedback_application_defects,
             "auth_method_selected_github": total_auth_method_github,
             "auth_method_selected_email": total_auth_method_email,
             "email_verification_sent": total_email_verification_sent,
             "email_verification_success": total_email_verification_success,
+            "login_succeeded": count_event("login_succeeded"),
+            "account_created": count_event("account_created"),
+            "email_link_opened": count_event("email_link_opened"),
+            "email_link_expired": count_event("email_link_expired"),
+            "email_link_invalid": count_event("email_link_invalid"),
+            "email_link_failed": count_event("email_link_failed"),
             "share_ui_shown": total_share_ui_shown,
             "share_copy_link": total_share_copy_link,
             "share_copy_post": total_share_copy_post,
@@ -143,8 +199,36 @@ def get_analytics_dashboard(
             "feedback_submit_attempts_per_feedback_start": f"{attempts_per_start}%",
             "feedback_submits_per_feedback_submit_attempt": f"{attempts_to_submit}%",
             "feedback_submit_errors_per_feedback_submit_attempt": f"{errors_to_attempts}%",
+            "feedback_already_responded_per_feedback_submit_attempt": f"{pct(total_feedback_already_responded, total_feedback_submit_attempts)}%",
+            "feedback_attempts_with_recorded_outcome_per_feedback_submit_attempt": f"{pct(min(feedback_recorded_outcomes, total_feedback_submit_attempts), total_feedback_submit_attempts)}%",
+            "feedback_rate_limited_per_feedback_submit_attempt": f"{pct(total_feedback_rate_limited, total_feedback_submit_attempts)}%",
+            "feedback_validation_failed_per_feedback_submit_attempt": f"{pct(total_feedback_validation_failed, total_feedback_submit_attempts)}%",
+            "feedback_unauthorized_per_feedback_submit_attempt": f"{pct(total_feedback_unauthorized, total_feedback_submit_attempts)}%",
+            "feedback_forbidden_per_feedback_submit_attempt": f"{pct(total_feedback_forbidden, total_feedback_submit_attempts)}%",
+            "feedback_project_missing_per_feedback_submit_attempt": f"{pct(total_feedback_project_missing, total_feedback_submit_attempts)}%",
+            "feedback_server_error_per_feedback_submit_attempt": f"{pct(total_feedback_server_error, total_feedback_submit_attempts)}%",
+            "feedback_network_error_per_feedback_submit_attempt": f"{pct(total_feedback_network_error, total_feedback_submit_attempts)}%",
+            "feedback_application_defects_per_feedback_submit_attempt": f"{pct(feedback_application_defects, total_feedback_submit_attempts)}%",
+            "feedback_rate_limited_per_feedback_submit_error": f"{pct(total_feedback_rate_limited, total_feedback_submit_errors)}%",
             "github_auth_method_share": f"{github_share}%",
             "email_auth_method_share": f"{email_share}%",
             "email_verification_success_per_email_verification_sent": f"{email_success_rate}%",
+            "login_success_legacy_per_login_started": f"{pct(total_login_successes, total_login_starts)}%",
+            "login_succeeded_per_login_started": f"{pct(count_event('login_succeeded'), total_login_starts)}%",
+            "account_created_per_login_succeeded": f"{pct(count_event('account_created'), count_event('login_succeeded'))}%",
+            "email_link_opened_per_email_verification_sent": f"{pct(count_event('email_link_opened'), total_email_verification_sent)}%",
+            "email_link_expired_per_email_verification_sent": f"{pct(count_event('email_link_expired'), total_email_verification_sent)}%",
+            "email_link_invalid_per_email_verification_sent": f"{pct(count_event('email_link_invalid'), total_email_verification_sent)}%",
+            "email_link_failed_per_email_verification_sent": f"{pct(count_event('email_link_failed'), total_email_verification_sent)}%",
+        },
+        "labels": {
+            "event_ratios": "Event counts divided by event counts. These are not unique-user conversion rates.",
+            "login_success": "Legacy client-side resume event. It does not fire on ordinary sign-ins and is not authoritative.",
+            "login_succeeded": "Authoritative server-side login success, recorded for every GitHub and email sign-in.",
+            "account_created": "Authoritative server-side event for a newly created account, separate from login success.",
+            "feedback_submit_error": "Legacy error event. It still includes intentional 429 throttling so historical counts stay comparable.",
+            "feedback_submit_rate_limited": "Intentional HTTP 429 throttling, not an application defect.",
+            "feedback_recorded_outcomes": "Submits plus already-responded, unauthorized, and error outcomes. For a new range, reason errors and legacy errors describe the same failures, so the larger count is used instead of summing both.",
+            "feedback_application_defects": "Validation, forbidden, missing-project, server, and network failures. Excludes intentional rate limiting and the defensive 401 gate.",
         },
     }
