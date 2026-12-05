@@ -62,7 +62,8 @@ def test_delete_project_cascade_cleanup(auth_client):
         assert db.query(Response).filter(Response.question_id == question_id).count() == 1
         assert db.query(Question).filter(Question.id == question_id).count() == 1
         assert db.query(ProjectView).filter(ProjectView.project_id == project_id).count() == 1
-        assert db.query(AnalyticsEvent).filter(AnalyticsEvent.project_id == project_id).count() == 1
+        # Includes server-side project_published plus the event inserted above.
+        assert db.query(AnalyticsEvent).filter(AnalyticsEvent.project_id == project_id).count() == 2
         assert db.query(Project).filter(Project.id == project_id).count() == 1
 
         del_resp = auth_client.delete(f"/api/projects/{project_id}")

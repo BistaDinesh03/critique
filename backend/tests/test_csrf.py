@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.config import settings
 from app.database import SessionLocal
-from app.models import Project, Question, Response, User
+from app.models import AnalyticsEvent, Project, Question, Response, User
 from app.auth import get_current_user
 from app.csrf import CSRF_COOKIE_NAME
 
@@ -226,6 +226,7 @@ def test_csrf_token_rotated_on_login():
     db = SessionLocal()
     try:
         db.query(EmailLoginToken).filter(EmailLoginToken.email == email).delete()
+        _delete_analytics_for_email(db, email)
         db.query(User).filter(User.email == email).delete()
         db.commit()
 
@@ -246,9 +247,19 @@ def test_csrf_token_rotated_on_login():
         assert new_csrf != initial_csrf
     finally:
         db.query(EmailLoginToken).filter(EmailLoginToken.email == email).delete()
+        _delete_analytics_for_email(db, email)
         db.query(User).filter(User.email == email).delete()
         db.commit()
         db.close()
+
+
+def _delete_analytics_for_email(db, email):
+    """Remove server-side auth events before deleting the user they reference."""
+    user_ids = [row[0] for row in db.query(User.id).filter(User.email == email).all()]
+    if user_ids:
+        db.query(AnalyticsEvent).filter(
+            AnalyticsEvent.user_id.in_(user_ids)
+        ).delete(synchronize_session=False)
 
 
 def test_csrf_token_expired_cookie_rejected():
