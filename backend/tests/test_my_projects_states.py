@@ -157,6 +157,31 @@ def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
     # Each card action has an accessible name that includes its project title.
     assert 'aria-label="View project: Weather App"' in html
     assert 'aria-label="Share: Weather App"' in html
+    # Zero-response cards make Share the primary action.
+    assert (
+        '<button type="button" id="share-toggle-1" onclick="toggleShare(this)" '
+        'data-project="1" data-title="Weather App" aria-expanded="false" '
+        'aria-controls="share-row-1" class="btn btn-primary" '
+        'aria-label="Share: Weather App">Share</button>'
+    ) in html
+
+    assert (
+        '<a href="/project/1" class="btn btn-secondary" '
+        'aria-label="View project: Weather App">View project</a>'
+    ) in html
+
+    # Cards with responses keep View Feedback as the primary action.
+    assert (
+        '<a href="/project/2/results" class="btn btn-primary" '
+        'aria-label="View feedback: Notes CLI">View feedback</a>'
+    ) in html
+
+    assert (
+        '<button type="button" id="share-toggle-2" onclick="toggleShare(this)" '
+        'data-project="2" data-title="Notes CLI" aria-expanded="false" '
+        'aria-controls="share-row-2" class="btn btn-secondary" '
+        'aria-label="Share: Notes CLI">Share</button>'
+    ) in html
 
     assert 'aria-label="View project: Notes CLI"' in html
     assert 'aria-label="View feedback: Notes CLI"' in html
