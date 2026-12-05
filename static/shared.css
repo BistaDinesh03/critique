@@ -15,6 +15,8 @@
     --primary: #1a1a1a;
     --primary-hover: #333333;
     --accent: #2563eb;
+    --accent-solid: #2563eb;
+    --accent-solid-hover: #1d4ed8;
     --accent-hover: #1d4ed8;
     --success: #16a34a;
     --success-bg: #f0fdf4;
@@ -70,29 +72,31 @@
     :root:not([data-theme="light"]) {
         --background: #0f172a;
         --surface: #1e293b;
-        --surface-muted: #334155;
+        --surface-muted: #2e3a4d;
         --text-primary: #f8fafc;
         --text-secondary: #cbd5e1;
-        --text-muted: #94a3b8;
         --border: #334155;
         --border-light: #1e293b;
         --primary: #f8fafc;
         --primary-hover: #e2e8f0;
-        --accent: #3b82f6;
-        --accent-hover: #60a5fa;
         --success: #22c55e;
         --success-bg: #064e3b;
         --success-border: #059669;
-    --success-text: #bbf7d0;
-    --danger-text: #fecaca;
-    --warning-text: #fde68a;
+        --success-text: #bbf7d0;
+        --danger-text: #fecaca;
+        --warning-text: #fde68a;
         --warning: #f59e0b;
         --warning-bg: #78350f;
         --warning-border: #d97706;
-        --danger: #ef4444;
+        --danger: #f45d5d;
         --danger-bg: #7f1d1d;
         --danger-border: #dc2626;
         --focus: #60a5fa;
+        --accent: #60a5fa;          /* text and borders: 5.75:1 on #1e293b */
+        --accent-hover: #93c5fd;    /* text hover */
+        --accent-solid: #2563eb;    /* filled buttons: white text = 5.17:1 */
+        --accent-solid-hover: #1d4ed8;
+        --text-muted: #a5b4c8;      /* 4.91:1 on #334155 */
 
         --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
         --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.6);
@@ -111,16 +115,18 @@
     color-scheme: dark;
     --background: #0f172a;
     --surface: #1e293b;
-    --surface-muted: #334155;
+    --surface-muted: #2e3a4d;
     --text-primary: #f8fafc;
     --text-secondary: #cbd5e1;
-    --text-muted: #94a3b8;
     --border: #334155;
     --border-light: #1e293b;
     --primary: #f8fafc;
     --primary-hover: #e2e8f0;
-    --accent: #3b82f6;
-    --accent-hover: #60a5fa;
+    --accent: #60a5fa;          /* text and borders: 5.75:1 on #1e293b */
+    --accent-hover: #93c5fd;    /* text hover */
+    --accent-solid: #2563eb;    /* filled buttons: white text = 5.17:1 */
+    --accent-solid-hover: #1d4ed8;
+    --text-muted: #a5b4c8;      /* 4.91:1 on #334155 */
     --success: #22c55e;
     --success-bg: #064e3b;
     --success-border: #059669;
@@ -130,7 +136,7 @@
     --warning: #f59e0b;
     --warning-bg: #78350f;
     --warning-border: #d97706;
-    --danger: #ef4444;
+    --danger: #f45d5d;
     --danger-bg: #7f1d1d;
     --danger-border: #dc2626;
     --focus: #60a5fa;
@@ -487,12 +493,12 @@ img {
 }
 
 .btn-primary {
-    background: var(--accent);
+    background: var(--accent-solid);
     color: #ffffff;
 }
 
 .btn-primary:hover {
-    background: var(--accent-hover);
+    background: var(--accent-solid-hover);
 }
 
 .btn-secondary {

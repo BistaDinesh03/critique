@@ -83,6 +83,19 @@ function matchesSimpleSelector(el, part) {
   if (part.startsWith('#')) {
     return el.id === part.slice(1);
   }
+  // `tag[attr="value"]` and `[attr="value"]`: pages reach for the submit button
+  // of a form this way, and a null result there makes a real page throw.
+  const attribute = /^([a-zA-Z][\w-]*)?\[([\w-]+)(?:=["']?([^\]"']*)["']?)?\]$/.exec(part);
+  if (attribute) {
+    const [, tag, name, value] = attribute;
+    if (tag && (!el.tagName || el.tagName.toLowerCase() !== tag.toLowerCase())) return false;
+    // `type`, `name`, `value` and `placeholder` are stored as properties by the
+    // markup parser, so read the attribute and fall back to the property.
+    const fromAttribute = el.getAttribute ? el.getAttribute(name) : null;
+    const actual = fromAttribute === null || fromAttribute === undefined ? el[name] : fromAttribute;
+    if (actual === null || actual === undefined) return false;
+    return value === undefined || String(actual) === value;
+  }
   return (
     el.tagName &&
     el.tagName.toLowerCase() === part.toLowerCase()
@@ -666,6 +679,7 @@ async function main() {
     document: documentStub,
     CritiqueAnalytics: analyticsStub,
     URL: urlApi,
+    URLSearchParams,
     addEventListener() {},
     removeEventListener() {},
     open(url, target, features) {
@@ -802,6 +816,7 @@ async function main() {
     },
     console,
     URL: urlApi,
+    URLSearchParams,
     Blob,
     CritiqueAnalytics: analyticsStub,
     CritiqueUI: {
@@ -899,6 +914,19 @@ async function main() {
         });
         elements.set(idMatch[1], el);
         parentOf().appendChild(el);
+      }
+
+      // Opt-in (scenario.keepSubmitButtons): a submit button has no id, but a page
+      // reaches it through form.querySelector('button[type="submit"]') before it
+      // sends its request. Keep it as a child of its form so that lookup answers.
+      if (!el && scenario.keepSubmitButtons && tag === 'button' && !selfClosing) {
+        const typeMatch = /\stype\s*=\s*["']([^"']*)["']/.exec(attrs);
+        if (typeMatch && typeMatch[1] === 'submit') {
+          el = makeElement(tag);
+          el.type = 'submit';
+          if (classMatch) el.className = classMatch[1];
+          parentOf().appendChild(el);
+        }
       }
 
       if (!selfClosing) stack.push({ tag, el });
