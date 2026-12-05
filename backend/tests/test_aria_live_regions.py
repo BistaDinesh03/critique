@@ -92,3 +92,47 @@ def test_homepage_failure_is_not_announced_twice(tmp_path):
     assert result["ids"]["homepage-projects-status"] == ""
     classes = [meta["className"] for meta in result["createdMeta"]]
     assert "error-state" in classes
+
+
+def my_projects_source():
+    return (FRONTEND_DIR / "my_projects.html").read_text(encoding="utf-8")
+
+
+def test_my_projects_status_is_a_polite_live_region_outside_the_grid():
+    source = my_projects_source()
+    status = tag(source, "my-projects-status")
+    assert 'class="sr-only"' in status
+    assert 'role="status"' in status
+    assert 'aria-live="polite"' in status
+    # Visually hidden, still exposed to assistive technology.
+    assert "aria-hidden" not in status
+    content = tag(source, "content")
+    assert "aria-live" not in content
+    assert 'role="status"' not in content
+    assert 'aria-busy="true"' in content
+
+
+def test_my_projects_announces_loaded_count_not_cards(tmp_path):
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [{"fn": "loadProjects", "args": []}],
+        fetch={"/api/projects/my/list": {"status": 200, "body": [PROJECT_ITEM]}},
+        location="/my-projects",
+    )
+    assert result["ids"]["my-projects-status"] == "Loaded 1 project."
+    assert result["flags"]["content"]["ariaBusy"] == "false"
+    assert "Ship the thing" in result["ids"]["content"]
+
+
+def test_my_projects_announces_load_failure(tmp_path):
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [{"fn": "loadProjects", "args": []}],
+        fetch={"/api/projects/my/list": {"status": 500, "body": {}}},
+        location="/my-projects",
+    )
+    assert result["ids"]["my-projects-status"] == "Could not load projects."
+    assert result["flags"]["content"]["ariaBusy"] == "false"
+    assert "Try again" in result["ids"]["content"]

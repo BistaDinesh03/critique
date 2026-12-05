@@ -263,14 +263,14 @@
                 Please enable it and reload.
             </div>
         </noscript>
-        <div id="content">
+        <div id="content" aria-busy="true">
             <div class="projects-grid" id="skeleton-grid" aria-hidden="true">
                 <div class="skeleton-card"><div class="skeleton skeleton-img"></div><div class="skeleton-body"><div class="skeleton skeleton-line w-75"></div><div class="skeleton skeleton-line w-100"></div><div class="skeleton skeleton-line w-50"></div></div></div>
                 <div class="skeleton-card"><div class="skeleton skeleton-img"></div><div class="skeleton-body"><div class="skeleton skeleton-line w-75"></div><div class="skeleton skeleton-line w-100"></div><div class="skeleton skeleton-line w-50"></div></div></div>
                 <div class="skeleton-card"><div class="skeleton skeleton-img"></div><div class="skeleton-body"><div class="skeleton skeleton-line w-75"></div><div class="skeleton skeleton-line w-100"></div><div class="skeleton skeleton-line w-50"></div></div></div>
             </div>
         </div>
-        <p id="my-projects-status" class="sr-only" role="status"></p>
+        <p id="my-projects-status" class="sr-only" role="status" aria-live="polite"></p>
     </main>
 
     <script src="/static/ui.js"></script>
@@ -343,9 +343,17 @@
             }
         }
 
-        async function loadProjects() {
+        // Polite summary outside #content, same idea as Discover's list status:
+        // the skeleton and cards stay quiet, and only this short sentence is read.
+        function setProjectsStatus(busy, message) {
+            var content = document.getElementById('content');
             var status = document.getElementById('my-projects-status');
-            status.textContent = 'Loading projects...';
+            if (content) content.setAttribute('aria-busy', busy ? 'true' : 'false');
+            if (status) status.textContent = message || '';
+        }
+
+        async function loadProjects() {
+            setProjectsStatus(true, 'Loading projects...');
             var content = document.getElementById('content');
             // A re-render detaches any open share row along with its buttons.
             activeCardShare = null;
@@ -353,10 +361,11 @@
             try {
                 var response = await fetch('/api/projects/my/list');
                 if (!response.ok) {
-                    status.textContent = '';
                     if (response.status === 401) {
+                        setProjectsStatus(false, '');
                         showLoginRequired(content);
                     } else {
+                        setProjectsStatus(false, 'Could not load projects.');
                         content.innerHTML = '<div class="empty-container" role="alert"><h2>Could not load projects</h2><p>Something went wrong.</p><button onclick="loadProjects()" class="btn btn-secondary">Try again</button></div>';
                     }
                     return;
@@ -369,7 +378,7 @@
                     window.CritiqueAnalytics.trackEvent('maker_my_projects_viewed', null);
                 }
                 if (projects.length === 0) {
-                    status.textContent = 'No projects yet.';
+                    setProjectsStatus(false, 'No projects yet.');
                     content.innerHTML = '<div class="empty-container"><h2>No projects yet</h2><p>Share something you have built and ask one question you genuinely want answered.</p><a href="/#submit" class="btn btn-primary">Submit your first project</a></div>';
                     return;
                 }
@@ -421,12 +430,12 @@
                 });
                 html += '</div>';
                 content.innerHTML = html;
-                status.textContent = 'Loaded ' + projects.length + ' project' + (projects.length === 1 ? '' : 's') + '.';
+                setProjectsStatus(false, 'Loaded ' + projects.length + ' project' + (projects.length === 1 ? '' : 's') + '.');
                 content.querySelectorAll('.project-image').forEach(function(img) {
                     img.addEventListener('error', function() { this.style.display = 'none'; });
                 });
             } catch (e) {
-                status.textContent = '';
+                setProjectsStatus(false, 'Connection problem.');
                 content.innerHTML = '<div class="empty-container" role="alert"><h2>Connection problem</h2><p>Check your connection and try again.</p><button onclick="loadProjects()" class="btn btn-secondary">Try again</button></div>';
             }
         }
