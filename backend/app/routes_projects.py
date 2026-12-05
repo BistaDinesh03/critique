@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import Response as FastAPIResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func, update, or_
 from app.database import get_db, in_int64_range
@@ -24,6 +25,7 @@ from app.schemas import (
 )
 from typing import Optional
 
+from app.analytics import get_or_create_visitor_id, set_visitor_cookie, track_event
 from app.auth import get_current_user, get_current_user_optional
 from app.csrf import require_csrf
 from app.rate_limit import rate_limit
@@ -70,6 +72,7 @@ def create_project_with_question(
     project_data: ProjectCreate,
     question_data: QuestionCreate,
     request: Request,
+    response: FastAPIResponse,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     _: None = Depends(require_csrf),
@@ -97,6 +100,18 @@ def create_project_with_question(
     db.add(question)
     db.commit()
     db.refresh(question)
+
+    # Authoritative server-side publication event. Emitted only after the
+    # project and its first question have been committed successfully.
+    visitor_id = get_or_create_visitor_id(request)
+    set_visitor_cookie(response, visitor_id)
+    track_event(
+        db=db,
+        event_name="project_published",
+        visitor_id=visitor_id,
+        user_id=user.id,
+        project_id=project.id,
+    )
 
     return ProjectWithQuestion(project=project, question=question)
 

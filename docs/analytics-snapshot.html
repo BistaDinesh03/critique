@@ -828,6 +828,13 @@
         because "nobody used this action" and "this action was not measured" mean different things, and this snapshot
         supplies the metric explicitly.
       </li>
+      <li>
+        <strong>Post-snapshot instrumentation.</strong> The feedback reason events and server-side auth events
+        (<code>login_succeeded</code>, <code>account_created</code>, <code>email_link_opened</code>,
+        <code>email_link_expired</code>, <code>email_link_invalid</code>, <code>email_link_failed</code>) postdate
+        this snapshot and have no historical counts here. Legacy <code>feedback_submit_error</code> remains emitted
+        alongside reason events so the counts above remain valid for their period.
+      </li>
     </ul>
   </section>
 

@@ -740,3 +740,20 @@ def test_project_form_char_counters_reflect_restored_draft(tmp_path):
     assert result["values"]["question_counter"] == "19/500"
 
 
+
+
+
+def test_project_submit_uses_safe_analytics_wrapper():
+    """Project create analytics must be wrapped so failures never interrupt submit."""
+    text = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+    assert "function safeTrack(name)" in text
+    start = text.index("function safeTrack(name)")
+    end = text.index("safeTrack('project_create_attempt');", start)
+    block = text[start:end]
+    assert "window.CritiqueAnalytics" in block
+    assert "trackEvent" in block
+    assert "catch (_)" in block or "catch(_" in block
+    assert "safeTrack('project_create_attempt')" in text
+    assert "safeTrack('project_submit')" in text
+    assert "safeTrack('project_create_network_error')" in text
+    assert "safeTrack('project_create_unauthorized')" in text

@@ -156,6 +156,7 @@ def test_sign_in_gate_401_is_not_a_submit_error(tmp_path):
 
     assert len(events(result, "feedback_submit_attempt")) == 1
     assert len(events(result, "login_prompt_shown")) == 1
+    assert len(events(result, "feedback_submit_unauthorized")) == 1
     assert events(result, "feedback_submit_error") == []
 
     # The gate itself: both methods, resume-aware return_to, kept draft.
@@ -185,6 +186,7 @@ def test_csrf_failure_is_still_a_submit_error(tmp_path):
     )
 
     assert len(events(result, "feedback_submit_error")) == 1
+    assert len(events(result, "feedback_submit_forbidden")) == 1
     assert events(result, "feedback_submit") == []
     assert "Session expired." in result["ids"]["message"]
     # Refreshing is the only fix for a stale CSRF/session pair, so the answers
@@ -209,6 +211,7 @@ def test_server_error_is_still_a_submit_error(tmp_path):
     )
 
     assert len(events(result, "feedback_submit_error")) == 1
+    assert len(events(result, "feedback_submit_server_error")) == 1
     assert events(result, "feedback_submit") == []
     # The raw server detail is an internal and is never rendered.
     assert "Boom on the server" not in result["ids"]["message"]
@@ -238,6 +241,7 @@ def test_rate_limit_shows_wait_and_keeps_draft(tmp_path):
     )
 
     assert len(events(result, "feedback_submit_error")) == 1
+    assert len(events(result, "feedback_submit_rate_limited")) == 1
     assert events(result, "feedback_submit") == []
     message = result["ids"]["message"]
     assert "submitted several responses recently" in message
@@ -266,6 +270,7 @@ def test_closed_project_404_closes_the_form_without_raw_detail(tmp_path):
     )
 
     assert len(events(result, "feedback_submit_error")) == 1
+    assert len(events(result, "feedback_submit_project_missing")) == 1
     assert "no longer accepting feedback" in result["ids"]["message"]
     assert "No active question" not in " ".join(result["created"])
     # The form is closed, so the same dead submission cannot be retried.
@@ -294,8 +299,31 @@ def test_validation_422_never_renders_the_detail_object(tmp_path):
     assert "Please check your answers" in message
     assert "[object Object]" not in message
     assert len(events(result, "feedback_submit_error")) == 1
+    assert len(events(result, "feedback_submit_validation_failed")) == 1
     draft = json.loads(result["storage"]["session"]["critique_feedback_1"])
     assert draft["clarity"] == "very_clear"
+
+
+def test_network_failure_records_a_reason_event_and_keeps_draft(tmp_path):
+    """A request that never reaches the server is its own reason class."""
+    fetch = {
+        "/api/projects/1/responses": {"networkError": True, "message": "offline"},
+        "/api/projects/1": {"status": 200, "body": PROJECT},
+    }
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        submit(),
+        fetch=fetch,
+        location="/project/1",
+    )
+
+    assert len(events(result, "feedback_submit_error")) == 1
+    assert len(events(result, "feedback_submit_network_error")) == 1
+    assert events(result, "feedback_submit") == []
+    draft = json.loads(result["storage"]["session"]["critique_feedback_1"])
+    assert draft["clarity"] == "very_clear"
+    assert draft["would_use"] == "yes"
 
 
 def test_csrf_403_is_retried_once_with_a_fresh_token(tmp_path):
