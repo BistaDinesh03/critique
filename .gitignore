@@ -57,3 +57,8 @@ htmlcov/
 # Local Python virtual environment
 .venv/
 >>>>>>> upstream/main
+
+node_modules/
+dist/
+.env
+.firebase/
