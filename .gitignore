@@ -58,7 +58,3 @@ htmlcov/
 .venv/
 >>>>>>> upstream/main
 
-node_modules/
-dist/
-.env
-.firebase/
