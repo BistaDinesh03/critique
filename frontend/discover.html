@@ -162,6 +162,13 @@
             margin: 0 auto;
         }
 
+        .project-count {
+            max-width: 1100px;
+            margin: 0 auto var(--space-3);
+            color: var(--text-muted);
+            font-size: var(--text-sm);
+        }
+
         .project-list .empty-state,
         .project-list .error-state {
             grid-column: 1 / -1;
@@ -363,6 +370,7 @@
             </label>
             <span class="filter-hint" id="hide-answered-hint">Sign in to skip projects you've already answered.</span>
         </div>
+        <p id="project-count" class="project-count" aria-live="polite" aria-atomic="true" hidden></p>
         <div id="project-list" class="project-list" role="list" aria-label="Projects asking for feedback" aria-busy="true"></div>
         <p id="project-list-status" class="sr-only" role="status"></p>
         <nav class="pagination" id="pagination" style="display: none;" aria-label="Pagination">
@@ -504,6 +512,25 @@
             document.getElementById('project-list-status').textContent = message || '';
         }
 
+        function updateProjectCount() {
+            const count = document.getElementById('project-count');
+            if (lastTotal === null) {
+                count.textContent = '';
+                count.hidden = true;
+                return;
+            }
+            if (lastTotal === 0) {
+                count.textContent = '0 projects found';
+            } else {
+                const start = (currentPage - 1) * pageSize + 1;
+                const end = Math.min(currentPage * pageSize, lastTotal);
+                count.textContent = start <= lastTotal
+                    ? 'Showing ' + start + '–' + end + ' of ' + lastTotal + ' projects'
+                    : 'Showing 0 of ' + lastTotal + ' projects';
+            }
+            count.hidden = false;
+        }
+
         // Placeholder shaped like a real card (same 16:9 image area and body
         // height), so the rows are replaced in place without the page jumping.
         function skeletonCardHtml() {
@@ -519,6 +546,9 @@
 
         function showLoading() {
             lastLoadedEmpty = false;
+            const count = document.getElementById('project-count');
+            count.textContent = '';
+            count.hidden = true;
             const list = document.getElementById('project-list');
             list.setAttribute('role', 'list');
             list.setAttribute('aria-label', 'Projects asking for feedback');
@@ -537,6 +567,7 @@
 
         function showEmpty() {
             lastLoadedEmpty = true;
+            updateProjectCount();
             const list = document.getElementById('project-list');
             list.removeAttribute('role');
             list.removeAttribute('aria-label');
@@ -599,6 +630,9 @@
 
         function showError() {
             lastLoadedEmpty = false;
+            const count = document.getElementById('project-count');
+            count.textContent = '';
+            count.hidden = true;
             const list = document.getElementById('project-list');
             list.removeAttribute('role');
             list.removeAttribute('aria-label');
@@ -609,6 +643,7 @@
 
         function showProjects(items) {
             lastLoadedEmpty = false;
+            updateProjectCount();
             const listContainer = document.getElementById('project-list');
             listContainer.setAttribute('role', 'list');
             listContainer.setAttribute('aria-label', 'Projects asking for feedback');
