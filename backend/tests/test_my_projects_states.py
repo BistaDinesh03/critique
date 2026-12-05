@@ -36,9 +36,10 @@ def test_my_projects_status_is_outside_content():
 
     assert (
         '        </div>\n'
-        '        <p id="my-projects-status" class="sr-only" role="status"></p>\n'
+        '        <p id="my-projects-status" class="sr-only" role="status" aria-live="polite"></p>\n'
         '    </main>'
     ) in source
+    assert '<div id="content" aria-busy="true">' in source
     assert '<div id="content" role="status">' not in source
 
 
@@ -141,11 +142,12 @@ def test_my_projects_load_error_offers_a_retry(tmp_path, failure, error_message)
     html = result.get("html", "")
 
     assert error_message in html
-    # The error is announced, and the retry re-invokes the loader.
+    # The visible error stays an alert with a retry. The polite status carries
+    # a short version of the same failure, not the markup of the error block.
     assert 'role="alert"' in html
     assert "Try again" in html
     assert "loadProjects()" in html
-    assert result["values"]["status"] == ""
+    assert result["values"]["status"] == error_message + "."
 
 
 def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
