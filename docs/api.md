@@ -46,6 +46,7 @@ per-email cooldown described after the table.
 | `email_login_verify` | 10 requests / 60 s |
 | `project_create` | 5 requests / 5 min |
 | `project_delete` | 20 requests / 5 min |
+| `project_update` (title edit) | 30 requests / 5 min |
 | `response_submit` | 10 requests / 5 min |
 | `analytics` (track) | 60 requests / 60 s |
 | `notification_preferences` | 20 requests / 5 min |
