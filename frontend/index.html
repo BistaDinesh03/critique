@@ -2418,7 +2418,11 @@
             fullPreviewTrigger = trigger || previewCard || preview;
             fullPreview();
             openFullPreview.hidden = false;
-            closeFullPreview.focus();
+            if (typeof closeFullPreview.focus === 'function') {
+                closeFullPreview.focus({ preventScroll: true });
+            } else {
+                closeFullPreview.focus();
+            }
         }
 
         function closeFullPreviewDialog() {

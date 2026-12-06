@@ -393,7 +393,7 @@ img {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-3) var(--space-4);
     border-radius: var(--radius-md);
     font-size: var(--text-sm);
     font-weight: 500;
@@ -935,8 +935,8 @@ img {
     justify-content: center;
     gap: var(--space-2);
     min-width: 0;
-    min-height: 38px;
-    padding: var(--space-2) var(--space-3);
+    min-height: 44px;
+    padding: var(--space-3) var(--space-4);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     background: var(--surface);
@@ -1202,7 +1202,7 @@ img {
     color: var(--text-muted);
     font-size: var(--text-base);
     line-height: 1;
-    padding: var(--space-1);
+    padding: var(--space-3) var(--space-4);
     margin-left: auto;
     cursor: pointer;
     border-radius: var(--radius-sm);
@@ -1600,7 +1600,7 @@ img {
 }
 
 .login-prompt-title:focus {
-    outline: none;
+    outline: 2px solid var(--focus);
 }
 
 .login-prompt-text {
@@ -1656,7 +1656,7 @@ img {
 }
 
 .login-prompt-actions .btn-secondary:hover {
-    background: #ffffff;
+    background: var(--surface);
     border-color: var(--accent);
     color: var(--accent);
 }
@@ -1745,7 +1745,7 @@ img {
 }
 
 .login-prompt-error {
-    color: #b91c1c;
+    color: var(--danger-text);
     font-size: var(--text-sm);
     line-height: 1.5;
     min-height: 0;
