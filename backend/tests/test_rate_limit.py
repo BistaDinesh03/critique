@@ -488,6 +488,8 @@ def test_rate_limit_headers_on_every_rate_limited_endpoint():
             "project_create": lambda: client.post("/api/projects/", json=project_payload("Headers")),
             # The headers come from the rate-limit dependency, so a missing project is enough here.
             "project_delete": lambda: client.delete("/api/projects/999999"),
+            "project_update": lambda: client.patch(
+                "/api/projects/999999", json={"title": "Headers"}),
             "response_submit": lambda: client.post(
                 "/api/projects/999999/responses", json={"clarity": "very_clear", "would_use": "yes"}),
             "analytics": lambda: client.post("/api/analytics/track?event_name=page_view"),

@@ -36,9 +36,10 @@ def test_my_projects_status_is_outside_content():
 
     assert (
         '        </div>\n'
-        '        <p id="my-projects-status" class="sr-only" role="status"></p>\n'
+        '        <p id="my-projects-status" class="sr-only" role="status" aria-live="polite"></p>\n'
         '    </main>'
     ) in source
+    assert '<div id="content" aria-busy="true">' in source
     assert '<div id="content" role="status">' not in source
 
 
@@ -141,11 +142,12 @@ def test_my_projects_load_error_offers_a_retry(tmp_path, failure, error_message)
     html = result.get("html", "")
 
     assert error_message in html
-    # The error is announced, and the retry re-invokes the loader.
+    # The visible error stays an alert with a retry. The polite status carries
+    # a short version of the same failure, not the markup of the error block.
     assert 'role="alert"' in html
     assert "Try again" in html
     assert "loadProjects()" in html
-    assert result["values"]["status"] == ""
+    assert result["values"]["status"] == error_message + "."
 
 
 def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
@@ -200,36 +202,51 @@ def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
 
     # Each card action has an accessible name that includes its project title.
     assert 'aria-label="View project: Weather App"' in html
-    assert 'aria-label="Share: Weather App"' in html
-    # Zero-response cards make Share the primary action.
+    assert 'aria-label="View feedback: Notes CLI"' in html
+
+    # Zero-response card: Share is the visible primary action and View project
+    # is the secondary navigation action.
     assert (
         '<button type="button" id="share-toggle-1" onclick="toggleShare(this)" '
         'data-project="1" data-title="Weather App" aria-expanded="false" '
-        'aria-controls="share-row-1" class="btn btn-primary" '
+        'aria-controls="share-row-1" class="btn btn-primary share-trigger" '
         'aria-label="Share: Weather App">Share</button>'
     ) in html
-
     assert (
-        '<a href="/project/1" class="btn btn-secondary" '
+        '<a href="/project/1" class="btn btn-secondary view-project" '
         'aria-label="View project: Weather App">View project</a>'
     ) in html
 
-    # Cards with responses keep View Feedback as the primary action.
+    # Cards with responses keep View feedback as the primary action and View
+    # project as the secondary one.
     assert (
-        '<a href="/project/2/results" class="btn btn-primary" '
+        '<a href="/project/2/results" class="btn btn-primary view-feedback" '
         'aria-label="View feedback: Notes CLI">View feedback</a>'
     ) in html
-
     assert (
-        '<button type="button" id="share-toggle-2" onclick="toggleShare(this)" '
-        'data-project="2" data-title="Notes CLI" aria-expanded="false" '
-        'aria-controls="share-row-2" class="btn btn-secondary" '
-        'aria-label="Share: Notes CLI">Share</button>'
+        '<a href="/project/2" class="btn btn-ghost view-project" '
+        'aria-label="View project: Notes CLI">View project</a>'
     ) in html
 
-    assert 'aria-label="View project: Notes CLI"' in html
-    assert 'aria-label="View feedback: Notes CLI"' in html
-    assert 'aria-label="Share: Notes CLI"' in html
+    # Share is not repeated in the menu: a project with feedback has no Share
+    # action on My Projects because sharing lives in the feedback dashboard.
+    assert 'aria-label="Share: Notes CLI"' not in html
+    assert 'share-toggle-2' not in html
+    assert 'role="menuitem" id="share-toggle-2"' not in html
+
+    # The menu itself is a real ARIA menu behind an ellipsis trigger.
+    assert 'aria-haspopup="menu"' in html
+    assert 'aria-label="More actions: Weather App"' in html
+    assert 'aria-label="More actions: Notes CLI"' in html
+    assert html.count('role="menu"') == 2
+    assert html.count('role="menuitem"') == 4
+    assert 'onclick="openTitleEditor(2)"' in html
+    assert 'onclick="cancelTitleEdit(2)"' in html
+    assert 'onsubmit="saveProjectTitle(event, 2)"' in html
+    assert 'aria-label="Edit title: Notes CLI"' in html
+    assert 'aria-label="Delete Notes CLI"' in html
+    # Delete stays visually separated from ordinary actions.
+    assert 'class="card-menu-item card-menu-item-danger menu-delete"' in html
     assert result["values"]["status"] == "Loaded 2 projects."
 
 

@@ -84,6 +84,25 @@ class ProjectCreate(BaseModel):
         return v
 
 
+class ProjectTitleUpdate(BaseModel):
+    """Schema for updating only a project's display title.
+
+    Mirrors the title rules on ``ProjectCreate``: trimmed, non-empty, and at
+    most 200 characters (the width of ``Project.title``).
+    """
+
+    title: str = Field(..., min_length=1, max_length=200)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        """Trim and reject whitespace-only titles: min_length counts spaces."""
+        v = v.strip()
+        if not v:
+            raise ValueError("Title cannot be empty or whitespace")
+        return v
+
+
 class ProjectOut(BaseModel):
     """Schema for returning project data."""
     model_config = ConfigDict(from_attributes=True)

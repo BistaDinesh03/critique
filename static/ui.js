@@ -454,6 +454,7 @@ var CritiqueUI = (function() {
 
         form.addEventListener('submit', async function(e) {
             e.preventDefault();
+            e.stopPropagation();
             // A second submit while the first request is in flight must not
             // send a second link.
             if (submitting) return;

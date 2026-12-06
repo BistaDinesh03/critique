@@ -360,6 +360,7 @@ def test_expanded_preview_has_dialog_semantics_and_a_label(tmp_path):
 def test_opening_the_dialog_moves_focus_to_the_close_button(tmp_path):
     result = open_full(tmp_path, FILLED)
 
+    # The close button receives focus on open; it is reachable via Tab too.
     assert result["focused"]["id"] == "close-full-preview"
 
 

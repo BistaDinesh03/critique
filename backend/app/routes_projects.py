@@ -18,6 +18,7 @@ from app.schemas import (
     ProjectCreate,
     ProjectOut,
     ProjectListItem,
+    ProjectTitleUpdate,
     QuestionCreate,
     QuestionOut,
     ProjectWithQuestion,
@@ -448,6 +449,35 @@ def get_project(project_id: int, db: Session = Depends(get_db), current_user: Us
         has_responded=has_responded,
     )
 
+
+@router.patch("/{project_id}", response_model=ProjectOut)
+def update_project_title(
+    project_id: int,
+    payload: ProjectTitleUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    _: None = Depends(require_csrf),
+    __: None = Depends(rate_limit("project_update")),
+):
+    """Update only a project's display title. Only the owner can update it.
+
+    The public URL is derived from the immutable integer id, so renaming never
+    changes it, and no question, feedback, ownership, or analytics row is
+    touched.
+    """
+    if not in_int64_range(project_id):
+        raise HTTPException(status_code=404, detail="Project not found")
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    if project.owner_id != user.id:
+        raise HTTPException(status_code=403, detail="You cannot edit this project")
+
+    project.title = payload.title
+    db.commit()
+    db.refresh(project)
+    return project
 
 
 @router.delete("/{project_id}", status_code=204)
