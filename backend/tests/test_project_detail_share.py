@@ -118,8 +118,9 @@ def test_initial_render_hides_share_panel_and_fires_no_share_ui_shown(tmp_path):
     )
 
     html = result["html"]
-    assert 'id="copy-project-link"' in html
-    assert 'id="toggle-project-share"' in html
+    # One entry point: Copy link lives inside the disclosure, not beside it.
+    assert 'id="copy-project-link"' not in html
+    assert html.count('id="toggle-project-share"') == 1
     assert 'aria-controls="project-share-panel"' in html
     assert result["flags"]["toggle-project-share"]["ariaExpanded"] == "false"
     assert result["flags"]["project-share-panel"]["hidden"] is True
@@ -192,7 +193,7 @@ def test_toggle_share_renders_native_share_only_when_supported(tmp_path):
             },
             {"fn": "renderProject", "args": [PROJECT_DETAIL, []]},
             {"clickId": "toggle-project-share"},
-            {"clickCreatedContaining": "Share project"},
+            {"clickCreatedContaining": "Share via device"},
             {"evaluate": "window.__shares", "as": "shares"},
         ],
         location="/project/1?resume=feedback&utm=test",
@@ -213,7 +214,7 @@ def test_toggle_share_renders_native_share_only_when_supported(tmp_path):
     assert "resume=feedback" not in shared["url"]
 
 
-def test_copy_project_link_copies_canonical_url_and_tracks_event(tmp_path):
+def test_panel_copy_link_copies_canonical_url_and_tracks_event(tmp_path):
     result = run_detail(
         tmp_path,
         [
@@ -224,7 +225,8 @@ def test_copy_project_link_copies_canonical_url_and_tracks_event(tmp_path):
                 "as": "hrefSet",
             },
             {"fn": "renderProject", "args": [PROJECT_DETAIL, []]},
-            {"clickId": "copy-project-link"},
+            {"clickId": "toggle-project-share"},
+            {"clickCreatedContaining": "Copy link"},
         ],
         location="/project/1?resume=feedback&utm=test",
     )
@@ -234,15 +236,17 @@ def test_copy_project_link_copies_canonical_url_and_tracks_event(tmp_path):
     assert len(copy_events) == 1
     assert "project_id=1" in copy_events[0]["url"]
     assert any(t["type"] == "success" for t in result["toasts"])
-    assert events(result, "share_ui_shown") == []
+    # Opening the panel is the only share UI event; copying is its own event.
+    assert len(events(result, "share_ui_shown")) == 1
 
 
-def test_copy_project_link_does_not_track_when_clipboard_fails(tmp_path):
+def test_panel_copy_link_does_not_track_when_clipboard_fails(tmp_path):
     result = run_detail(
         tmp_path,
         [
             {"fn": "renderProject", "args": [PROJECT_DETAIL, []]},
-            {"clickId": "copy-project-link"},
+            {"clickId": "toggle-project-share"},
+            {"clickCreatedContaining": "Copy link"},
         ],
         location="/project/1",
         extra={"clipboardReject": True},
@@ -302,5 +306,5 @@ def test_header_share_controls_enforce_44px_tap_targets_and_mobile_wrap():
     mobile_match = re.search(r"@media\s*\(max-width:\s*600px\)\s*\{(.*)\}\s*</style>", source, re.S)
     assert mobile_match is not None
     mobile_css = mobile_match.group(1)
-    assert ".project-share-panel .card-share" in mobile_css
+    assert ".project-share-panel .share-grid" in mobile_css
     assert "repeat(2, minmax(0, 1fr))" in mobile_css

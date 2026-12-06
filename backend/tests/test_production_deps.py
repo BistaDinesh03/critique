@@ -10,6 +10,63 @@ import re
 
 import pytest
 
+# Packages used only by the test suite. They must stay out of the runtime
+# manifest so Render does not download Playwright and friends on every deploy.
+_TEST_ONLY_PACKAGES = ("pytest", "pytest-cov", "playwright", "pillow")
+
+
+def _read_requirements(filename):
+    """Return the contents of a manifest that sits next to this test file."""
+    path = os.path.join(os.path.dirname(__file__), "..", filename)
+    path = os.path.abspath(path)
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def _requirement_names(content):
+    """Extract lowercase package names from a requirements file."""
+    names = []
+    for line in content.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or line.startswith("-"):
+            continue
+        name = re.split(r"[=\[<>!~;\s]", line, maxsplit=1)[0]
+        names.append(name.lower())
+    return names
+
+
+def test_runtime_manifest_excludes_test_only_packages():
+    """Production installs must not pull in test-only dependencies."""
+    content = _read_requirements("requirements.txt")
+    names = _requirement_names(content)
+
+    for package in _TEST_ONLY_PACKAGES:
+        assert package not in names, (
+            f"{package} must not be in the runtime manifest; "
+            "move it to requirements-test.txt"
+        )
+
+    assert not any(
+        line.strip().startswith("-r") for line in content.splitlines()
+    ), (
+        "runtime requirements must not include another manifest; "
+        "Render installs this file directly"
+    )
+
+
+def test_test_manifest_includes_runtime_and_test_tooling():
+    """The test manifest must cover both runtime and test dependencies."""
+    content = _read_requirements("requirements-test.txt")
+    lines = [line.strip() for line in content.splitlines()]
+
+    assert any(
+        line.startswith("-r") and "requirements.txt" in line for line in lines
+    ), "requirements-test.txt must include the runtime manifest with -r"
+
+    names = _requirement_names(content)
+    for package in _TEST_ONLY_PACKAGES:
+        assert package in names, f"{package} must be in requirements-test.txt"
+
 
 def test_requirements_includes_psycopg_not_psycopg2():
     """Production requirements must include psycopg (v3), not psycopg2."""

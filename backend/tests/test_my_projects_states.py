@@ -31,6 +31,18 @@ pytestmark = [
 MY_PROJECTS_ENDPOINT = "/api/projects/my/list"
 
 
+def test_my_projects_status_is_outside_content():
+    source = (FRONTEND_DIR / "my_projects.html").read_text(encoding="utf-8")
+
+    assert (
+        '        </div>\n'
+        '        <p id="my-projects-status" class="sr-only" role="status" aria-live="polite"></p>\n'
+        '    </main>'
+    ) in source
+    assert '<div id="content" aria-busy="true">' in source
+    assert '<div id="content" role="status">' not in source
+
+
 def run_harness(tmp_path, calls, fetch=None, location="/my-projects", read=None):
     """Execute my_projects.html scripts inside the Node render harness."""
     scenario = {
@@ -65,7 +77,13 @@ def test_my_projects_renders_loading_skeleton_while_pending(tmp_path):
     """
     result = run_harness(
         tmp_path,
-        [{"evaluate": "void loadProjects()"}],
+        [
+            {"evaluate": "void loadProjects()"},
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "status",
+            },
+        ],
         fetch={MY_PROJECTS_ENDPOINT: {"pending": True}},
     )
     html = result.get("html", "")
@@ -75,13 +93,20 @@ def test_my_projects_renders_loading_skeleton_while_pending(tmp_path):
     assert "projects-grid" in html
     assert "skeleton-card" in html
     assert 'aria-hidden="true"' in html
+    assert result["values"]["status"] == "Loading projects..."
 
 
 def test_my_projects_empty_state_offers_a_call_to_action(tmp_path):
     """An empty project list renders guidance and a submit CTA."""
     result = run_harness(
         tmp_path,
-        [{"fn": "loadProjects", "args": []}],
+        [
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "status",
+            },
+        ],
         fetch={MY_PROJECTS_ENDPOINT: {"status": 200, "body": []}},
     )
     html = result.get("html", "")
@@ -91,23 +116,38 @@ def test_my_projects_empty_state_offers_a_call_to_action(tmp_path):
     # Call to action that leads to the project submission form.
     assert 'href="/#submit"' in html
     assert "Submit your first project" in html
+    assert result["values"]["status"] == "No projects yet."
 
 
-def test_my_projects_load_error_offers_a_retry(tmp_path):
+@pytest.mark.parametrize(
+    "failure, error_message",
+    [
+        ({"status": 500, "body": {"detail": "boom"}}, "Could not load projects"),
+        ({"networkError": True}, "Connection problem"),
+    ],
+)
+def test_my_projects_load_error_offers_a_retry(tmp_path, failure, error_message):
     """A failed load renders an alert with a working retry button."""
     result = run_harness(
         tmp_path,
-        [{"fn": "loadProjects", "args": []}],
-        fetch={MY_PROJECTS_ENDPOINT: {"status": 500, "body": {"detail": "boom"}}},
+        [
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "status",
+            },
+        ],
+        fetch={MY_PROJECTS_ENDPOINT: failure},
     )
     html = result.get("html", "")
 
-    assert "Could not load projects" in html
-    assert "Something went wrong." in html
-    # The error is announced, and the retry re-invokes the loader.
+    assert error_message in html
+    # The visible error stays an alert with a retry. The polite status carries
+    # a short version of the same failure, not the markup of the error block.
     assert 'role="alert"' in html
     assert "Try again" in html
     assert "loadProjects()" in html
+    assert result["values"]["status"] == error_message + "."
 
 
 def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
@@ -130,7 +170,13 @@ def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
     ]
     result = run_harness(
         tmp_path,
-        [{"fn": "loadProjects", "args": []}],
+        [
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "status",
+            },
+        ],
         fetch={MY_PROJECTS_ENDPOINT: {"status": 200, "body": projects}},
     )
     html = result.get("html", "")
@@ -148,15 +194,137 @@ def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
     assert 'href="/project/1"' in html
     assert 'href="/project/2/results"' in html
     assert "View project" in html
-    assert "View Feedback" in html
+    assert "View feedback" in html
+    # A project with no responses does not link to an empty results page.
+    assert 'href="/project/1/results"' not in html
     assert "toggleShare(this)" in html
     assert "deleteProject(2, this)" in html
 
     # Each card action has an accessible name that includes its project title.
     assert 'aria-label="View project: Weather App"' in html
-    assert 'aria-label="View feedback: Weather App"' in html
     assert 'aria-label="Share: Weather App"' in html
+    # Zero-response cards make Share the primary action.
+    assert (
+        '<button type="button" id="share-toggle-1" onclick="toggleShare(this)" '
+        'data-project="1" data-title="Weather App" aria-expanded="false" '
+        'aria-controls="share-row-1" class="btn btn-primary" '
+        'aria-label="Share: Weather App">Share</button>'
+    ) in html
+
+    assert (
+        '<a href="/project/1" class="btn btn-secondary" '
+        'aria-label="View project: Weather App">View project</a>'
+    ) in html
+
+    # Cards with responses keep View Feedback as the primary action.
+    assert (
+        '<a href="/project/2/results" class="btn btn-primary" '
+        'aria-label="View feedback: Notes CLI">View feedback</a>'
+    ) in html
+
+    assert (
+        '<button type="button" id="share-toggle-2" onclick="toggleShare(this)" '
+        'data-project="2" data-title="Notes CLI" aria-expanded="false" '
+        'aria-controls="share-row-2" class="btn btn-secondary" '
+        'aria-label="Share: Notes CLI">Share</button>'
+    ) in html
 
     assert 'aria-label="View project: Notes CLI"' in html
     assert 'aria-label="View feedback: Notes CLI"' in html
     assert 'aria-label="Share: Notes CLI"' in html
+    assert result["values"]["status"] == "Loaded 2 projects."
+
+
+def test_my_projects_loaded_count_uses_singular_wording(tmp_path):
+    result = run_harness(
+        tmp_path,
+        [
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "status",
+            },
+        ],
+        fetch={
+            MY_PROJECTS_ENDPOINT: {
+                "status": 200,
+                "body": [{"id": 1, "title": "Weather App"}],
+            }
+        },
+    )
+
+    assert result["values"]["status"] == "Loaded 1 project."
+
+
+# Confirms the delete straight away and records how the modal was closed, so
+# the 401 branch of deleteProject() runs without a real confirm dialog.
+CONFIRM_IMMEDIATELY = {
+    "evaluate": (
+        "var modalOutcome = [];"
+        "CritiqueUI.showConfirmModal = function(options) {"
+        "  options.onConfirm("
+        "    function() { modalOutcome.push('success'); },"
+        "    function() { modalOutcome.push('fail'); }"
+        "  );"
+        "};"
+        "true"
+    )
+}
+WAIT_FOR_DELETE = {"evaluate": "new Promise(function(resolve) { setTimeout(resolve, 0); })"}
+
+# The sign-in prompt is built with appendChild, which the harness does not
+# serialize into innerHTML, so read #content back as class, children and link.
+READ_CONTENT = {
+    "evaluate": (
+        "(function() {"
+        "  var el = document.getElementById('content');"
+        "  var link = el.querySelector('a');"
+        "  return JSON.stringify({"
+        "    className: el.className,"
+        "    children: el.children.map(function(c) {"
+        "      return [c.tagName, c.className, c.textContent];"
+        "    }),"
+        "    href: link ? String(link.href) : null"
+        "  });"
+        "})()"
+    ),
+    "as": "content",
+}
+
+
+def test_my_projects_delete_with_expired_session_shows_sign_in_prompt(tmp_path):
+    """A 401 on delete closes the modal and swaps the list for the sign-in prompt."""
+    result = run_harness(
+        tmp_path,
+        [
+            CONFIRM_IMMEDIATELY,
+            {"fn": "deleteProject", "args": [7, None]},
+            WAIT_FOR_DELETE,
+            {"evaluate": "modalOutcome.join(',')", "as": "modal"},
+            READ_CONTENT,
+        ],
+        fetch={"/api/projects/7": {"status": 401, "body": {}}},
+    )
+    content = json.loads(result["values"]["content"])
+
+    # The modal is closed (success), not left open for a retry (fail).
+    assert result["values"]["modal"] == "success"
+    assert {
+        "message": "Session expired. Please sign in again.",
+        "type": "error",
+    } in result["toasts"]
+
+    # The list area in #content now holds the sign-in prompt.
+    assert content["className"] == "login-prompt"
+    texts = [text for _tag, _cls, text in content["children"]]
+    assert "Sign in required" in texts
+    assert "Sign in to see and manage your projects." in texts
+    assert content["href"] == "/auth/login?return_to=%2Fmy-projects"
+
+    # It is the same prompt loadProjects() renders for a 401.
+    load_result = run_harness(
+        tmp_path,
+        [{"fn": "loadProjects", "args": []}, READ_CONTENT],
+        fetch={MY_PROJECTS_ENDPOINT: {"status": 401, "body": {}}},
+    )
+    assert content == json.loads(load_result["values"]["content"])

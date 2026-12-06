@@ -37,6 +37,21 @@
     </script>
     <link rel="alternate" type="application/rss+xml" title="Critique - new projects" href="/feed.xml">
     <link rel="stylesheet" href="/static/shared.css">
+    <script>
+        document.addEventListener('keydown', function(e) {
+            // Check if pressed key is '/' and not in an input/textarea field
+            if (e.key === '/' && 
+                !(e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+                e.preventDefault(); // Prevent default '/' behavior (like finding in page)
+                
+                // Find and focus the search input
+                const searchInput = document.querySelector('.discover-search input');
+                if (searchInput) {
+                    searchInput.focus();
+                }
+            }
+        });
+    </script>
     <style>
         .page-title {
             margin-bottom: var(--space-6);
@@ -196,6 +211,16 @@
             margin-bottom: var(--space-2);
             color: var(--text-primary);
             overflow-wrap: anywhere;
+        }
+
+        .project-title a {
+            color: inherit;
+            text-decoration: none;
+        }
+
+        .project-title a:hover,
+        .project-title a:focus-visible {
+            text-decoration: underline;
         }
 
         .project-description {
@@ -396,6 +421,7 @@
         let currentPage = 1;
         const pageSize = 9;
         let totalPages = 1;
+        let lastTotal = null;
         let lastPaginationFocus = null;
         let isAuthenticated = !!(document.documentElement && document.documentElement.getAttribute('data-auth') === 'in');
         let hideAnswered = parseHideAnsweredParam(window.location.search);
@@ -426,7 +452,10 @@
             }
         }
 
-        function updateDiscoverUrl(page, shouldHide, term) {
+        // `replace`: rewrite the current history entry instead of adding one. Search
+        // edits replace (Back leaves Discover, not every typed prefix); page and
+        // filter changes push, so Back steps through them.
+        function updateDiscoverUrl(page, shouldHide, term, replace) {
             try {
                 const url = new URL(window.location.pathname + window.location.search, window.location.origin);
                 if (page > 1) {
@@ -444,7 +473,7 @@
                 } else {
                     url.searchParams.delete('search');
                 }
-                history.pushState({ page: page, hide_answered: shouldHide, search: term || '' }, '', url.pathname + url.search + (window.location.hash || ''));
+                history[replace ? 'replaceState' : 'pushState']({ page: page, hide_answered: shouldHide, search: term || '' }, '', url.pathname + url.search + (window.location.hash || ''));
             } catch (e) {}
         }
 
@@ -525,7 +554,26 @@
             list.removeAttribute('role');
             list.removeAttribute('aria-label');
             const iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="empty-state-icon" aria-hidden="true" style="margin:0 auto var(--space-3);color:var(--text-muted);display:block;"><rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>';
-            if (searchTerm) {
+            // An out-of-range page and a filtered empty result can both return
+            // zero items. Only treat it as a missing page when a filter is not
+            // the reason the feed is empty, so search-empty and hide_answered
+            // keep their own copy and recovery actions (#931).
+            const filteredEmpty = lastTotal === 0 && (searchTerm || (hideAnswered && isAuthenticated));
+            if (currentPage > 1 && !filteredEmpty) {
+                list.innerHTML = '<div class="empty-state" role="status">' + iconSvg +
+                    '<h3>That page doesn\'t exist</h3>' +
+                    '<p>There aren\'t that many pages of projects right now. Head back to page 1 to keep browsing.</p>' +
+                    '<div class="empty-state-actions">' +
+                    '<button type="button" id="go-to-first-page" class="btn btn-primary">Go to page 1</button>' +
+                    '</div></div>';
+                const firstPageBtn = document.getElementById('go-to-first-page');
+                if (firstPageBtn) {
+                    firstPageBtn.addEventListener('click', function() {
+                        updateDiscoverUrl(1, hideAnswered, searchTerm);
+                        loadProjects(1);
+                    });
+                }
+            } else if (searchTerm) {
                 list.innerHTML = '<div class="empty-state" role="status">' + iconSvg +
                     '<h3>No projects match your search</h3>' +
                     '<p>Nothing matched "' + escapeHtml(searchTerm) + '". Try a different keyword, or clear the search to see all projects.</p>' +
@@ -586,14 +634,18 @@
                 const description = project.description || 'No description provided.';
                 const questionText = project.question_text || 'No question';
                 const responseCount = project.response_count || 0;
-                const projectTitle = project.title || 'project';
-                const altText = 'Screenshot of ' + escapeHtml(projectTitle);
-                const screenshotHtml = project.image_url ? '<img class="project-screenshot" src="' + escapeHtml(project.image_url) + '" alt="' + altText + '" loading="lazy" onerror="this.style.display=\'none\'">' : '';
+                const screenshotHtml = project.image_url
+                    ? '<a href="/project/' + escapeHtml(project.id) + '" tabindex="-1" aria-hidden="true">' +
+                      '<img class="project-screenshot" src="' + escapeHtml(project.image_url) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'"></a>'
+                    : '';
+
                 // Scannable order: what it is, what it does, the one question
                 // waiting for an answer, then how much help it already has.
                 card.innerHTML = screenshotHtml +
                     '<div class="project-card-body">' +
-                    '<h2 class="project-title">' + escapeHtml(project.title) + '</h2>' +
+                    '<h2 class="project-title"><a href="/project/' +
+                    escapeHtml(project.id) + '">' + escapeHtml(project.title) +
+                    '</a></h2>' +
                     '<p class="project-description">' + escapeHtml(description) + '</p>' +
                     '<div class="question-box"><div class="question-label">The Question</div><div class="question-text">' + escapeHtml(questionText) + '</div></div>' +
                     '<div class="card-footer"><span class="response-count">' + cardMeta(project, responseCount) + '</span>' +
@@ -691,6 +743,7 @@
                 const data = await response.json();
                 if (requestId !== latestLoadId) return;
                 totalPages = data.total_pages;
+                lastTotal = typeof data.total === 'number' ? data.total : null;
                 if (data.items.length === 0) { showEmpty(); } else { showProjects(data.items); }
             } catch (error) {
                 if (requestId !== latestLoadId) return;
@@ -711,7 +764,7 @@
         function setSearch(term) {
             searchTerm = (term || '').trim();
             syncSearchControl();
-            updateDiscoverUrl(1, hideAnswered, searchTerm);
+            updateDiscoverUrl(1, hideAnswered, searchTerm, true);
             return loadProjects(1);
         }
 
@@ -842,30 +895,10 @@
                 </div>
                 <p>Ask one question. Get real answers.</p>
             </div>
-            <div class="footer-links">
-                <div class="footer-col">
-                    <h4>Explore</h4>
-                    <ul>
-                        <li><a href="/discover">Discover</a></li>
-                        <li><a href="/#submit">Submit a project</a></li>
-                    </ul>
-                </div>
-                <div class="footer-col">
-                    <h4>Community</h4>
-                    <ul>
-                        <li><a href="https://github.com/BistaDinesh03/critique/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">Contribute</a></li>
-                        <li><a href="https://github.com/BistaDinesh03/critique" target="_blank" rel="noopener noreferrer" aria-label="Critique on GitHub"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:4px;"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>GitHub</a></li>
-                        <li><a href="https://github.com/BistaDinesh03/critique/issues/new" target="_blank" rel="noopener noreferrer">Report an issue</a></li>
-                    </ul>
-                </div>
-            </div>
-        </div>
-        <div class="footer-contribute">
-            <div class="footer-contribute-copy">
-                <h4>Want to help improve Critique?</h4>
-                <p>Contribute code, report an issue, or help make feedback better for everyone.</p>
-            </div>
-            <a href="https://github.com/BistaDinesh03/critique/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer" class="btn btn-secondary footer-contribute-btn">Explore contributions</a>
+            <a class="footer-github" href="https://github.com/BistaDinesh03/critique" target="_blank" rel="noopener noreferrer" aria-label="Critique on GitHub">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+                GitHub
+            </a>
         </div>
         <div class="footer-bottom">
             <span>© <span id="footer-year" class="footer-year">2026</span> Critique · Open source · Free to use</span>

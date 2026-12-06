@@ -212,7 +212,7 @@ def test_successful_submission_shows_the_live_success_state(tmp_path):
     assert any(t == "Your project is now on Critique." for t in seen)
     assert any(t == "Anyone with the link can answer your question." for t in seen)
     # The share options are reachable through one compact secondary action.
-    assert "Share project" in seen
+    assert "More share options" in seen
     # The promotional filler paragraph is gone, not merely reworded.
     assert not any("reach more builders" in t for t in seen)
 
@@ -227,26 +227,20 @@ def test_success_state_shows_the_title_and_one_clear_link(tmp_path):
     assert "Scans listings for abandoned houses" not in seen
     assert "Is the price shown up front?" not in seen
 
-    link = next(m for m in result["createdMeta"] if m.get("href") == PUBLIC_URL)
+    link = next(m for m in result["createdMeta"] if m.get("href") == PUBLIC_URL and m.get("text") == "View project")
     assert link["text"] == "View project"
-    # The named link is also the panel's single primary action.
+    # View project remains a primary navigation action.
     assert "btn-primary" in (link.get("className") or "")
-    # ...and it really is the only filled action in the whole state: nothing
-    # else competes with it.
-    primaries = [
-        m for m in result["createdMeta"]
-        if "btn-primary" in (m.get("className") or "")
-    ]
-    assert [(m.get("text"), m.get("href")) for m in primaries] == [
-        ("View project", PUBLIC_URL)
-    ]
-    # The one secondary action sits beside it as a plain, compact button.
+
+    # Canonical URL is visible and there's an immediate Copy link action.
+    assert any(PUBLIC_URL in t for t in seen)
+    assert "Copy link" in seen
+    assert "Share this link with 2–3 people who can answer your question." in seen
+
+    # The secondary action sits beside it as a plain, compact button.
     assert result["flags"]["share-toggle"]["className"] == (
         "btn btn-secondary share-toggle"
     )
-    # The URL is the link's destination and the post's content — never
-    # repeated as visible copy in the summary.
-    assert not any(PUBLIC_URL in t for t in seen)
 
     # The share section exists inside the success state, marked optional,
     # and stays collapsed until the secondary action asks for it.
@@ -363,7 +357,8 @@ def test_clicking_x_opens_a_compose_window_with_the_current_text(tmp_path):
 def test_the_panel_offers_exactly_four_actions(tmp_path):
     result = submitted_page(tmp_path)
 
-    # Exactly X, Reddit, Copy link, Copy post -- in that order, nothing else.
+    # Copy link is immediately visible outside the more-options panel.
+    # The panel contains X, Reddit, Copy post -- no duplicate Copy link.
     actions = [
         m
         for m in result["createdMeta"]
@@ -372,9 +367,9 @@ def test_the_panel_offers_exactly_four_actions(tmp_path):
     assert [a.get("text") for a in actions] == [
         "X",
         "Reddit",
-        "Copy link",
         "Copy post",
     ]
+    assert "Copy link" in texts(result)
     # Four equal, light actions -- the panel's single primary action is
     # "View project", above the share options, so nothing here fills in and
     # competes with it.
@@ -395,9 +390,9 @@ def test_the_panel_offers_exactly_four_actions(tmp_path):
 def test_share_actions_carry_real_platform_icons_and_accessible_names(tmp_path):
     result = submitted_page(tmp_path)
 
-    # Four icon slots, each holding static inline SVG marked decorative.
+    # Icon slots hold static inline SVG marked decorative.
     icons = [m for m in result["createdMeta"] if m.get("className") == "share-icon"]
-    assert len(icons) == 4
+    assert len(icons) == 3
     for icon in icons:
         assert "<svg" in (icon.get("html") or "")
         assert 'aria-hidden="true"' in (icon.get("html") or "")
@@ -569,9 +564,9 @@ def test_share_toggle_reveals_the_options_and_reports_them_shown_once(tmp_path):
     result = submitted_page(
         tmp_path,
         extra_calls=[
-            {"clickCreatedContaining": "Share project"},
-            {"clickCreatedContaining": "Share project"},
-            {"clickCreatedContaining": "Share project"},
+            {"clickCreatedContaining": "More share options"},
+            {"clickCreatedContaining": "More share options"},
+            {"clickCreatedContaining": "More share options"},
         ],
     )
 
@@ -591,8 +586,8 @@ def test_collapsing_the_share_options_keeps_the_success_state(tmp_path):
     result = submitted_page(
         tmp_path,
         extra_calls=[
-            {"clickCreatedContaining": "Share project"},
-            {"clickCreatedContaining": "Share project"},
+            {"clickCreatedContaining": "More share options"},
+            {"clickCreatedContaining": "More share options"},
         ],
     )
 
@@ -603,7 +598,7 @@ def test_collapsing_the_share_options_keeps_the_success_state(tmp_path):
     assert "Your project is live" in texts(result)
     assert any(m.get("href") == PUBLIC_URL for m in result["createdMeta"])
     assert result["flags"]["share-section"]["ariaLabel"] == (
-        "Share your project (optional)"
+        "More share options (optional)"
     )
     # The reveal that happened before the collapse was still reported once;
     # nothing was copied on the way out.
@@ -615,7 +610,7 @@ def test_create_a_share_post_reveals_the_editor_on_request(tmp_path):
     result = submitted_page(
         tmp_path,
         extra_calls=[
-            {"clickCreatedContaining": "Share project"},
+            {"clickCreatedContaining": "More share options"},
             {"clickCreatedContaining": "Create a share post"},
         ],
     )
@@ -808,7 +803,7 @@ def test_view_feedback_and_delete_survive_next_to_share(tmp_path):
     # The old actions are untouched...
     assert 'href="/project/1/results"' in content
     assert 'aria-label="View feedback: Sentry bot"' in content
-    assert '>View Feedback</a>' in content
+    assert '>View feedback</a>' in content
     assert "deleteProject(1, this)" in content
     # ...and Share is wired to that card's own data, collapsed by default.
     assert 'onclick="toggleShare(this)"' in content
@@ -969,14 +964,14 @@ def test_the_share_ui_stays_calm_stacks_on_a_phone_and_keeps_focus_visible():
 # copy fallback, layout -- still runs against a navigator with no share at
 # all: that is the unsupported-browser case, and it must not have changed.
 
-# In the success state, the secondary action ("Share project") reveals the
+# In the success state, the secondary action ("More share options") reveals the
 # options and the sheet control inside them carries a name of its own, so
 # the two can never collide in a click-by-text lookup. On a My Projects
 # card there is no toggle at all, so the native control keeps the plain
 # name there.
-REVEAL_BUTTON = "Share project"
+REVEAL_BUTTON = "More share options"
 NATIVE_BUTTON = "Share via device"
-CARD_NATIVE_BUTTON = "Share project"
+CARD_NATIVE_BUTTON = "Share via device"
 
 
 def share_stub(outcome="resolve"):
@@ -1070,7 +1065,8 @@ def test_the_native_sheet_receives_the_post_as_edited(tmp_path):
     # The control sits above the unchanged four compact actions, under its
     # own name.
     assert [m.get("text") for m in native_controls(result)] == [NATIVE_BUTTON]
-    assert share_action_texts(result) == ["X", "Reddit", "Copy link", "Copy post"]
+    assert share_action_texts(result) == ["X", "Reddit", "Copy post"]
+    assert "Copy link" in texts(result)
 
 
 def test_without_the_web_share_api_no_native_control_is_offered(tmp_path):
@@ -1080,11 +1076,12 @@ def test_without_the_web_share_api_no_native_control_is_offered(tmp_path):
     result = submitted_page(tmp_path)
 
     assert native_controls(result) == []
-    assert share_action_texts(result) == ["X", "Reddit", "Copy link", "Copy post"]
+    assert share_action_texts(result) == ["X", "Reddit", "Copy post"]
+    assert "Copy link" in texts(result)
     icons = [
         m for m in result["createdMeta"] if m.get("className") == "share-icon"
     ]
-    assert len(icons) == 4
+    assert len(icons) == 3
     # Nothing fired on its own: no copy, no popup, no error, no share click.
     assert result["clipboard"] == []
     assert result["opened"] == []
@@ -1239,6 +1236,73 @@ def test_the_card_row_offers_the_native_sheet_too(tmp_path):
     assert shares[0]["text"].endswith(TEST_ORIGIN + "/project/1")
     assert share_action_texts(result) == ["X", "Reddit", "Copy link", "Copy post"]
     assert result["clipboard"] == []
+
+
+def test_reopening_a_card_share_never_leaves_duplicate_controls(tmp_path):
+    """Regression: each open used to append a native button that close never
+    removed, so the card accumulated "More share options" buttons.
+
+    Open, close, then open again. Closing must remove the whole share
+    surface, and reopening must leave exactly one of it.
+    """
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [
+            share_stub(),
+            {"fn": "loadProjects", "args": []},
+            WAIT_FOR_RENDER,
+            {
+                "evaluate": (
+                    "toggleShare(document.getElementById('share-toggle-1')); 'open'"
+                ),
+                "as": "open",
+            },
+            {
+                "evaluate": (
+                    "({panels: document.querySelectorAll('.share-panel-actions').length, "
+                    "native: document.querySelectorAll('.share-native').length, "
+                    "actions: document.querySelectorAll('.share-action').length})"
+                ),
+                "as": "opened",
+            },
+            {
+                "evaluate": (
+                    "toggleShare(document.getElementById('share-toggle-1')); 'close'"
+                ),
+                "as": "close",
+            },
+            {
+                "evaluate": (
+                    "({panels: document.querySelectorAll('.share-panel-actions').length, "
+                    "native: document.querySelectorAll('.share-native').length, "
+                    "actions: document.querySelectorAll('.share-action').length})"
+                ),
+                "as": "closed",
+            },
+            {
+                "evaluate": (
+                    "toggleShare(document.getElementById('share-toggle-1')); 'reopen'"
+                ),
+                "as": "reopen",
+            },
+            {
+                "evaluate": (
+                    "({panels: document.querySelectorAll('.share-panel-actions').length, "
+                    "native: document.querySelectorAll('.share-native').length, "
+                    "actions: document.querySelectorAll('.share-action').length})"
+                ),
+                "as": "reopened",
+            },
+        ],
+        fetch={MY_PROJECTS_URL: {"status": 200, "body": [MY_PROJECTS_LIST[0]]}},
+    )
+
+    assert result["values"]["opened"] == {"panels": 1, "native": 1, "actions": 4}
+    assert result["values"]["closed"] == {"panels": 0, "native": 0, "actions": 0}
+    assert result["values"]["reopened"] == {"panels": 1, "native": 1, "actions": 4}
+    # The card still has exactly one visible Share entry point.
+    assert result["ids"]["content"].count('onclick="toggleShare(this)"') == 1
 
 
 def test_the_native_share_path_is_gated_on_the_api_existing():

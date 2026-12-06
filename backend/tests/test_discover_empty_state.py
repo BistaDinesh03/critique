@@ -119,3 +119,226 @@ def test_discover_empty_feed_via_api_fetch(tmp_path):
     html = result.get("html", "")
     assert "No projects waiting for feedback yet" in html
     assert "Submit a project" in html
+
+
+def test_discover_out_of_range_page_shows_recovery_and_returns_to_page_1(tmp_path):
+    """An out-of-range ?page= shows a page-not-found state with a working Go to page 1 action (#931)."""
+    sample_project = {
+        "id": 1,
+        "title": "First Page Project",
+        "description": "A project on page 1.",
+        "question_text": "Is this clear?",
+        "response_count": 1,
+        "has_responded": False,
+    }
+    fetch_routes = {
+        "/api/projects/?page=99&page_size=9": {
+            "status": 200,
+            "body": {"items": [], "total_pages": 2, "total": 12, "page": 99, "page_size": 9},
+        },
+        "/api/projects/?page=1&page_size=9": {
+            "status": 200,
+            "body": {"items": [sample_project], "total_pages": 2, "total": 12, "page": 1, "page_size": 9},
+        },
+    }
+    calls = [
+        {
+            "evaluate": (
+                "(function(){"
+                "  window.__pushed = [];"
+                "  history.pushState = function(state, title, url) {"
+                "    window.__pushed.push(String(url));"
+                "    var q = String(url).indexOf('?');"
+                "    window.location.search = q === -1 ? '' : String(url).slice(q);"
+                "  };"
+                "  return true;"
+                "})()"
+            ),
+            "as": "hooked",
+        },
+        {"fn": "loadProjects", "args": [99]},
+        {"evaluate": "document.getElementById('project-list').innerHTML", "as": "outOfRangeHtml"},
+        {"evaluate": "document.getElementById('pagination').style.display", "as": "paginationBefore"},
+        {"clickId": "go-to-first-page"},
+        {"evaluate": "currentPage", "as": "pageAfter"},
+        {"evaluate": "document.getElementById('pagination').style.display", "as": "paginationAfter"},
+        {"evaluate": "window.__pushed", "as": "pushedUrls"},
+    ]
+    result = run_harness(
+        tmp_path,
+        "discover.html",
+        calls,
+        fetch=fetch_routes,
+        location="/discover?page=99",
+        read={"byId": "project-list"},
+    )
+    values = result["values"]
+
+    assert "That page doesn't exist" in values["outOfRangeHtml"]
+    assert "No projects waiting for feedback yet" not in values["outOfRangeHtml"]
+    assert "Go to page 1" in values["outOfRangeHtml"]
+    assert values["paginationBefore"] == "none"
+
+    assert values["pageAfter"] == 1
+    assert values["pushedUrls"] == ["/discover"]
+    assert values["paginationAfter"] == "flex"
+    req_urls = [r["url"] for r in result["requests"]]
+    assert "/api/projects/?page=99&page_size=9" in req_urls
+    assert "/api/projects/?page=1&page_size=9" in req_urls
+    assert any("First Page Project" in html for html in result["created"])
+
+
+def test_discover_out_of_range_page_with_search_results_preserves_search(tmp_path):
+    """An out-of-range page whose search still has matches keeps page-not-found and the filter on the way back (#931)."""
+    sample_project = {
+        "id": 7,
+        "title": "Search Result Project",
+        "description": "A project matching the search.",
+        "question_text": "Is this clear?",
+        "response_count": 1,
+        "has_responded": False,
+    }
+    fetch_routes = {
+        "/api/projects/?page=99&page_size=9&search=alpha": {
+            "status": 200,
+            "body": {"items": [], "total_pages": 2, "total": 12, "page": 99, "page_size": 9},
+        },
+        "/api/projects/?page=1&page_size=9&search=alpha": {
+            "status": 200,
+            "body": {"items": [sample_project], "total_pages": 2, "total": 12, "page": 1, "page_size": 9},
+        },
+    }
+    calls = [
+        {
+            "evaluate": (
+                "(function(){"
+                "  window.__pushed = [];"
+                "  history.pushState = function(state, title, url) {"
+                "    window.__pushed.push(String(url));"
+                "    var q = String(url).indexOf('?');"
+                "    window.location.search = q === -1 ? '' : String(url).slice(q);"
+                "  };"
+                "  return true;"
+                "})()"
+            ),
+            "as": "hooked",
+        },
+        {"fn": "loadProjects", "args": [99]},
+        {"evaluate": "document.getElementById('project-list').innerHTML", "as": "outOfRangeHtml"},
+        {"clickId": "go-to-first-page"},
+        {"evaluate": "document.getElementById('project-list').innerHTML", "as": "page1Html"},
+        {"evaluate": "window.__pushed", "as": "pushedUrls"},
+    ]
+    result = run_harness(
+        tmp_path,
+        "discover.html",
+        calls,
+        fetch=fetch_routes,
+        location="/discover?page=99&search=alpha",
+        read={"byId": "project-list"},
+    )
+    values = result["values"]
+
+    assert "That page doesn't exist" in values["outOfRangeHtml"]
+    assert values["pushedUrls"] == ["/discover?search=alpha"]
+    # Project cards are appended as DOM nodes, so they show up in the captured
+    # markup rather than in the #project-list innerHTML string.
+    assert any("Search Result Project" in html for html in result["created"])
+
+
+def test_discover_page_2_empty_search_keeps_search_empty_state(tmp_path):
+    """A page > 1 whose search matches nothing keeps the search-empty copy and action (#931)."""
+    fetch_routes = {
+        "/api/projects/?page=2&page_size=9&search=nonexistent": {
+            "status": 200,
+            "body": {"items": [], "total_pages": 1, "total": 0, "page": 2, "page_size": 9},
+        },
+    }
+    result = run_harness(
+        tmp_path,
+        "discover.html",
+        [{"fn": "loadProjects", "args": [2]}],
+        fetch=fetch_routes,
+        location="/discover?page=2&search=nonexistent",
+        read={"byId": "project-list"},
+    )
+    html = result["html"]
+
+    assert "No projects match your search" in html
+    assert "Clear search" in html
+    assert "That page doesn't exist" not in html
+
+
+def test_discover_page_2_hide_answered_empty_keeps_caught_up_state(tmp_path):
+    """A signed-in page > 1 with every project answered keeps the hide_answered caught-up state (#931)."""
+    fetch_routes = {
+        "/auth/check": {"status": 200, "body": {"authenticated": True}},
+        "/api/projects/?page=2&page_size=9&hide_answered=true": {
+            "status": 200,
+            "body": {"items": [], "total_pages": 1, "total": 0, "page": 2, "page_size": 9},
+        },
+    }
+    result = run_harness(
+        tmp_path,
+        "discover.html",
+        [
+            {"fn": "loadProjects", "args": [2]},
+            {"evaluate": "document.getElementById('project-list').innerHTML", "as": "caughtUpHtml"},
+        ],
+        fetch=fetch_routes,
+        location="/discover?page=2&hide_answered=1",
+        read={"byId": "project-list"},
+    )
+    html = result["values"]["caughtUpHtml"]
+
+    assert "You're all caught up" in html
+    assert "Show answered projects" in html
+    assert "That page doesn't exist" not in html
+
+
+def test_search_edits_replace_the_history_entry_and_navigation_pushes(tmp_path):
+    """Each debounced search update pushed a history entry, so Back replayed every
+    typed prefix (#959). Search edits now replace the current entry; page and
+    hide-answered changes still push, so Back steps through those."""
+    calls = [
+        {
+            "evaluate": (
+                "(function(){"
+                "  window.__history = [];"
+                "  function record(kind) {"
+                "    return function(state, title, url) {"
+                "      window.__history.push([kind, String(url)]);"
+                "      var q = String(url).indexOf('?');"
+                "      window.location.search = q === -1 ? '' : String(url).slice(q);"
+                "    };"
+                "  }"
+                "  history.pushState = record('push');"
+                "  history.replaceState = record('replace');"
+                "  isAuthenticated = true;"
+                "  return true;"
+                "})()"
+            ),
+            "as": "hooked",
+        },
+        {"evaluate": "setSearch('landing')", "as": "typed"},
+        {"evaluate": "setSearch('landing page')", "as": "typedMore"},
+        {"evaluate": "changePage(1)", "as": "nextPage"},
+        {"evaluate": "setHideAnswered(true)", "as": "filtered"},
+        {"evaluate": "setSearch('')", "as": "cleared"},
+        {"evaluate": "window.__history", "as": "history"},
+    ]
+    fetch_routes = {
+        "/api/projects/?": {
+            "status": 200,
+            "body": {"items": [], "total_pages": 3, "total": 27, "page": 1, "page_size": 9},
+        },
+    }
+    result = run_harness(tmp_path, "discover.html", calls, fetch=fetch_routes, read={"byId": "project-list"})
+
+    assert result["values"]["history"] == [
+        ["replace", "/discover?search=landing"],
+        ["replace", "/discover?search=landing+page"],
+        ["push", "/discover?search=landing+page&page=2"],
+        ["push", "/discover?search=landing+page&hide_answered=1"],
+        ["replace", "/discover?hide_answered=1"],
+    ]

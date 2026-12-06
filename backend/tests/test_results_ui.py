@@ -20,6 +20,7 @@ REPO_DIR = BACKEND_DIR.parent
 FRONTEND_DIR = REPO_DIR / "frontend"
 HARNESS = Path(__file__).resolve().parent / "frontend_render_harness.js"
 
+
 def test_each_frontend_page_has_one_top_level_heading():
     for page in sorted(FRONTEND_DIR.glob("*.html")):
         html = page.read_text(encoding="utf-8")
@@ -169,6 +170,45 @@ def test_mixed_results_show_header_question_counts_and_bars(tmp_path):
     assert 'href="/discover" class="btn btn-secondary">Discover projects' in html
 
 
+def test_results_share_is_one_collapsed_disclosure(tmp_path):
+    """Sharing must not compete with the charts: one Share control, one
+    compact panel, and reopening never duplicates its actions."""
+    clarity, would_use = mixed_stats()
+    data = results_data(3, clarity, would_use, owner=True)
+    result = run(
+        tmp_path,
+        "project_results.html",
+        [
+            {"fn": "countResponses", "args": [data]},
+            {"fn": "renderPage", "args": [data]},
+            {
+                "evaluate": "document.querySelectorAll('.share-action').length",
+                "as": "before",
+            },
+            {"clickId": "toggle-results-share"},
+            {
+                "evaluate": "document.querySelectorAll('.share-action').length",
+                "as": "opened",
+            },
+            {"clickId": "toggle-results-share"},
+            {"clickId": "toggle-results-share"},
+            {
+                "evaluate": "document.querySelectorAll('.share-action').length",
+                "as": "reopened",
+            },
+        ],
+        read={"byId": "content"},
+        location="/project/1/results",
+    )
+
+    assert result["values"]["before"] == 0
+    assert result["values"]["opened"] == 4
+    assert result["values"]["reopened"] == 4
+    assert result["flags"]["results-share-panel"]["hidden"] is False
+    assert result["flags"]["toggle-results-share"]["ariaExpanded"] == "true"
+    assert result["ids"]["content"].count('id="toggle-results-share"') == 1
+
+
 def test_non_owner_with_responses_gets_give_feedback_cta(tmp_path):
     """A visitor on a public results page must not be told to get feedback (#902)."""
     clarity, would_use = mixed_stats()
@@ -311,7 +351,10 @@ def test_zero_responses_renders_owner_empty_state(tmp_path):
     )
 
     assert "No feedback yet" in html
-    assert "Waiting for the first response. Share your project to start collecting honest feedback." in html
+    assert "Share this link with 2" in html
+    assert "people who can answer your question." in html
+    assert 'id="owner-results-copy-link"' in html
+    assert 'id="owner-results-share-project"' in html
     assert 'href="/project/1" class="btn btn-primary">Get more feedback</a>' in html
     assert 'href="/discover" class="btn btn-secondary">Discover projects</a>' in html
     assert "Be the first to give feedback on this project." not in html
@@ -450,6 +493,65 @@ def test_written_feedback_comment_leads_choices_follow(tmp_path):
     assert comment_pos < meta_pos, "comment must render before its metadata"
     assert html.index('class="feedback-text"') < html.index('class="feedback-meta"')
     assert "Would use: Yes" in html
+    # With a comment to show, the empty note stays away.
+    assert "No written comments yet." not in html
+
+
+def test_owner_with_responses_but_no_comments_sees_the_empty_note(tmp_path):
+    """Ratings without a comment are a normal state (#932), not a failed load."""
+    data = results_data(
+        2,
+        {"very_clear": 50, "mostly_clear": 50, "confusing": 0},
+        {"yes": 50, "maybe": 50, "no": 0},
+        owner=True,
+        responses=[
+            {"id": 1, "clarity": "very_clear", "would_use": "yes",
+             "suggestion": None},
+            {"id": 2, "clarity": "mostly_clear", "would_use": "maybe",
+             "suggestion": ""},
+        ],
+    )
+    html = render_results(tmp_path, data)
+
+    assert "2 total responses" in html
+    assert "Written feedback" in html
+    assert "No written comments yet." in html
+    assert "The ratings above still count." in html
+    # The heading stays; the filter bar and the empty cards do not appear.
+    assert 'class="filter-bar"' not in html
+    assert 'class="feedback-card"' not in html
+    assert 'class="no-comments-note"' in html
+
+
+def test_public_view_never_sees_the_empty_comment_note(tmp_path):
+    data = results_data(
+        2,
+        {"very_clear": 100, "mostly_clear": 0, "confusing": 0},
+        {"yes": 100, "maybe": 0, "no": 0},
+        owner=False,
+        responses=[
+            {"id": 1, "clarity": "very_clear", "would_use": "yes",
+             "suggestion": None},
+        ],
+    )
+    html = render_results(tmp_path, data)
+
+    assert "Written feedback" not in html
+    assert "No written comments yet." not in html
+
+
+def test_zero_response_owner_keeps_the_no_feedback_state(tmp_path):
+    data = results_data(
+        0,
+        {"very_clear": 0, "mostly_clear": 0, "confusing": 0},
+        {"yes": 0, "maybe": 0, "no": 0},
+        owner=True,
+        responses=[],
+    )
+    html = render_results(tmp_path, data)
+
+    assert "No feedback yet" in html
+    assert "No written comments yet." not in html
 
 
 # ---------------------------------------------------------------------------
@@ -616,7 +718,12 @@ def test_csv_download_uses_blob_and_content_disposition_filename(
         {"href": "blob:render-harness/1", "download": expected_filename}
     ]
     assert result["objectUrls"][0]["content"] == csv_content
-    assert result["requests"] == [
+
+    csv_requests = [
+        request for request in result["requests"]
+        if "/api/projects/1/results.csv" in request["url"]
+    ]
+    assert csv_requests == [
         {
             "url": "/api/projects/1/results.csv",
             "method": "GET",
@@ -624,6 +731,7 @@ def test_csv_download_uses_blob_and_content_disposition_filename(
             "credentials": "same-origin",
         }
     ]
+
     assert result["revokedObjectUrls"] == ["blob:render-harness/1"]
 
 
@@ -681,7 +789,12 @@ def test_csv_download_ignores_second_click_while_request_is_pending(tmp_path):
 
     assert result["values"]["disabled"] is True
     assert result["values"]["aria_busy"] == "true"
-    assert len(result["requests"]) == 1
+
+    csv_requests = [
+        request for request in result["requests"]
+        if "/api/projects/1/results.csv" in request["url"]
+    ]
+    assert len(csv_requests) == 1
     assert result["downloads"] == []
 
 
@@ -702,3 +815,94 @@ def test_owner_reach_metrics_rendering(tmp_path):
     visitor_data["views_count"] = None
     visitor_html = render_results(tmp_path, visitor_data)
     assert 'class="reach-metrics"' not in visitor_html
+
+
+# ---------------------------------------------------------------------------
+# Clarity filter announcements (#958)
+# ---------------------------------------------------------------------------
+
+
+def click_filter(filter_value, label):
+    """Fire the filter bar's delegated click for one button.
+
+    The harness cannot click a button that the page created through innerHTML
+    (it only finds created elements by their own text), so the test hands the
+    delegated handler the same event a real click would: a target that answers
+    `closest('.filter-btn')` and carries the button's data-filter and label.
+    """
+    return (
+        "(function(){"
+        f"var value = {filter_value!r};"
+        f"var label = {label!r};"
+        "var fake = {"
+        "  closest: function () { return this; },"
+        "  getAttribute: function (name) { return name === 'data-filter' ? value : null; },"
+        "  setAttribute: function () {},"
+        "  classList: { add: function () {}, remove: function () {} },"
+        "  textContent: label"
+        "};"
+        "var bar = document.querySelector('.filter-bar');"
+        "bar.handlers.filter(function (h) { return h.type === 'click'; })"
+        ".forEach(function (h) { h.fn({ target: fake, preventDefault: function () {} }); });"
+        "return true;"
+        "})()"
+    )
+
+
+def filter_click_calls(filter_value, label):
+    """Render the results page, click one clarity filter, and read the announcement."""
+    return [
+        {"evaluate": click_filter(filter_value, label), "as": "clicked"},
+        {"evaluate": "new Promise(function (resolve) { setTimeout(resolve, 5); })", "as": "tick"},
+        {"evaluate": "document.getElementById('filter-status').textContent", "as": "announcement"},
+        {"evaluate": "document.getElementById('filter-status').getAttribute('role')", "as": "role"},
+        {"evaluate": "document.getElementById('filter-status').getAttribute('aria-live')", "as": "live"},
+        {
+            "evaluate": (
+                "Array.prototype.map.call("
+                "document.querySelectorAll('.filter-btn'),"
+                "function (b) { return b.getAttribute('aria-controls'); }).join(',')"
+            ),
+            "as": "controls",
+        },
+    ]
+
+
+def filtered_results(tmp_path, filter_value, label):
+    data = results_data(
+        3,
+        {"very_clear": 66.7, "mostly_clear": 0, "confusing": 33.3},
+        {"yes": 66.7, "maybe": 0, "no": 33.3},
+        owner=True,
+        responses=[
+            {"id": 1, "clarity": "very_clear", "would_use": "yes", "suggestion": "Clear."},
+            {"id": 2, "clarity": "very_clear", "would_use": "yes", "suggestion": "Nice."},
+            {"id": 3, "clarity": "confusing", "would_use": "no", "suggestion": "Unclear."},
+        ],
+    )
+    result = run(
+        tmp_path,
+        "project_results.html",
+        [{"fn": "countResponses", "args": [data]}, {"fn": "renderPage", "args": [data]}]
+        + filter_click_calls(filter_value, label),
+        read={"byId": "content"},
+        location="/project/1/results",
+    )
+    return result["values"]
+
+
+def test_a_clarity_filter_announces_the_visible_count(tmp_path):
+    values = filtered_results(tmp_path, "very_clear", "Very clear (2)")
+
+    assert values["announcement"] == (
+        "Showing 2 of 3 written feedback comments. Filter: Very clear."
+    )
+    assert values["role"] == "status"
+    assert values["live"] == "polite"
+    assert values["controls"] == "feedback-list,feedback-list,feedback-list,feedback-list"
+
+
+def test_a_filter_with_no_matches_announces_that_none_match(tmp_path):
+    values = filtered_results(tmp_path, "mostly_clear", "Mostly clear (0)")
+
+    assert values["announcement"] == "No written feedback matches Mostly clear."

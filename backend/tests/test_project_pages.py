@@ -80,6 +80,17 @@ def test_two_different_projects_render_distinct_titles_and_descriptions():
     assert 'Uptime tracking tool' in r2.text
 
 
+def test_my_projects_status_region_is_polite_and_not_hidden():
+    """My Projects announces async updates through a visible-to-AT live region."""
+    source = (Path(__file__).resolve().parents[2] / 'frontend' / 'my_projects.html').read_text(encoding='utf-8')
+    assert '<div id="content" aria-busy="true">' in source
+    assert 'id="my-projects-status" class="sr-only" role="status" aria-live="polite"' in source
+    assert 'aria-hidden="true"' not in source.split('id="my-projects-status"', 1)[1][:80]
+    assert 'Loading projects...' in source
+    assert 'Could not load projects.' in source
+    assert 'Connection problem.' in source
+
+
 def test_discover_and_my_projects_have_meta_descriptions():
     """Discover has a public meta description; My Projects and Results declare noindex (fixes #312)."""
     client = TestClient(app)

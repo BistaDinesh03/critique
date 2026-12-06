@@ -41,7 +41,7 @@ def test_dark_mode_css_variables_defined():
     assert "--surface: #1e293b" in css
     assert "--text-primary: #f8fafc" in css
     assert "--border: #334155" in css
-    assert "--accent: #3b82f6" in css
+    assert "--accent: #60a5fa;" in css
 
 
 def test_theme_aware_alert_text_variables_defined_in_light_and_dark_themes():

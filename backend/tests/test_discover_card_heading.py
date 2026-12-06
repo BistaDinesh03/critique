@@ -53,7 +53,7 @@ def test_project_card_title_is_h2_not_h3(tmp_path):
     assert result["errors"] == [], f"page script errors: {result['errors']}"
 
     html = result.get("html", "") or " ".join(result.get("created", []))
-    assert '<h2 class="project-title">Heading level project</h2>' in html
+    assert '<h2 class="project-title"><a href="/project/7">Heading level project</a></h2>' in html
     assert '<h3 class="project-title">' not in html
     # Visual styling is carried by the class, not the heading level.
     source = (FRONTEND_DIR / "discover.html").read_text(encoding="utf-8")
