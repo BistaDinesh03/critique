@@ -101,6 +101,9 @@ class AnalyticsEvent(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     project_id = Column(Integer, ForeignKey("projects.id"), nullable=True, index=True)
     created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
+    # SHA-256 of a random key the client sends with each event, so a retried
+    # request is stored once. A digest, never text the client chose.
+    event_key = Column(String(64), nullable=True, unique=True, index=True)
 
 class EmailLoginToken(Base):
     __tablename__ = "email_login_tokens"

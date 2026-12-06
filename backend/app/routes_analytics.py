@@ -1,13 +1,18 @@
+import re
+
 from fastapi import APIRouter, Depends, Request, HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.analytics import track_event, get_or_create_visitor_id, set_visitor_cookie
 from app.auth import get_current_user_optional
-from app.models import User
+from app.models import Project, User
 from app.rate_limit import rate_limit
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
+
+# A random key (crypto.randomUUID() or 32 hex digits), never text.
+_EVENT_KEY_PATTERN = re.compile(r"^[0-9a-f-]{32,36}$")
 
 VALID_EVENTS = {
     "page_view",
@@ -69,6 +74,7 @@ def track(
     event_name: str,
     request: Request,
     project_id: int = None,
+    event_key: str = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user_optional),
     _: None = Depends(rate_limit("analytics")),
@@ -76,18 +82,28 @@ def track(
     """Track an analytics event with strict validation."""
     if not event_name or event_name not in VALID_EVENTS:
         raise HTTPException(status_code=400, detail="Invalid event name")
+    if event_key is not None and not _EVENT_KEY_PATTERN.match(event_key):
+        raise HTTPException(status_code=400, detail="Invalid event key")
 
     visitor_id = get_or_create_visitor_id(request)
     user_id = current_user.id if current_user else None
 
-    success = track_event(
-        db=db,
-        event_name=event_name,
-        visitor_id=visitor_id,
-        user_id=user_id,
-        project_id=project_id,
-    )
+    if project_id is not None and db.query(Project.id).filter(Project.id == project_id).first() is None:
+        # An unknown project is the caller's mistake, not a failed write:
+        # 200 with ok false, as before, so the client does not retry it.
+        success, status = False, 200
+    else:
+        success = track_event(
+            db=db,
+            event_name=event_name,
+            visitor_id=visitor_id,
+            user_id=user_id,
+            project_id=project_id,
+            event_key=event_key,
+        )
+        # A write that failed is not acknowledged: 503 tells the client to retry.
+        status = 200 if success else 503
 
-    response = JSONResponse({"ok": success})
+    response = JSONResponse({"ok": success}, status_code=status)
     set_visitor_cookie(response, visitor_id)
     return response

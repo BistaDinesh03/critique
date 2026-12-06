@@ -1,3 +1,4 @@
+import hashlib
 from http.cookies import SimpleCookie
 
 import pytest
@@ -569,3 +570,73 @@ def test_dashboard_ratios_from_a_controlled_fixture():
         app.dependency_overrides.pop(override, None)
         db.close()
         cleanup_database()
+
+
+def _stored(event_name):
+    db = SessionLocal()
+    try:
+        return db.query(AnalyticsEvent).filter(AnalyticsEvent.event_name == event_name).count()
+    finally:
+        db.close()
+
+
+def test_failed_write_is_a_503_logged_once_without_the_event(monkeypatch, caplog):
+    """A write that failed was acknowledged with 200 {"ok": false} and lost (#272)."""
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import Session
+
+    reset_rate_limits()
+    cleanup_database()
+    client = TestClient(app)
+    visitor = "ab" * 16
+    client.cookies.set(VISITOR_COOKIE_NAME, visitor)
+
+    def fail(self):
+        raise OperationalError("INSERT INTO analytics_events", {"visitor_id": visitor}, Exception("database is locked"))
+
+    with monkeypatch.context() as m, caplog.at_level("WARNING", logger="app.analytics"):
+        m.setattr(Session, "commit", fail)
+        response = client.post("/api/analytics/track?event_name=feedback_submit")
+    assert (response.status_code, response.json()) == (503, {"ok": False})
+    assert _stored("feedback_submit") == 0
+    logged = [r for r in caplog.records if r.name == "app.analytics"]
+    assert [r.getMessage() for r in logged] == ["Analytics event was not stored (OperationalError)"]
+    assert visitor not in caplog.text and "feedback_submit" not in caplog.text
+
+    # The same event once the database answers again is stored, exactly once.
+    response = client.post("/api/analytics/track?event_name=feedback_submit")
+    assert (response.status_code, response.json()) == (200, {"ok": True})
+    assert _stored("feedback_submit") == 1
+    cleanup_database()
+
+
+def test_a_retried_event_key_is_stored_once():
+    reset_rate_limits()
+    cleanup_database()
+    client = TestClient(app)
+    url = "/api/analytics/track?event_name=page_view&event_key=0f3c9b2e-7d41-4a8e-9c55-1b2a3c4d5e6f"
+    for _ in range(2):
+        response = client.post(url)
+        assert (response.status_code, response.json()) == (200, {"ok": True})
+    assert _stored("page_view") == 1
+    # Another key is another event.
+    assert client.post("/api/analytics/track?event_name=page_view&event_key=" + "a1" * 16).json() == {"ok": True}
+    assert _stored("page_view") == 2
+    # Only a digest of the key is stored, never the key the client sent.
+    db = SessionLocal()
+    try:
+        stored = {row.event_key for row in db.query(AnalyticsEvent)}
+    finally:
+        db.close()
+    assert stored == {hashlib.sha256(k.encode()).hexdigest() for k in ("0f3c9b2e-7d41-4a8e-9c55-1b2a3c4d5e6f", "a1" * 16)}
+    cleanup_database()
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["short", "a" * 37, "has space", "semi;colon", "../../etc", "my-email-is-someone-at-example-com", "A1" * 16],
+)
+def test_a_malformed_event_key_is_rejected(key):
+    reset_rate_limits()
+    response = TestClient(app).post("/api/analytics/track", params={"event_name": "page_view", "event_key": key})
+    assert (response.status_code, response.json()) == (400, {"detail": "Invalid event key"})
