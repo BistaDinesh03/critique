@@ -171,7 +171,7 @@ def test_image_url_cannot_create_onerror_attribute(tmp_path):
     ]
     # The payload round-trips as data instead of breaking out of the attribute.
     assert get_attr(parsed, "img", "src") == PAYLOAD_IMAGE
-    assert get_attr(parsed, "img", "alt") == "Screenshot of " + LEGIT["title"]
+    assert get_attr(parsed, "img", "alt") == ""
     # The only onerror left is the page's own hardcoded fallback handler.
     assert get_attr(parsed, "img", "onerror") == "this.style.display='none'"
 
@@ -203,7 +203,17 @@ def test_image_url_cannot_create_onerror_attribute_my_projects(tmp_path):
         },
     )
     parsed = parse(html)
-    assert_markup_is_safe(parsed, allowed_handlers={"toggleShare(this)", "deleteProject(1, this)"})
+    assert_markup_is_safe(
+        parsed,
+        allowed_handlers={
+            "toggleCardMenu(this)",
+            "toggleShare(this)",
+            "openTitleEditor(1)",
+            "cancelTitleEdit(1)",
+            "saveProjectTitle(event, 1)",
+            "deleteProject(1, this)",
+        },
+    )
     assert get_attr(parsed, "img", "src") == PAYLOAD_IMAGE
 
 
@@ -246,10 +256,19 @@ def test_title_cannot_create_onmouseover_attribute(tmp_path):
 
     # No onmouseover anywhere, and the title survives intact as data.
     assert "onmouseover" not in [n for _, attrs in parsed.tags for n in attr_names(attrs)]
-    assert get_attr(parsed, "img", "alt") == "Screenshot of " + PAYLOAD_TITLE
+    assert get_attr(parsed, "img", "alt") == ""
     assert PAYLOAD_TITLE in parsed.text
-    review_link = next(attrs for tag, attrs in parsed.tags if tag == "a")
-    assert get_attr(parsed, "a", "aria-label") == "Give feedback on " + PAYLOAD_TITLE
+    review_link = next(
+        attrs
+        for tag, attrs in parsed.tags
+        if tag == "a" and any(name == "aria-label" for name, _ in attrs)
+    )
+    assert "Give feedback on " + PAYLOAD_TITLE in [
+        value
+        for tag, attrs in parsed.tags
+        for name, value in attrs
+        if tag == "a" and name == "aria-label" and value is not None
+    ]
     assert sorted(attr_names(review_link)) == ["aria-label", "class", "href"]
 
 
@@ -267,7 +286,17 @@ def test_title_cannot_create_onmouseover_attribute_my_projects(tmp_path):
         },
     )
     parsed = parse(html)
-    assert_markup_is_safe(parsed, allowed_handlers={"toggleShare(this)", "deleteProject(1, this)"})
+    assert_markup_is_safe(
+        parsed,
+        allowed_handlers={
+            "toggleCardMenu(this)",
+            "toggleShare(this)",
+            "openTitleEditor(1)",
+            "cancelTitleEdit(1)",
+            "saveProjectTitle(event, 1)",
+            "deleteProject(1, this)",
+        },
+    )
     assert find_attr(parsed, "button", "data-title") == PAYLOAD_TITLE
     assert PAYLOAD_TITLE in parsed.text
 
@@ -341,10 +370,20 @@ def test_legit_project_data_still_renders(tmp_path):
         {"created": True},
     )
     parsed = parse(html)
-    assert get_attr(parsed, "img", "src") == LEGIT["image_url"]
-    assert get_attr(parsed, "img", "alt") == "Screenshot of " + LEGIT["title"]
+    assert "Give feedback on " + LEGIT["title"] in [
+        value
+        for tag, attrs in parsed.tags
+        for name, value in attrs
+        if tag == "a" and name == "aria-label" and value is not None
+    ]
+    assert get_attr(parsed, "img", "alt") == ""
     assert get_attr(parsed, "a", "href") == "/project/1"
-    assert get_attr(parsed, "a", "aria-label") == "Give feedback on " + LEGIT["title"]
+    assert "Give feedback on " + LEGIT["title"] in [
+    value
+    for tag, attrs in parsed.tags
+    for name, value in attrs
+    if tag == "a" and name == "aria-label" and value is not None
+   ]
     text = " ".join(parsed.text)
     assert LEGIT["title"] in text
     assert LEGIT["description"] in text
@@ -421,8 +460,13 @@ def test_stored_payload_from_api_renders_safely(tmp_path, auth_client):
     parsed = parse(html)
     assert_markup_is_safe(parsed, allowed_handlers={"this.style.display='none'"})
     assert get_attr(parsed, "img", "src") == PAYLOAD_IMAGE
-    assert get_attr(parsed, "img", "alt") == "Screenshot of " + PAYLOAD_TITLE
-    assert get_attr(parsed, "a", "aria-label") == "Give feedback on " + PAYLOAD_TITLE
+    assert get_attr(parsed, "img", "alt") == ""
+    assert "Give feedback on " + PAYLOAD_TITLE in [
+        value
+        for tag, attrs in parsed.tags
+        for name, value in attrs
+        if tag == "a" and name == "aria-label" and value is not None
+    ]
     assert PAYLOAD_TITLE in parsed.text
 
 

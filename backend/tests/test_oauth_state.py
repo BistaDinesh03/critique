@@ -18,10 +18,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import auth as auth_module
+from app.analytics import VISITOR_COOKIE_NAME
 from app.auth import OAUTH_STATE_COOKIE_NAME, RETURN_TO_COOKIE_NAME
 from app.database import SessionLocal, init_db
 from app.main import app
-from app.models import EmailLoginToken, User
+from app.models import AnalyticsEvent, EmailLoginToken, User
 
 
 # ---------------------------------------------------------------------------
@@ -36,6 +37,20 @@ def _cleanup_oauth_test_users():
     db = SessionLocal()
     try:
         # Only rows created here (test-only github_id range / email prefix).
+        user_ids = [
+            row[0]
+            for row in db.query(User.id)
+            .filter(
+                (User.github_id >= 900_000_000)
+                | User.email.like("oauth_boundary_%")
+            )
+            .all()
+        ]
+        if user_ids:
+            # Auth analytics reference the user, so remove them first.
+            db.query(AnalyticsEvent).filter(AnalyticsEvent.user_id.in_(user_ids)).delete(
+                synchronize_session=False
+            )
         db.query(User).filter(User.github_id >= 900_000_000).delete()
         db.query(User).filter(User.email.like("oauth_boundary_%")).delete()
         db.query(EmailLoginToken).filter(EmailLoginToken.email.like("oauth_boundary_%")).delete()
@@ -737,3 +752,40 @@ def test_github_callback_session_cookie_attributes(monkeypatch, github, secure):
     assert session_cookie["samesite"] == "lax"
     assert bool(session_cookie["secure"]) is secure
     assert session_cookie["path"] == "/"
+
+
+def test_callback_records_authoritative_login_and_signup_analytics(client, github):
+    """Every GitHub sign-in is recorded server-side, and signup is separate."""
+    visitor = "c" * 32
+    client.cookies.set(VISITOR_COOKIE_NAME, visitor)
+
+    _, state, _ = start_login(client)
+    first = callback(client, state=state)
+    assert first.status_code in (302, 307)
+    assert first.cookies.get(VISITOR_COOKIE_NAME) == visitor
+
+    # A second sign-in for the same GitHub identity is a login, not a signup.
+    _, state2, _ = start_login(client)
+    second = callback(client, state=state2)
+    assert second.status_code in (302, 307)
+
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.github_id == github.github_id).first()
+        assert user is not None
+        events = (
+            db.query(AnalyticsEvent)
+            .filter(AnalyticsEvent.user_id == user.id)
+            .all()
+        )
+        names = [event.event_name for event in events]
+        assert names.count("login_succeeded") == 2
+        assert names.count("account_created") == 1
+        assert {event.visitor_id for event in events} == {visitor}
+        # No login handle, email, token, or other authentication material.
+        for event in events:
+            fields = vars(event)
+            assert github.login not in repr(fields)
+            assert "token" not in repr(fields).lower()
+    finally:
+        db.close()

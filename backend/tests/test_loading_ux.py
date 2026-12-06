@@ -176,6 +176,21 @@ def test_homepage_skeleton_resolves_to_a_retryable_error(tmp_path):
     # Loading state still resolved: aria-busy is cleared on the failure path.
     assert result["flags"]["homepage-projects"]["ariaBusy"] == "false"
 
+def test_homepage_skeleton_resolves_to_actionable_empty_state(tmp_path):
+    result = run(
+        tmp_path,
+        "index.html",
+        [{"fn": "loadHomepageProjects", "args": []}],
+        fetch={PROJECTS_URL: {"status": 200, "body": {"items": [], "total": 0}}},
+    )
+    html = homepage_projects(result)
+    assert "skeleton" not in html, f"placeholder survived the response: {html}"
+    assert 'class="empty-state"' in html
+    assert "No projects waiting for feedback yet" in html
+    assert "Be the first to ask a question." in html
+    assert 'href="#submit"' in html
+    assert "Submit your project" in html
+    assert result["flags"]["homepage-projects"]["ariaBusy"] == "false"
 
 def test_discover_skeleton_resolves_to_a_retryable_error(tmp_path):
     result = run(tmp_path, "discover.html", [{"fn": "loadProjects", "args": [1]}])

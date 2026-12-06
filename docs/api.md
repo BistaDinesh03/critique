@@ -46,6 +46,7 @@ per-email cooldown described after the table.
 | `email_login_verify` | 10 requests / 60 s |
 | `project_create` | 5 requests / 5 min |
 | `project_delete` | 20 requests / 5 min |
+| `project_update` (title edit) | 30 requests / 5 min |
 | `response_submit` | 10 requests / 5 min |
 | `analytics` (track) | 60 requests / 60 s |
 | `notification_preferences` | 20 requests / 5 min |
@@ -203,6 +204,14 @@ privacy guarantees, configuration, and the GitHub-only-no-email limitation.
   event name, an anonymous visitor ID, optional user/project IDs, and a
   timestamp — no IP addresses, free-form text, or third-party scripts. |
 | GET | `/api/analytics/dashboard` | Required (owner allowlist) | — | Aggregated totals for the site owner; `403` for other signed-in users. Supports optional `start` and `end` ISO 8601 query parameters for date-range filtering. |
+
+### Dashboard response
+
+Returns `totals`, `event_ratios`, `range`, and `labels`. `event_ratios` are **event-count ratios**, not unique-user conversion rates; `labels` explains this and the legacy/authoritative event pairs.
+
+Feedback totals include legacy `feedback_submit_errors` and reason-specific counts (`feedback_submit_validation_failed`, `feedback_submit_rate_limited`, `feedback_submit_unauthorized`, `feedback_submit_forbidden`, `feedback_submit_project_missing`, `feedback_submit_server_error`, `feedback_submit_network_error`). Reconciliation: `feedback_recorded_outcomes = feedback_submit + feedback_already_responded + feedback_submit_unauthorized + max(feedback_submit_errors, sum(reason error events))`.
+
+Authentication totals include authoritative server-side `login_succeeded` and `account_created`, plus `email_link_opened/expired/invalid/failed`. Legacy client events `login_success` and `email_verification_success` remain for historical continuity and are not authoritative.
 
 ## SEO — `/`
 

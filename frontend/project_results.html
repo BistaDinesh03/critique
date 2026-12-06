@@ -379,9 +379,9 @@
             border-color: var(--text-muted);
         }
         .filter-btn.active, .filter-btn[aria-pressed="true"] {
-            background: var(--accent);
+            background: var(--accent-solid);
             color: #ffffff;
-            border-color: var(--accent);
+            border-color: var(--accent-solid);
         }
         .empty-filter-msg {
             color: var(--text-muted);
@@ -487,6 +487,45 @@
                 if (parts[0] === 'critique_csrf') return decodeURIComponent(parts[1]);
             }
             return '';
+        }
+
+        function canonicalProjectUrl() {
+            if (window.CritiqueShare && typeof window.CritiqueShare.projectUrl === 'function') {
+                return window.CritiqueShare.projectUrl(projectId);
+            }
+            return window.location.origin + '/project/' + encodeURIComponent(String(projectId));
+        }
+
+        function copyResultsProjectLink() {
+            var url = canonicalProjectUrl();
+            if (window.CritiqueShare && typeof window.CritiqueShare.copyText === 'function') {
+                return window.CritiqueShare.copyText(url, 'Link copied').then(function(success) {
+                    if (success && window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                        window.CritiqueAnalytics.trackEvent('share_copy_link', projectId);
+                    }
+                    return success;
+                });
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                return navigator.clipboard.writeText(url).then(function() {
+                    if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                        window.CritiqueAnalytics.trackEvent('share_copy_link', projectId);
+                    }
+                    if (window.CritiqueUI && typeof window.CritiqueUI.showToast === 'function') {
+                        window.CritiqueUI.showToast('Link copied', 'success');
+                    }
+                    return true;
+                }).catch(function() {
+                    if (window.CritiqueUI && typeof window.CritiqueUI.showToast === 'function') {
+                        window.CritiqueUI.showToast('Could not copy link.', 'error');
+                    }
+                    return false;
+                });
+            }
+            if (window.CritiqueUI && typeof window.CritiqueUI.showToast === 'function') {
+                window.CritiqueUI.showToast('Could not copy link.', 'error');
+            }
+            return Promise.resolve(false);
         }
 
         // Only the authenticated owner can mark feedback read. Called after the
@@ -840,7 +879,7 @@
                 let emptyMessage;
                 if (data.is_owner) {
                     emptyMessage = hasQuestion
-                        ? 'Waiting for the first response. Share your project to start collecting honest feedback.'
+                        ? 'No feedback yet. Share this link with 2\u20133 people who can answer your question.'
                         : 'This project has no active question yet.';
                 } else {
                     emptyMessage = hasQuestion
@@ -850,6 +889,16 @@
                 html += '<div class="empty-state">';
                 html += '<h2>No feedback yet</h2>';
                 html += '<p>' + emptyMessage + '</p>';
+                if (data.is_owner && hasQuestion) {
+                    var ownerShareUrl = (window.CritiqueShare && typeof window.CritiqueShare.projectUrl === 'function')
+                        ? window.CritiqueShare.projectUrl(projectId)
+                        : (window.location.origin + '/project/' + encodeURIComponent(String(projectId)));
+                    html += '<p class="empty-state-link"><a href="' + escapeHtml(ownerShareUrl) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(ownerShareUrl) + '</a></p>';
+                    html += '<div class="action-buttons centered" style="margin-top:var(--space-3);">';
+                    html += '<button type="button" class="btn btn-primary" id="owner-results-copy-link">Copy link</button>';
+                    html += '<button type="button" class="btn btn-secondary" id="owner-results-share-project">Share project</button>';
+                    html += '</div>';
+                }
                 html += '</div>';
                 html += '<div class="action-buttons centered">';
                 html += '<a href="/project/' + escapeHtml(projectId) + '" class="btn btn-primary">' + primaryActionLabel(data.is_owner, hasQuestion) + '</a>';
@@ -857,6 +906,26 @@
                 html += '</div>';
                 content.innerHTML = html;
                 initResultsShare(data);
+                var ownerResultsCopy = document.getElementById('owner-results-copy-link');
+                if (ownerResultsCopy) {
+                    ownerResultsCopy.addEventListener('click', function() {
+                        copyResultsProjectLink();
+                    });
+                }
+                var ownerResultsShare = document.getElementById('owner-results-share-project');
+                if (ownerResultsShare) {
+                    ownerResultsShare.addEventListener('click', function() {
+                        var shareToggle = document.getElementById('toggle-results-share');
+                        var sharePanel = document.getElementById('results-share-panel');
+                        if (shareToggle && sharePanel) {
+                            if (sharePanel.hidden) shareToggle.click();
+                            sharePanel.scrollIntoView({ behavior: (window.CritiqueUI && CritiqueUI.scrollBehavior) ? CritiqueUI.scrollBehavior() : 'auto', block: 'nearest' });
+                            shareToggle.focus({ preventScroll: true });
+                        } else {
+                            copyResultsProjectLink();
+                        }
+                    });
+                }
                 return;
             }
 
@@ -886,11 +955,12 @@
                     html += '<section class="written-feedback" aria-labelledby="written-feedback-title">';
                     html += '<h2 id="written-feedback-title">Written feedback</h2>';
                     html += '<div class="filter-bar" role="group" aria-label="Filter feedback by clarity">';
-                    html += '<button type="button" class="filter-btn active" data-filter="all" aria-pressed="true">All (' + countsByClarity.all + ')</button>';
-                    html += '<button type="button" class="filter-btn" data-filter="very_clear" aria-pressed="false">Very clear (' + countsByClarity.very_clear + ')</button>';
-                    html += '<button type="button" class="filter-btn" data-filter="mostly_clear" aria-pressed="false">Mostly clear (' + countsByClarity.mostly_clear + ')</button>';
-                    html += '<button type="button" class="filter-btn" data-filter="confusing" aria-pressed="false">Confusing (' + countsByClarity.confusing + ')</button>';
+                    html += '<button type="button" class="filter-btn active" data-filter="all" aria-pressed="true" aria-controls="feedback-list">All (' + countsByClarity.all + ')</button>';
+                    html += '<button type="button" class="filter-btn" data-filter="very_clear" aria-pressed="false" aria-controls="feedback-list">Very clear (' + countsByClarity.very_clear + ')</button>';
+                    html += '<button type="button" class="filter-btn" data-filter="mostly_clear" aria-pressed="false" aria-controls="feedback-list">Mostly clear (' + countsByClarity.mostly_clear + ')</button>';
+                    html += '<button type="button" class="filter-btn" data-filter="confusing" aria-pressed="false" aria-controls="feedback-list">Confusing (' + countsByClarity.confusing + ')</button>';
                     html += '</div>';
+                    html += '<p id="filter-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>';
 
                     html += '<ul class="feedback-list" id="feedback-list">';
                     withSuggestions.forEach(function (r) {
@@ -957,6 +1027,18 @@
                         emptyLi.textContent = 'No feedback matching this clarity filter.';
                         list.appendChild(emptyLi);
                     }
+                    // One polite announcement per click, in the button's own words: the
+                    // visual list and the empty item tell a screen reader nothing (#958).
+                    var status = document.getElementById('filter-status');
+                    if (status) {
+                        var label = (btn.textContent || '').replace(/\s*\(\d+\)\s*$/, '').trim();
+                        var message = visibleCount === 0
+                            ? 'No written feedback matches ' + label + '.'
+                            : 'Showing ' + visibleCount + ' of ' + cards.length + ' written feedback comments. Filter: ' + label + '.';
+                        // Clearing first makes a repeated click on the same filter announce again.
+                        status.textContent = '';
+                        setTimeout(function () { status.textContent = message; }, 0);
+                    }
                 });
             }
 
@@ -975,6 +1057,13 @@
             }
         }
 
+        function trackOwnerResultsPageView(data) {
+            if (!data || !data.is_owner) return;
+            if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                window.CritiqueAnalytics.trackEvent('maker_results_page_viewed', projectId);
+            }
+        }
+
         async function loadResults() {
             const content = document.getElementById('content');
             try {
@@ -985,6 +1074,7 @@
                 const data = await response.json();
                 countResponses(data);
                 renderPage(data);
+                trackOwnerResultsPageView(data);
                 await markFeedbackAsRead(data);
             } catch (error) {
                 content.innerHTML = '<div class="error-state" role="alert"><p>Something went wrong. Please try again.</p><button type="button" class="btn btn-secondary" onclick="loadResults()" style="margin-top:var(--space-3);">Try again</button></div>';

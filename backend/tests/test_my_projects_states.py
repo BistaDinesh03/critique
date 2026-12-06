@@ -31,6 +31,18 @@ pytestmark = [
 MY_PROJECTS_ENDPOINT = "/api/projects/my/list"
 
 
+def test_my_projects_status_is_outside_content():
+    source = (FRONTEND_DIR / "my_projects.html").read_text(encoding="utf-8")
+
+    assert (
+        '        </div>\n'
+        '        <p id="my-projects-status" class="sr-only" role="status" aria-live="polite"></p>\n'
+        '    </main>'
+    ) in source
+    assert '<div id="content" aria-busy="true">' in source
+    assert '<div id="content" role="status">' not in source
+
+
 def run_harness(tmp_path, calls, fetch=None, location="/my-projects", read=None):
     """Execute my_projects.html scripts inside the Node render harness."""
     scenario = {
@@ -65,7 +77,13 @@ def test_my_projects_renders_loading_skeleton_while_pending(tmp_path):
     """
     result = run_harness(
         tmp_path,
-        [{"evaluate": "void loadProjects()"}],
+        [
+            {"evaluate": "void loadProjects()"},
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "status",
+            },
+        ],
         fetch={MY_PROJECTS_ENDPOINT: {"pending": True}},
     )
     html = result.get("html", "")
@@ -75,13 +93,20 @@ def test_my_projects_renders_loading_skeleton_while_pending(tmp_path):
     assert "projects-grid" in html
     assert "skeleton-card" in html
     assert 'aria-hidden="true"' in html
+    assert result["values"]["status"] == "Loading projects..."
 
 
 def test_my_projects_empty_state_offers_a_call_to_action(tmp_path):
     """An empty project list renders guidance and a submit CTA."""
     result = run_harness(
         tmp_path,
-        [{"fn": "loadProjects", "args": []}],
+        [
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "status",
+            },
+        ],
         fetch={MY_PROJECTS_ENDPOINT: {"status": 200, "body": []}},
     )
     html = result.get("html", "")
@@ -91,23 +116,38 @@ def test_my_projects_empty_state_offers_a_call_to_action(tmp_path):
     # Call to action that leads to the project submission form.
     assert 'href="/#submit"' in html
     assert "Submit your first project" in html
+    assert result["values"]["status"] == "No projects yet."
 
 
-def test_my_projects_load_error_offers_a_retry(tmp_path):
+@pytest.mark.parametrize(
+    "failure, error_message",
+    [
+        ({"status": 500, "body": {"detail": "boom"}}, "Could not load projects"),
+        ({"networkError": True}, "Connection problem"),
+    ],
+)
+def test_my_projects_load_error_offers_a_retry(tmp_path, failure, error_message):
     """A failed load renders an alert with a working retry button."""
     result = run_harness(
         tmp_path,
-        [{"fn": "loadProjects", "args": []}],
-        fetch={MY_PROJECTS_ENDPOINT: {"status": 500, "body": {"detail": "boom"}}},
+        [
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "status",
+            },
+        ],
+        fetch={MY_PROJECTS_ENDPOINT: failure},
     )
     html = result.get("html", "")
 
-    assert "Could not load projects" in html
-    assert "Something went wrong." in html
-    # The error is announced, and the retry re-invokes the loader.
+    assert error_message in html
+    # The visible error stays an alert with a retry. The polite status carries
+    # a short version of the same failure, not the markup of the error block.
     assert 'role="alert"' in html
     assert "Try again" in html
     assert "loadProjects()" in html
+    assert result["values"]["status"] == error_message + "."
 
 
 def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
@@ -130,7 +170,13 @@ def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
     ]
     result = run_harness(
         tmp_path,
-        [{"fn": "loadProjects", "args": []}],
+        [
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "status",
+            },
+        ],
         fetch={MY_PROJECTS_ENDPOINT: {"status": 200, "body": projects}},
     )
     html = result.get("html", "")
@@ -156,11 +202,73 @@ def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
 
     # Each card action has an accessible name that includes its project title.
     assert 'aria-label="View project: Weather App"' in html
-    assert 'aria-label="Share: Weather App"' in html
-
-    assert 'aria-label="View project: Notes CLI"' in html
     assert 'aria-label="View feedback: Notes CLI"' in html
-    assert 'aria-label="Share: Notes CLI"' in html
+
+    # Zero-response card: Share is the visible primary action and View project
+    # is the secondary navigation action.
+    assert (
+        '<button type="button" id="share-toggle-1" onclick="toggleShare(this)" '
+        'data-project="1" data-title="Weather App" aria-expanded="false" '
+        'aria-controls="share-row-1" class="btn btn-primary share-trigger" '
+        'aria-label="Share: Weather App">Share</button>'
+    ) in html
+    assert (
+        '<a href="/project/1" class="btn btn-secondary view-project" '
+        'aria-label="View project: Weather App">View project</a>'
+    ) in html
+
+    # Cards with responses keep View feedback as the primary action and View
+    # project as the secondary one.
+    assert (
+        '<a href="/project/2/results" class="btn btn-primary view-feedback" '
+        'aria-label="View feedback: Notes CLI">View feedback</a>'
+    ) in html
+    assert (
+        '<a href="/project/2" class="btn btn-ghost view-project" '
+        'aria-label="View project: Notes CLI">View project</a>'
+    ) in html
+
+    # Share is not repeated in the menu: a project with feedback has no Share
+    # action on My Projects because sharing lives in the feedback dashboard.
+    assert 'aria-label="Share: Notes CLI"' not in html
+    assert 'share-toggle-2' not in html
+    assert 'role="menuitem" id="share-toggle-2"' not in html
+
+    # The menu itself is a real ARIA menu behind an ellipsis trigger.
+    assert 'aria-haspopup="menu"' in html
+    assert 'aria-label="More actions: Weather App"' in html
+    assert 'aria-label="More actions: Notes CLI"' in html
+    assert html.count('role="menu"') == 2
+    assert html.count('role="menuitem"') == 4
+    assert 'onclick="openTitleEditor(2)"' in html
+    assert 'onclick="cancelTitleEdit(2)"' in html
+    assert 'onsubmit="saveProjectTitle(event, 2)"' in html
+    assert 'aria-label="Edit title: Notes CLI"' in html
+    assert 'aria-label="Delete Notes CLI"' in html
+    # Delete stays visually separated from ordinary actions.
+    assert 'class="card-menu-item card-menu-item-danger menu-delete"' in html
+    assert result["values"]["status"] == "Loaded 2 projects."
+
+
+def test_my_projects_loaded_count_uses_singular_wording(tmp_path):
+    result = run_harness(
+        tmp_path,
+        [
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "status",
+            },
+        ],
+        fetch={
+            MY_PROJECTS_ENDPOINT: {
+                "status": 200,
+                "body": [{"id": 1, "title": "Weather App"}],
+            }
+        },
+    )
+
+    assert result["values"]["status"] == "Loaded 1 project."
 
 
 # Confirms the delete straight away and records how the modal was closed, so
