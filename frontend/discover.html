@@ -452,7 +452,10 @@
             }
         }
 
-        function updateDiscoverUrl(page, shouldHide, term) {
+        // `replace`: rewrite the current history entry instead of adding one. Search
+        // edits replace (Back leaves Discover, not every typed prefix); page and
+        // filter changes push, so Back steps through them.
+        function updateDiscoverUrl(page, shouldHide, term, replace) {
             try {
                 const url = new URL(window.location.pathname + window.location.search, window.location.origin);
                 if (page > 1) {
@@ -470,7 +473,7 @@
                 } else {
                     url.searchParams.delete('search');
                 }
-                history.pushState({ page: page, hide_answered: shouldHide, search: term || '' }, '', url.pathname + url.search + (window.location.hash || ''));
+                history[replace ? 'replaceState' : 'pushState']({ page: page, hide_answered: shouldHide, search: term || '' }, '', url.pathname + url.search + (window.location.hash || ''));
             } catch (e) {}
         }
 
@@ -761,7 +764,7 @@
         function setSearch(term) {
             searchTerm = (term || '').trim();
             syncSearchControl();
-            updateDiscoverUrl(1, hideAnswered, searchTerm);
+            updateDiscoverUrl(1, hideAnswered, searchTerm, true);
             return loadProjects(1);
         }
 
