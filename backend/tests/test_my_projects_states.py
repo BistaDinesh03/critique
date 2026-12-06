@@ -228,24 +228,18 @@ def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
         'aria-label="View project: Notes CLI">View project</a>'
     ) in html
 
-    # Share is never duplicated: a project with feedback keeps its single
-    # Share entry point inside the menu instead of adding a second button.
-    assert html.count('aria-label="Share: Notes CLI"') == 1
-    assert html.count('class="btn btn-primary share-trigger"') == 1
-    assert (
-        '<button type="button" role="menuitem" id="share-toggle-2" '
-        'onclick="toggleShare(this)" data-project="2" data-title="Notes CLI" '
-        'aria-expanded="false" aria-controls="share-row-2" '
-        'class="card-menu-item share-trigger" '
-        'aria-label="Share: Notes CLI">Share</button>'
-    ) in html
+    # Share is not repeated in the menu: a project with feedback has no Share
+    # action on My Projects because sharing lives in the feedback dashboard.
+    assert 'aria-label="Share: Notes CLI"' not in html
+    assert 'share-toggle-2' not in html
+    assert 'role="menuitem" id="share-toggle-2"' not in html
 
     # The menu itself is a real ARIA menu behind an ellipsis trigger.
     assert 'aria-haspopup="menu"' in html
     assert 'aria-label="More actions: Weather App"' in html
     assert 'aria-label="More actions: Notes CLI"' in html
     assert html.count('role="menu"') == 2
-    assert html.count('role="menuitem"') == 5
+    assert html.count('role="menuitem"') == 4
     assert 'onclick="openTitleEditor(2)"' in html
     assert 'onclick="cancelTitleEdit(2)"' in html
     assert 'onsubmit="saveProjectTitle(event, 2)"' in html

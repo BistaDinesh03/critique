@@ -102,8 +102,8 @@ def test_cards_use_the_new_action_hierarchy(tmp_path):
     ) in html
     assert html.count('aria-label="Share: Weather App"') == 1
 
-    # With responses: View feedback primary, View project secondary, and the
-    # single Share entry point lives inside the menu.
+    # With responses: View feedback primary, View project secondary, and no
+    # Share at all -- sharing already lives in the feedback/results dashboard.
     assert (
         '<a href="/project/2/results" class="btn btn-primary view-feedback" '
         'aria-label="View feedback: Notes CLI">View feedback</a>'
@@ -112,15 +112,17 @@ def test_cards_use_the_new_action_hierarchy(tmp_path):
         '<a href="/project/2" class="btn btn-ghost view-project" '
         'aria-label="View project: Notes CLI">View project</a>'
     ) in html
-    assert html.count('aria-label="Share: Notes CLI"') == 1
-    assert 'class="btn btn-primary share-trigger"' in html
-    assert 'role="menuitem" id="share-toggle-2"' in html
+    assert 'aria-label="Share: Notes CLI"' not in html
+    assert 'share-toggle-2' not in html
 
-    # Edit title is reachable from every menu.
+    # Edit title is reachable from every menu; each menu holds exactly the two
+    # remaining actions, with no empty separator where Share used to be.
     assert 'onclick="openTitleEditor(1)"' in html
     assert 'onclick="openTitleEditor(2)"' in html
     assert html.count('aria-haspopup="menu"') == 2
     assert html.count('role="menu"') == 2
+    assert html.count('role="menuitem"') == 4
+    assert html.count('class="card-menu"') == 2
     assert 'aria-label="Actions for Notes CLI"' in html
 
 
@@ -189,8 +191,294 @@ def test_arrow_keys_move_between_menu_items(tmp_path):
         ],
     )
 
-    # Edit title is first, Share second.
-    assert result["focused"]["id"] == "share-toggle-2"
+    # Edit title is first, Delete second.
+    assert result["focused"]["id"] == "menu-delete-2"
+
+
+def test_one_click_opens_the_menu_even_when_the_icon_is_the_target(tmp_path):
+    """The ellipsis SVG is the click target; that click must not close the menu.
+
+    Regression: the outside-click handler compared ``event.target`` to the
+    button itself. A click on the SVG glyph did not match, so the same click
+    opened and immediately closed the menu until the user happened to hit the
+    button's padding.
+    """
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  var toggle = document.getElementById('menu-toggle-2');"
+                    "  var icon = toggle.querySelector('svg');"
+                    "  toggleCardMenu(toggle);"
+                    "  handleCardMenuDocumentClick({ target: icon });"
+                    "  return document.getElementById('card-menu-2')"
+                    "    .hasAttribute('hidden');"
+                    "})()"
+                ),
+                "as": "hidden",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('menu-toggle-2')"
+                    ".getAttribute('aria-expanded')"
+                ),
+                "as": "expanded",
+            },
+            {
+                "evaluate": (
+                    "closestClass(document.getElementById('menu-toggle-2'), "
+                    "'project-card').classList.contains('menu-open')"
+                ),
+                "as": "card_open",
+            },
+        ],
+    )
+
+    assert result["values"]["hidden"] is False
+    assert result["values"]["expanded"] == "true"
+    assert result["values"]["card_open"] is True
+
+
+def test_second_click_on_the_ellipsis_closes_the_menu(tmp_path):
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  var toggle = document.getElementById('menu-toggle-2');"
+                    "  var icon = toggle.querySelector('svg');"
+                    "  toggleCardMenu(toggle);"
+                    "  handleCardMenuDocumentClick({ target: icon });"
+                    "  toggleCardMenu(toggle);"
+                    "  handleCardMenuDocumentClick({ target: icon });"
+                    "  return document.getElementById('card-menu-2')"
+                    "    .hasAttribute('hidden');"
+                    "})()"
+                ),
+                "as": "hidden",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('menu-toggle-2')"
+                    ".getAttribute('aria-expanded')"
+                ),
+                "as": "expanded",
+            },
+        ],
+    )
+
+    assert result["values"]["hidden"] is True
+    assert result["values"]["expanded"] == "false"
+    assert result["focused"]["id"] == "menu-toggle-2"
+
+
+def test_clicks_inside_the_menu_stay_open_and_outside_clicks_close_it(tmp_path):
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  toggleCardMenu(document.getElementById('menu-toggle-2'));"
+                    "  handleCardMenuDocumentClick({"
+                    "    target: document.getElementById('menu-edit-2')"
+                    "  });"
+                    "  return document.getElementById('card-menu-2')"
+                    "    .hasAttribute('hidden');"
+                    "})()"
+                ),
+                "as": "inside_hidden",
+            },
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  handleCardMenuDocumentClick({"
+                    "    target: document.getElementById('content')"
+                    "  });"
+                    "  return document.getElementById('card-menu-2')"
+                    "    .hasAttribute('hidden');"
+                    "})()"
+                ),
+                "as": "outside_hidden",
+            },
+        ],
+    )
+
+    assert result["values"]["inside_hidden"] is False
+    assert result["values"]["outside_hidden"] is True
+
+
+def test_menu_actions_do_not_navigate_the_card(tmp_path):
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  toggleCardMenu(document.getElementById('menu-toggle-2'));"
+                    "  handleCardMenuDocumentClick({"
+                    "    target: document.getElementById('menu-edit-2')"
+                    "  });"
+                    "  openTitleEditor(2);"
+                    "  return window.location.pathname;"
+                    "})()"
+                ),
+                "as": "path",
+            },
+        ],
+    )
+
+    assert result["values"]["path"] == "/my-projects"
+
+    html = result["html"]
+    start = html.index('id="card-menu-2"')
+    end = html.index('id="title-editor-2"')
+    menu = html[start:end]
+    # The menu is built from buttons only: no link can navigate to the card.
+    assert "<a " not in menu
+    assert menu.count('type="button"') == 2
+
+
+def test_delete_menu_item_still_opens_the_confirmation_modal(tmp_path):
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  var seen = null;"
+                    "  CritiqueUI.showConfirmModal = function(options) {"
+                    "    seen = options;"
+                    "  };"
+                    "  deleteProject(2, {getAttribute: function() {"
+                    "    return 'Notes CLI';"
+                    "  }});"
+                    "  return JSON.stringify({"
+                    "    title: seen.title,"
+                    "    message: seen.message,"
+                    "    confirmText: seen.confirmText,"
+                    "    destructive: seen.destructive"
+                    "  });"
+                    "})()"
+                ),
+                "as": "modal",
+            },
+        ],
+    )
+
+    assert json.loads(result["values"]["modal"]) == {
+        "title": "Delete project?",
+        "message": (
+            'This will permanently delete "Notes CLI" and its feedback.'
+        ),
+        "confirmText": "Delete",
+        "destructive": True,
+    }
+
+
+def test_opening_one_menu_closes_the_other(tmp_path):
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  var first = document.getElementById('menu-toggle-1');"
+                    "  var second = document.getElementById('menu-toggle-2');"
+                    "  toggleCardMenu(first);"
+                    "  handleCardMenuDocumentClick({"
+                    "    target: first.querySelector('svg')"
+                    "  });"
+                    "  toggleCardMenu(second);"
+                    "  handleCardMenuDocumentClick({"
+                    "    target: second.querySelector('svg')"
+                    "  });"
+                    "  return JSON.stringify({"
+                    "    firstHidden: document.getElementById('card-menu-1')"
+                    "      .hasAttribute('hidden'),"
+                    "    secondHidden: document.getElementById('card-menu-2')"
+                    "      .hasAttribute('hidden'),"
+                    "    firstExpanded: first.getAttribute('aria-expanded'),"
+                    "    secondExpanded: second.getAttribute('aria-expanded')"
+                    "  });"
+                    "})()"
+                ),
+                "as": "state",
+            },
+        ],
+    )
+
+    state = json.loads(result["values"]["state"])
+    assert state == {
+        "firstHidden": True,
+        "secondHidden": False,
+        "firstExpanded": "false",
+        "secondExpanded": "true",
+    }
+
+
+def test_menu_only_contains_edit_and_delete_without_a_share_separator(tmp_path):
+    html = load_cards(tmp_path)["html"]
+    start = html.index('id="card-menu-2"')
+    end = html.index('id="title-editor-2"')
+    menu = html[start:end]
+
+    assert menu.count('role="menuitem"') == 2
+    assert '>Edit title</button>' in menu
+    assert '>Delete</button>' in menu
+    assert "Share" not in menu
+    assert "share-toggle-2" not in menu
+    # Delete is the only separated, danger-coloured action.
+    assert menu.count("card-menu-item-danger") == 1
+    assert 'id="menu-delete-2"' in menu
+
+
+def test_floating_menu_layout_never_changes_card_height(tmp_path):
+    source = (FRONTEND_DIR / "my_projects.html").read_text(encoding="utf-8")
+
+    # The trigger and menu share a positioned wrapper, and the menu is taken
+    # out of flow so it cannot grow the card or reflow the grid.
+    assert ".card-menu {" in source
+    assert "position: relative;" in source
+    assert ".card-menu-list {" in source
+    assert "position: absolute;" in source
+    assert "top: calc(100% + var(--space-2));" in source
+    assert "bottom: calc(100% + var(--space-2));" in source
+    assert "max-width: calc(100vw - 2rem);" in source
+    assert "z-index: 40;" in source
+
+    # The card may show the floating menu without clipping it, and is raised
+    # above its neighbours while open.
+    assert ".project-card.menu-open {" in source
+    assert "z-index: 10;" in source
+    assert "overflow: visible;" in source
+    assert "border-radius: 9px 9px 0 0;" in source
+    assert "setCardMenuOpen(toggle, true);" in source
+    assert "placeCardMenu(toggle, list);" in source
+    assert "card-menu-list-up" in source
+
+    # Wired exactly once, with containment rather than identity for the icon.
+    assert (
+        "document.addEventListener('click', handleCardMenuDocumentClick);"
+        in source
+    )
+    assert source.count(
+        "document.addEventListener('click', handleCardMenuDocumentClick);"
+    ) == 1
+    assert "toggle.contains && toggle.contains(target)" in source
+    assert "target === activeCardMenu.toggle" not in source
+
+
+def test_menu_styles_remain_touch_friendly_at_mobile_widths():
+    source = (FRONTEND_DIR / "my_projects.html").read_text(encoding="utf-8")
+
+    assert "@media (max-width: 480px)" in source
+    assert "min-height: 38px;" in source
+    assert "width: 38px;" in source
+    assert "min-width: 176px;" in source
 
 
 def test_editor_prefills_the_current_title_and_cancel_restores_it(tmp_path):
@@ -264,10 +552,17 @@ def test_save_updates_the_card_in_place_and_sends_only_the_title(tmp_path):
             },
             {
                 "evaluate": (
-                    "document.getElementById('share-toggle-2')"
+                    "document.getElementById('menu-edit-2')"
+                    ".getAttribute('aria-label')"
+                ),
+                "as": "edit_label",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('menu-delete-2')"
                     ".getAttribute('data-title')"
                 ),
-                "as": "share_title",
+                "as": "delete_title",
             },
         ],
         fetch={
@@ -285,7 +580,8 @@ def test_save_updates_the_card_in_place_and_sends_only_the_title(tmp_path):
     assert result["values"]["heading"] == "Better Notes"
     assert result["values"]["hidden"] is True
     assert result["values"]["menu_label"] == "More actions: Better Notes"
-    assert result["values"]["share_title"] == "Better Notes"
+    assert result["values"]["edit_label"] == "Edit title: Better Notes"
+    assert result["values"]["delete_title"] == "Better Notes"
     assert {"message": "Project title updated", "type": "success"} in result["toasts"]
 
     patch_requests = [r for r in result["requests"] if r["method"] == "PATCH"]
