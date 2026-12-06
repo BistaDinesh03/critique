@@ -75,4 +75,10 @@ def test_discover_card_image_alt_text(tmp_path):
     img_tag = next((attrs for tag, attrs in parser.tags if tag == "img" and any(k == "class" and "project-screenshot" in v for k, v in attrs)), None)
     assert img_tag is not None
     attrs_dict = dict(img_tag)
-    assert attrs_dict.get("alt") == "Screenshot of Akiya Scout"
+    assert attrs_dict.get("alt") == ""
+    screenshot_link = next(
+        attrs for tag, attrs in parser.tags
+        if tag == "a" and dict(attrs).get("href") == "/project/1"
+    )
+    assert dict(screenshot_link).get("tabindex") == "-1"
+    assert dict(screenshot_link).get("aria-hidden") == "true"

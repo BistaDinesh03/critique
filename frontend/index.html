@@ -328,6 +328,16 @@
             overflow-wrap: anywhere;
         }
 
+        .project-title a {
+            color: inherit;
+            text-decoration: none;
+        }
+
+        .project-title a:hover,
+        .project-title a:focus-visible {
+            text-decoration: underline;
+        }
+
         .project-description {
             font-size: var(--text-sm);
             color: var(--text-secondary);
@@ -1983,7 +1993,8 @@
                 let html = '';
                 data.items.forEach(function(project) {
                     const screenshot = project.image_url
-                        ? '<img class="project-screenshot" src="' + escapeHtml(project.image_url) + '" alt="Screenshot of ' + escapeHtml(project.title) + '" loading="lazy">'
+                        ? '<a href="/project/' + escapeHtml(project.id) + '" tabindex="-1" aria-hidden="true">' +
+                          '<img class="project-screenshot" src="' + escapeHtml(project.image_url) + '" alt="" loading="lazy"></a>'
                         : '';
                     const question = project.question_text || 'No question';
                     const description = project.description
@@ -1998,7 +2009,9 @@
                     html += screenshot;
                     html += '<div class="project-card-body">';
                     html += '<div class="eyebrow">Need feedback on</div>';
-                    html += '<h3 class="project-title">' + escapeHtml(project.title) + '</h3>';
+                    html += '<h3 class="project-title"><a href="/project/' +
+                        escapeHtml(project.id) + '">' + escapeHtml(project.title) +
+                        '</a></h3>';
                     html += description;
                     html += '<div class="project-question">Question: ' + escapeHtml(question) + '</div>';
                     html += '<div class="project-footer">';
