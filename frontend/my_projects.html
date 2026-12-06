@@ -69,9 +69,18 @@
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: 10px;
-            overflow: hidden;
+            /* The action menu floats outside the card, so the card must not
+               clip it. The image rounds its own top corners instead. */
+            overflow: visible;
             display: flex;
             flex-direction: column;
+        }
+
+        /* A card with an open menu sits above its neighbours so the floating
+           dropdown is never painted underneath the next row. */
+        .project-card.menu-open {
+            position: relative;
+            z-index: 10;
         }
 
         .project-card:hover {
@@ -85,6 +94,7 @@
             object-fit: cover;
             display: block;
             background: #f1f5f9;
+            border-radius: 9px 9px 0 0;
         }
 
         .project-info {
@@ -119,13 +129,13 @@
             font-weight: 600;
             padding: 2px 10px;
             border-radius: 999px;
-            background: #f1f5f9;
-            color: var(--text-secondary);
+            background: var(--surface);
+            color: var(--text-primary);
         }
 
         .response-pill.has-feedback {
-            background: #f0fdf4;
-            color: #166534;
+            background: var(--surface-muted);
+            color: var(--success);
         }
 
         .unread-pill {
@@ -191,7 +201,7 @@
         .btn-delete {
             background: none;
             border: none;
-            color: #dc2626;
+            color: var(--danger);
             font-size: var(--text-sm);
             cursor: pointer;
             padding: var(--space-2);
@@ -202,7 +212,175 @@
         }
 
         .btn-delete:hover {
-            background: #fef2f2;
+            background: var(--danger-bg);
+        }
+
+        /* Card action menu: a compact popover anchored to the ellipsis. It is
+           absolutely positioned so opening it never changes the card height or
+           pushes the grid around. */
+        .card-menu {
+            position: relative;
+            display: flex;
+            flex: none;
+        }
+
+        .card-menu-toggle {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 44px;
+            height: 44px;
+            padding: 0;
+            background: var(--surface);
+            color: var(--text-secondary);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            cursor: pointer;
+            flex: none;
+        }
+
+        .card-menu-toggle:hover {
+            background: var(--surface-muted);
+            color: var(--text-primary);
+        }
+
+        .card-menu-toggle[aria-expanded="true"] {
+            color: var(--accent);
+            border-color: var(--accent);
+        }
+
+        .card-menu-list {
+            position: absolute;
+            top: calc(100% + var(--space-2));
+            right: 0;
+            z-index: 40;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            box-sizing: border-box;
+            width: max-content;
+            min-width: 168px;
+            max-width: calc(100vw - 2rem);
+            padding: var(--space-2);
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            box-shadow: 0 8px 24px rgba(2, 6, 23, 0.14);
+        }
+
+        /* Cards near the bottom of the viewport open the menu upwards. The
+           page decides this from the measured trigger/menu boxes. */
+        .card-menu-list.card-menu-list-up {
+            top: auto;
+            bottom: calc(100% + var(--space-2));
+        }
+
+        .card-menu-list[hidden] {
+            display: none;
+        }
+
+        .card-menu-item {
+            display: flex;
+            align-items: center;
+            width: 100%;
+            min-height: 44px;
+            padding: var(--space-2) var(--space-3);
+            background: none;
+            border: none;
+            border-radius: 6px;
+            color: var(--text-primary);
+            font-size: var(--text-sm);
+            font-weight: 600;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .card-menu-item:hover {
+            background: var(--surface-muted);
+        }
+
+        .card-menu-item-danger {
+            margin-top: var(--space-1);
+            border-top: 1px solid var(--border-light);
+            border-radius: 0 0 6px 6px;
+            color: var(--danger);
+        }
+
+        .card-menu-item-danger:hover {
+            background: var(--danger-bg);
+        }
+
+        .card-menu-toggle:focus-visible,
+        .card-menu-item:focus-visible,
+        .title-editor input:focus-visible,
+        .title-editor .btn:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        .title-editor {
+            margin-top: var(--space-3);
+            padding-top: var(--space-3);
+            border-top: 1px solid var(--border-light);
+        }
+
+        .title-editor[hidden],
+        .title-editor-error[hidden] {
+            display: none;
+        }
+
+        .title-editor label {
+            display: block;
+            margin-bottom: var(--space-2);
+            color: var(--text-primary);
+            font-size: var(--text-sm);
+            font-weight: 600;
+        }
+
+        .title-editor input {
+            width: 100%;
+            box-sizing: border-box;
+            padding: var(--space-2) var(--space-3);
+            background: var(--surface);
+            color: var(--text-primary);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            font: inherit;
+            font-size: var(--text-sm);
+        }
+
+        .title-editor-error {
+            margin: var(--space-2) 0 0;
+            color: var(--danger);
+            font-size: var(--text-sm);
+        }
+
+        .title-editor-actions {
+            display: flex;
+            gap: var(--space-2);
+            margin-top: var(--space-3);
+        }
+
+        .title-editor-actions .btn {
+            min-height: 34px;
+            padding: var(--space-2) var(--space-4);
+            font-size: var(--text-sm);
+        }
+
+        @media (max-width: 480px) {
+            .card-menu-toggle {
+                width: 38px;
+                height: 38px;
+            }
+
+            .card-menu-list {
+                min-width: 176px;
+            }
+
+            .title-editor-actions .btn {
+                flex: 1;
+                justify-content: center;
+            }
         }
 
         .empty-container {
@@ -263,13 +441,14 @@
                 Please enable it and reload.
             </div>
         </noscript>
-        <div id="content">
+        <div id="content" aria-busy="true">
             <div class="projects-grid" id="skeleton-grid" aria-hidden="true">
                 <div class="skeleton-card"><div class="skeleton skeleton-img"></div><div class="skeleton-body"><div class="skeleton skeleton-line w-75"></div><div class="skeleton skeleton-line w-100"></div><div class="skeleton skeleton-line w-50"></div></div></div>
                 <div class="skeleton-card"><div class="skeleton skeleton-img"></div><div class="skeleton-body"><div class="skeleton skeleton-line w-75"></div><div class="skeleton skeleton-line w-100"></div><div class="skeleton skeleton-line w-50"></div></div></div>
                 <div class="skeleton-card"><div class="skeleton skeleton-img"></div><div class="skeleton-body"><div class="skeleton skeleton-line w-75"></div><div class="skeleton skeleton-line w-100"></div><div class="skeleton skeleton-line w-50"></div></div></div>
             </div>
         </div>
+        <p id="my-projects-status" class="sr-only" role="status" aria-live="polite"></p>
     </main>
 
     <script src="/static/ui.js"></script>
@@ -342,7 +521,17 @@
             }
         }
 
+        // Polite summary outside #content, same idea as Discover's list status:
+        // the skeleton and cards stay quiet, and only this short sentence is read.
+        function setProjectsStatus(busy, message) {
+            var content = document.getElementById('content');
+            var status = document.getElementById('my-projects-status');
+            if (content) content.setAttribute('aria-busy', busy ? 'true' : 'false');
+            if (status) status.textContent = message || '';
+        }
+
         async function loadProjects() {
+            setProjectsStatus(true, 'Loading projects...');
             var content = document.getElementById('content');
             // A re-render detaches any open share row along with its buttons.
             activeCardShare = null;
@@ -351,8 +540,10 @@
                 var response = await fetch('/api/projects/my/list');
                 if (!response.ok) {
                     if (response.status === 401) {
+                        setProjectsStatus(false, '');
                         showLoginRequired(content);
                     } else {
+                        setProjectsStatus(false, 'Could not load projects.');
                         content.innerHTML = '<div class="empty-container" role="alert"><h2>Could not load projects</h2><p>Something went wrong.</p><button onclick="loadProjects()" class="btn btn-secondary">Try again</button></div>';
                     }
                     return;
@@ -361,7 +552,11 @@
                 var projects = await response.json();
                 // Only signed-in makers see the notification disclosure.
                 showNotificationDisclosure();
+                if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                    window.CritiqueAnalytics.trackEvent('maker_my_projects_viewed', null);
+                }
                 if (projects.length === 0) {
+                    setProjectsStatus(false, 'No projects yet.');
                     content.innerHTML = '<div class="empty-container"><h2>No projects yet</h2><p>Share something you have built and ask one question you genuinely want answered.</p><a href="/#submit" class="btn btn-primary">Submit your first project</a></div>';
                     return;
                 }
@@ -394,30 +589,364 @@
                         html += '<div class="activity-state">' + escapeHtml(activity) + '</div>';
                     }
                     html += '<div class="card-actions">';
-                    // The project is the destination; feedback is the reward
-                    // once someone has answered. A project with no responses
-                    // does not offer a results page that would only be empty.
+                    // Feedback is the reward once someone has answered; a
+                    // project with no responses does not offer a results page
+                    // that would only be empty. Everything else that used to
+                    // crowd the row now lives behind the ellipsis menu.
                     if (count > 0) {
-                        html += '<a href="/project/' + p.id + '" class="btn btn-ghost" aria-label="View project: ' + escapeHtml(p.title) + '">View project</a>';
-                        html += '<a href="/project/' + p.id + '/results" class="btn btn-primary" aria-label="View feedback: ' + escapeHtml(p.title) + '">View feedback</a>';
+                        html += '<a href="/project/' + p.id + '" class="btn btn-ghost view-project" aria-label="View project: ' + escapeHtml(p.title) + '">View project</a>';
+                        html += '<a href="/project/' + p.id + '/results" class="btn btn-primary view-feedback" aria-label="View feedback: ' + escapeHtml(p.title) + '">View feedback</a>';
                     } else {
-                        html += '<a href="/project/' + p.id + '" class="btn btn-primary" aria-label="View project: ' + escapeHtml(p.title) + '">View project</a>';
+                        html += '<button type="button" id="share-toggle-' + p.id + '" onclick="toggleShare(this)" data-project="' + p.id + '" data-title="' + escapeHtml(p.title) + '" aria-expanded="false" aria-controls="share-row-' + p.id + '" class="btn btn-primary share-trigger" aria-label="Share: ' + escapeHtml(p.title) + '">Share</button>';
+                        html += '<a href="/project/' + p.id + '" class="btn btn-secondary view-project" aria-label="View project: ' + escapeHtml(p.title) + '">View project</a>';
                     }
-                    html += '<button type="button" id="share-toggle-' + p.id + '" onclick="toggleShare(this)" data-project="' + p.id + '" data-title="' + escapeHtml(p.title) + '" aria-expanded="false" aria-controls="share-row-' + p.id + '" class="btn btn-secondary" aria-label="Share: ' + escapeHtml(p.title) + '">Share</button>';
                     html += '<span class="spacer"></span>';
-                    html += '<button onclick="deleteProject(' + p.id + ', this)" data-title="' + escapeHtml(p.title) + '" aria-label="Delete ' + escapeHtml(p.title) + '" class="btn-delete">Delete</button>';
+                    html += '<div class="card-menu">';
+                    html += '<button type="button" id="menu-toggle-' + p.id + '" onclick="toggleCardMenu(this)" data-project="' + p.id + '" aria-haspopup="menu" aria-expanded="false" aria-controls="card-menu-' + p.id + '" aria-label="More actions: ' + escapeHtml(p.title) + '" class="card-menu-toggle">';
+                    html += '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
+                    html += '</button>';
+                    html += '<div class="card-menu-list" id="card-menu-' + p.id + '" role="menu" aria-label="Actions for ' + escapeHtml(p.title) + '" hidden>';
+                    html += '<button type="button" role="menuitem" id="menu-edit-' + p.id + '" class="card-menu-item menu-edit" onclick="openTitleEditor(' + p.id + ')" aria-label="Edit title: ' + escapeHtml(p.title) + '">Edit title</button>';
+                    html += '<button type="button" role="menuitem" id="menu-delete-' + p.id + '" class="card-menu-item card-menu-item-danger menu-delete" onclick="deleteProject(' + p.id + ', this)" data-title="' + escapeHtml(p.title) + '" aria-label="Delete ' + escapeHtml(p.title) + '">Delete</button>';
                     html += '</div>';
+                    html += '</div>';
+                    html += '</div>';
+
+                    html += '<form class="title-editor" id="title-editor-' + p.id + '" data-project="' + p.id + '" data-original-title="' + escapeHtml(p.title) + '" onsubmit="saveProjectTitle(event, ' + p.id + ')" hidden>';
+                    html += '<label for="title-input-' + p.id + '">Project title</label>';
+                    html += '<input type="text" id="title-input-' + p.id + '" name="title" value="' + escapeHtml(p.title) + '" maxlength="200" autocomplete="off" required>';
+                    html += '<p class="title-editor-error" id="title-error-' + p.id + '" role="alert" hidden></p>';
+                    html += '<div class="title-editor-actions">';
+                    html += '<button type="submit" class="btn btn-primary" id="title-save-' + p.id + '">Save</button>';
+                    html += '<button type="button" class="btn btn-secondary" onclick="cancelTitleEdit(' + p.id + ')">Cancel</button>';
+                    html += '</div>';
+                    html += '</form>';
                     html += '</div>';
                     html += '</div>';
                 });
                 html += '</div>';
                 content.innerHTML = html;
+                setProjectsStatus(false, 'Loaded ' + projects.length + ' project' + (projects.length === 1 ? '' : 's') + '.');
                 content.querySelectorAll('.project-image').forEach(function(img) {
                     img.addEventListener('error', function() { this.style.display = 'none'; });
                 });
             } catch (e) {
+                setProjectsStatus(false, 'Connection problem.');
                 content.innerHTML = '<div class="empty-container" role="alert"><h2>Connection problem</h2><p>Check your connection and try again.</p><button onclick="loadProjects()" class="btn btn-secondary">Try again</button></div>';
             }
+        }
+
+        // Walk the parent chain instead of using Element.closest(): the shared
+        // render harness does not implement closest(), and this works the same
+        // way in a browser.
+        function closestClass(node, className) {
+            while (node) {
+                if (node.classList && node.classList.contains(className)) return node;
+                node = node.parentNode;
+            }
+            return null;
+        }
+
+        function setElementHidden(el, hidden) {
+            if (!el) return;
+            if (hidden) el.setAttribute('hidden', '');
+            else el.removeAttribute('hidden');
+        }
+
+        function menuItems(list) {
+            return list ? list.querySelectorAll('[role="menuitem"]') : [];
+        }
+
+        // ---------------------------------------------------------------
+        // Card action menu
+        // ---------------------------------------------------------------
+        var activeCardMenu = null;
+
+        function closeCardMenu(state, focusToggle) {
+            if (!state) return;
+            setElementHidden(state.list, true);
+            if (state.list) state.list.classList.remove('card-menu-list-up');
+            if (state.toggle) {
+                state.toggle.setAttribute('aria-expanded', 'false');
+                setCardMenuOpen(state.toggle, false);
+            }
+            if (focusToggle && state.toggle && typeof state.toggle.focus === 'function') {
+                state.toggle.focus();
+            }
+            if (activeCardMenu === state) activeCardMenu = null;
+        }
+
+        function setCardMenuOpen(toggle, open) {
+            var card = closestClass(toggle, 'project-card');
+            if (!card) return;
+            if (open) card.classList.add('menu-open');
+            else card.classList.remove('menu-open');
+        }
+
+        // Keep the popover inside the viewport. When there is not enough room
+        // below the trigger, flip it above instead of letting the page clip it.
+        function placeCardMenu(toggle, list) {
+            if (!toggle || !list) return;
+            list.classList.remove('card-menu-list-up');
+            if (typeof toggle.getBoundingClientRect !== 'function') return;
+            if (typeof list.getBoundingClientRect !== 'function') return;
+
+            var viewportHeight = (typeof window !== 'undefined' && window.innerHeight) ||
+                (document.documentElement && document.documentElement.clientHeight) || 0;
+            if (!viewportHeight) return;
+
+            var triggerBox = toggle.getBoundingClientRect();
+            var menuBox = list.getBoundingClientRect();
+            if (!menuBox.height) return;
+
+            var gap = 8;
+            var wouldClipBelow = triggerBox.bottom + gap + menuBox.height > viewportHeight;
+            var fitsAbove = triggerBox.top - gap - menuBox.height >= 0;
+            if (wouldClipBelow && fitsAbove) {
+                list.classList.add('card-menu-list-up');
+            }
+        }
+
+        function toggleCardMenu(toggle) {
+            var listId = toggle ? toggle.getAttribute('aria-controls') : null;
+            var list = listId ? document.getElementById(listId) : null;
+            if (!toggle || !list) return;
+
+            if (activeCardMenu && activeCardMenu.toggle === toggle) {
+                closeCardMenu(activeCardMenu, true);
+                return;
+            }
+            if (activeCardMenu) closeCardMenu(activeCardMenu, false);
+            // Only one popover is open at a time.
+            if (activeCardShare) {
+                closeCardShare(activeCardShare);
+                activeCardShare = null;
+            }
+            if (activeTitleEditor !== null) cancelTitleEdit(activeTitleEditor, false);
+
+            setElementHidden(list, false);
+            toggle.setAttribute('aria-expanded', 'true');
+            setCardMenuOpen(toggle, true);
+            activeCardMenu = { toggle: toggle, list: list, index: 0 };
+            placeCardMenu(toggle, list);
+
+            var items = menuItems(list);
+            if (items.length) items[0].focus();
+        }
+
+        // Escape closes the menu and returns focus to its toggle; arrow keys
+        // move between the menu items.
+        document.addEventListener('keydown', function(e) {
+            if (!activeCardMenu) return;
+            if (e.key === 'Escape') {
+                if (e.preventDefault) e.preventDefault();
+                closeCardMenu(activeCardMenu, true);
+                return;
+            }
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') {
+                return;
+            }
+            var items = menuItems(activeCardMenu.list);
+            if (!items.length) return;
+            if (e.preventDefault) e.preventDefault();
+            var index = activeCardMenu.index || 0;
+            if (e.key === 'Home') index = 0;
+            else if (e.key === 'End') index = items.length - 1;
+            else if (e.key === 'ArrowDown') index = (index + 1) % items.length;
+            else index = (index - 1 + items.length) % items.length;
+            activeCardMenu.index = index;
+            items[index].focus();
+        });
+
+        // A click anywhere outside the open menu closes it. A click on any part
+        // of the trigger belongs to the trigger: the ellipsis icon is an SVG
+        // child, so comparing event.target to the button itself would close the
+        // menu during the very click that opened it.
+        function handleCardMenuDocumentClick(e) {
+            if (!activeCardMenu) return;
+            var target = e ? e.target : null;
+            if (!target) return;
+            var toggle = activeCardMenu.toggle;
+            if (toggle) {
+                if (target === toggle) return;
+                if (toggle.contains && toggle.contains(target)) return;
+            }
+            var list = activeCardMenu.list;
+            if (list && list.contains && list.contains(target)) return;
+            closeCardMenu(activeCardMenu, false);
+        }
+
+        document.addEventListener('click', handleCardMenuDocumentClick);
+
+        // ---------------------------------------------------------------
+        // Inline owner title editor
+        // ---------------------------------------------------------------
+        var activeTitleEditor = null;
+
+        function showTitleError(projectId, message) {
+            var error = document.getElementById('title-error-' + projectId);
+            if (!error) return;
+            error.textContent = message || '';
+            setElementHidden(error, !message);
+        }
+
+        function setTitleSaving(projectId, saving) {
+            var save = document.getElementById('title-save-' + projectId);
+            var editor = document.getElementById('title-editor-' + projectId);
+            if (save) {
+                save.disabled = saving;
+                save.textContent = saving ? 'Saving…' : 'Save';
+            }
+            if (editor) editor.setAttribute('aria-busy', saving ? 'true' : 'false');
+        }
+
+        function openTitleEditor(projectId) {
+            if (activeCardMenu) closeCardMenu(activeCardMenu, false);
+            var editor = document.getElementById('title-editor-' + projectId);
+            var input = document.getElementById('title-input-' + projectId);
+            if (!editor || !input) return;
+
+            if (activeTitleEditor !== null && activeTitleEditor !== projectId) {
+                cancelTitleEdit(activeTitleEditor, false);
+            }
+            // Always prefill with the current saved title, even after a
+            // cancelled or failed edit.
+            input.value = editor.getAttribute('data-original-title') || '';
+            showTitleError(projectId, '');
+            setTitleSaving(projectId, false);
+            setElementHidden(editor, false);
+            activeTitleEditor = projectId;
+            input.focus();
+            if (input.select) input.select();
+        }
+
+        function cancelTitleEdit(projectId, focusToggle) {
+            var editor = document.getElementById('title-editor-' + projectId);
+            if (!editor) return;
+            var input = document.getElementById('title-input-' + projectId);
+            if (input) input.value = editor.getAttribute('data-original-title') || '';
+            showTitleError(projectId, '');
+            setTitleSaving(projectId, false);
+            setElementHidden(editor, true);
+            if (activeTitleEditor === projectId) activeTitleEditor = null;
+            if (focusToggle !== false) {
+                var toggle = document.getElementById('menu-toggle-' + projectId);
+                if (toggle) toggle.focus();
+            }
+        }
+
+        function applyProjectTitle(projectId, title) {
+            var editor = document.getElementById('title-editor-' + projectId);
+            var card = editor ? closestClass(editor, 'project-card') : null;
+            if (editor) editor.setAttribute('data-original-title', title);
+            var input = document.getElementById('title-input-' + projectId);
+            if (input) input.value = title;
+            if (!card) return;
+
+            var heading = card.querySelector('.project-title');
+            if (heading) heading.textContent = title;
+
+            var image = card.querySelector('.project-image');
+            if (image) image.alt = 'Screenshot of ' + title;
+
+            // Keep every accessible name in step with the new title.
+            var viewProject = card.querySelector('.view-project');
+            if (viewProject) viewProject.setAttribute('aria-label', 'View project: ' + title);
+            var viewFeedback = card.querySelector('.view-feedback');
+            if (viewFeedback) viewFeedback.setAttribute('aria-label', 'View feedback: ' + title);
+
+            var shareTriggers = card.querySelectorAll('.share-trigger');
+            for (var i = 0; i < shareTriggers.length; i++) {
+                shareTriggers[i].setAttribute('data-title', title);
+                shareTriggers[i].setAttribute('aria-label', 'Share: ' + title);
+            }
+
+            var toggle = document.getElementById('menu-toggle-' + projectId);
+            if (toggle) toggle.setAttribute('aria-label', 'More actions: ' + title);
+            var list = document.getElementById('card-menu-' + projectId);
+            if (list) list.setAttribute('aria-label', 'Actions for ' + title);
+            var edit = card.querySelector('.menu-edit');
+            if (edit) edit.setAttribute('aria-label', 'Edit title: ' + title);
+            var remove = card.querySelector('.menu-delete');
+            if (remove) {
+                remove.setAttribute('data-title', title);
+                remove.setAttribute('aria-label', 'Delete ' + title);
+            }
+        }
+
+        function saveProjectTitle(event, projectId) {
+            if (event && event.preventDefault) event.preventDefault();
+            var editor = document.getElementById('title-editor-' + projectId);
+            var input = document.getElementById('title-input-' + projectId);
+            var save = document.getElementById('title-save-' + projectId);
+            if (!editor || !input) return Promise.resolve();
+            // Guard against a double submit while the first request is in
+            // flight; the button stays disabled until it settles.
+            if (save && save.disabled) return Promise.resolve();
+
+            var title = String(input.value || '').trim();
+            if (!title) {
+                showTitleError(projectId, 'Enter a project title.');
+                input.focus();
+                return Promise.resolve();
+            }
+            if (title.length > 200) {
+                showTitleError(projectId, 'Title must be 200 characters or fewer.');
+                input.focus();
+                return Promise.resolve();
+            }
+            var original = editor.getAttribute('data-original-title') || '';
+            if (title === original) {
+                cancelTitleEdit(projectId);
+                return Promise.resolve();
+            }
+
+            showTitleError(projectId, '');
+            setTitleSaving(projectId, true);
+
+            var headers = { 'Content-Type': 'application/json' };
+            var csrfToken = getCsrfToken();
+            if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+
+            return fetch('/api/projects/' + projectId, {
+                method: 'PATCH',
+                headers: headers,
+                body: JSON.stringify({ title: title })
+            }).then(function(response) {
+                if (response.ok) {
+                    return response.json().then(function(data) {
+                        var savedTitle = data && data.title ? data.title : title;
+                        applyProjectTitle(projectId, savedTitle);
+                        cancelTitleEdit(projectId);
+                        CritiqueUI.showToast('Project title updated', 'success');
+                    });
+                }
+                if (response.status === 401) {
+                    setTitleSaving(projectId, false);
+                    CritiqueUI.showToast('Session expired. Please sign in again.', 'error');
+                    var content = document.getElementById('content');
+                    if (content) showLoginRequired(content);
+                    return;
+                }
+                var message;
+                if (response.status === 403) {
+                    message = 'You can only edit your own projects.';
+                } else if (response.status === 404) {
+                    message = 'This project no longer exists.';
+                } else if (response.status === 400 || response.status === 422) {
+                    message = 'Enter a title between 1 and 200 characters.';
+                } else if (response.status === 429) {
+                    message = 'Too many title changes. Please wait a minute, then try again.';
+                } else {
+                    message = "Couldn't save the title. Try again.";
+                }
+                // The card title is untouched: only the inline error changes.
+                setTitleSaving(projectId, false);
+                showTitleError(projectId, message);
+            }).catch(function() {
+                setTitleSaving(projectId, false);
+                showTitleError(projectId, "Couldn't reach the server. Try again.");
+            });
         }
 
         // The share row always belongs to the card it was opened from: the
@@ -435,6 +964,7 @@
         }
 
         function toggleShare(btn) {
+            if (activeCardMenu) closeCardMenu(activeCardMenu, false);
             if (activeCardShare && activeCardShare.btn === btn) {
                 closeCardShare(activeCardShare);
                 activeCardShare = null;
@@ -447,8 +977,9 @@
 
             var projectId = btn.getAttribute('data-project');
             var title = btn.getAttribute('data-title') || '';
-            // .card-actions -> .project-info: the row opens under the actions.
-            var host = btn.parentNode && btn.parentNode.parentNode;
+            // The trigger lives in .card-actions or in the card menu; the share
+            // row always opens in the card's info column.
+            var host = closestClass(btn, 'project-info');
             if (!projectId || !host || typeof CritiqueShare === 'undefined') return;
 
             var row = CritiqueShare.renderCardShareRow(host, {
@@ -463,6 +994,7 @@
         }
 
         function deleteProject(projectId, btn) {
+            if (activeCardMenu) closeCardMenu(activeCardMenu, false);
             var projectTitle = (btn && btn.getAttribute('data-title')) || 'This project';
             CritiqueUI.showConfirmModal({
                 title: 'Delete project?',

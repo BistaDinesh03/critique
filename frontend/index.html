@@ -328,6 +328,16 @@
             overflow-wrap: anywhere;
         }
 
+        .project-title a {
+            color: inherit;
+            text-decoration: none;
+        }
+
+        .project-title a:hover,
+        .project-title a:focus-visible {
+            text-decoration: underline;
+        }
+
         .project-description {
             font-size: var(--text-sm);
             color: var(--text-secondary);
@@ -1084,6 +1094,9 @@
         .example-bad {
             color: var(--danger);
             font-weight: 600;
+            background-color: var(--surface);
+            padding: var(--space-1);
+            border-radius: var(--radius-md);
         }
 
         .question-examples {
@@ -1966,7 +1979,13 @@
                 const data = await response.json();
 
                 if (data.items.length === 0) {
-                    container.innerHTML = '<p style="color:var(--text-muted);grid-column:1/-1;text-align:center;">No projects waiting for feedback yet. Be the first to ask a question.</p>';
+                    const iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="empty-state-icon" aria-hidden="true" style="margin:0 auto var(--space-3);color:var(--text-muted);display:block;"><rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>';
+                    container.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">' +
+                        iconSvg +
+                        '<h3>No projects waiting for feedback yet</h3>' +
+                        '<p>Be the first to ask a question.</p>' +
+                        '<a href="#submit" class="btn btn-primary">Submit your project</a>' +
+                        '</div>';
                     status.textContent = 'No projects waiting for feedback yet.';
                     return;
                 }
@@ -1974,7 +1993,8 @@
                 let html = '';
                 data.items.forEach(function(project) {
                     const screenshot = project.image_url
-                        ? '<img class="project-screenshot" src="' + escapeHtml(project.image_url) + '" alt="Screenshot of ' + escapeHtml(project.title) + '" loading="lazy">'
+                        ? '<a href="/project/' + escapeHtml(project.id) + '" tabindex="-1" aria-hidden="true">' +
+                          '<img class="project-screenshot" src="' + escapeHtml(project.image_url) + '" alt="" loading="lazy"></a>'
                         : '';
                     const question = project.question_text || 'No question';
                     const description = project.description
@@ -1989,7 +2009,9 @@
                     html += screenshot;
                     html += '<div class="project-card-body">';
                     html += '<div class="eyebrow">Need feedback on</div>';
-                    html += '<h3 class="project-title">' + escapeHtml(project.title) + '</h3>';
+                    html += '<h3 class="project-title"><a href="/project/' +
+                        escapeHtml(project.id) + '">' + escapeHtml(project.title) +
+                        '</a></h3>';
                     html += description;
                     html += '<div class="project-question">Question: ' + escapeHtml(question) + '</div>';
                     html += '<div class="project-footer">';
@@ -2396,7 +2418,11 @@
             fullPreviewTrigger = trigger || previewCard || preview;
             fullPreview();
             openFullPreview.hidden = false;
-            closeFullPreview.focus();
+            if (typeof closeFullPreview.focus === 'function') {
+                closeFullPreview.focus({ preventScroll: true });
+            } else {
+                closeFullPreview.focus();
+            }
         }
 
         function closeFullPreviewDialog() {
@@ -2453,6 +2479,16 @@
             msg.className = 'alert';
             msg.textContent = '';
 
+            function safeTrack(name) {
+                try {
+                    if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                        window.CritiqueAnalytics.trackEvent(name, null);
+                    }
+                } catch (_) {}
+            }
+
+            safeTrack('project_create_attempt');
+
             const csrfToken = getCsrfToken();
             const payload = {
                 project_data: {
@@ -2479,7 +2515,7 @@
                 });
                 const data = await response.json();
                 if (response.ok) {
-                    window.CritiqueAnalytics.trackEvent('project_submit', null);
+                    safeTrack('project_submit');
                     CritiqueUI.showToast('Project submitted', 'success');
                     clearProjectDraft();
                     projectFormDirty = false;
@@ -2487,22 +2523,44 @@
                     syncProjectFormCharCounts();
                     showProjectLive(data);
                 } else if (response.status === 401) {
+                    safeTrack('project_create_unauthorized');
                     saveProjectDraft();
                     showProjectInlineLoginPrompt(msg);
                 } else if (response.status === 403) {
+                    safeTrack('project_create_forbidden');
                     // Refreshing fixes a stale CSRF/session pair but reloads
                     // the page, so keep the project first.
                     saveProjectDraft();
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
                     msg.textContent = 'Session expired. Your project is saved — refresh and try again.';
+                } else if (response.status === 422) {
+                    safeTrack('project_create_validation_failed');
+                    saveProjectDraft();
+                    msg.className = 'alert alert-error';
+                    msg.setAttribute('role', 'alert');
+                    msg.textContent = projectSubmitErrorMessage(response, data);
+                } else if (response.status === 429) {
+                    safeTrack('project_create_rate_limited');
+                    saveProjectDraft();
+                    msg.className = 'alert alert-error';
+                    msg.setAttribute('role', 'alert');
+                    msg.textContent = projectSubmitErrorMessage(response, data);
+                } else if (response.status >= 500) {
+                    safeTrack('project_create_server_error');
+                    saveProjectDraft();
+                    msg.className = 'alert alert-error';
+                    msg.setAttribute('role', 'alert');
+                    msg.textContent = projectSubmitErrorMessage(response, data);
                 } else {
+                    safeTrack('project_create_server_error');
                     saveProjectDraft();
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
                     msg.textContent = projectSubmitErrorMessage(response, data);
                 }
             } catch (error) {
+                safeTrack('project_create_network_error');
                 saveProjectDraft();
                 msg.className = 'alert alert-error';
                 msg.setAttribute('role', 'alert');
