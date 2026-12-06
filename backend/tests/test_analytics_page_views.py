@@ -1,6 +1,7 @@
 """Exercise page-view classification through the real analytics JavaScript."""
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -71,10 +72,13 @@ def test_page_view_request(location, event_name, project_id):
     request = result["requests"][0]
     url = urlsplit(request["url"])
     assert url.path == "/api/analytics/track"
+    query = parse_qs(url.query)
+    # Each event carries its own key, so a retried request is stored once (#272).
+    assert re.fullmatch(r"[0-9a-f]{32}", query.pop("event_key")[0])
     expected_query = {"event_name": [event_name]}
     if project_id is not None:
         expected_query["project_id"] = [str(project_id)]
-    assert parse_qs(url.query) == expected_query
+    assert query == expected_query
     options = request["options"]
     assert options["method"] == "POST"
     assert options["credentials"] == "same-origin"

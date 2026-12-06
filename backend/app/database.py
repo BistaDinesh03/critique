@@ -147,6 +147,15 @@ def _migrate_postgresql():
         if "discover_impressions" not in project_cols:
             conn.execute(text("ALTER TABLE projects ADD COLUMN discover_impressions INTEGER DEFAULT 0 NOT NULL"))
 
+    # Check analytics_events table
+    event_cols = {c["name"] for c in inspector.get_columns("analytics_events")}
+    with engine.begin() as conn:
+        if "event_key" not in event_cols:
+            conn.execute(text("ALTER TABLE analytics_events ADD COLUMN event_key VARCHAR(64)"))
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_analytics_events_event_key ON analytics_events (event_key)"
+            ))
+
 
 def _make_responses_user_id_nullable_sqlite():
     """Make responses.user_id nullable on SQLite.
@@ -335,6 +344,29 @@ def _migrate_sqlite():
         )
         raise RuntimeError(
             "Database migration failed on the projects table (SQLite)."
+        ) from exc
+
+    # --- analytics_events table --------------------------------------------
+    # A database older than the analytics table gets it from create_all.
+    if not inspector.has_table("analytics_events"):
+        return
+    try:
+        event_cols = {c["name"] for c in inspector.get_columns("analytics_events")}
+        with engine.begin() as conn:
+            if "event_key" not in event_cols:
+                conn.execute(text(
+                    "ALTER TABLE analytics_events ADD COLUMN event_key VARCHAR(64)"
+                ))
+                conn.execute(text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_analytics_events_event_key "
+                    "ON analytics_events (event_key)"
+                ))
+    except Exception as exc:
+        logging.getLogger(__name__).error(
+            "FAILED to migrate analytics_events table on SQLite: %s", exc
+        )
+        raise RuntimeError(
+            "Database migration failed on the analytics_events table (SQLite)."
         ) from exc
 
 

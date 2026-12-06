@@ -529,8 +529,9 @@ def test_analytics_rows_never_contain_email_token_or_private_feedback(data):
     )
     # track_event itself only accepts these four dimensions; assert the schema
     # has nowhere else for sensitive content to hide.
+    # event_key holds a SHA-256 digest of a random retry key, never caller text (#272).
     columns = {c.name for c in AnalyticsEvent.__table__.columns}
-    assert columns == {"id", "event_name", "visitor_id", "user_id", "project_id", "created_at"}
+    assert columns == {"id", "event_name", "visitor_id", "user_id", "project_id", "created_at", "event_key"}
     for event in _rows(db, AnalyticsEvent, project.id):
         blob = f"{event.event_name}|{event.visitor_id}"
         assert "sensitive-person@example.com" not in blob

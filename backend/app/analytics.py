@@ -1,11 +1,16 @@
+import hashlib
+import logging
 import re
 import secrets
 from datetime import datetime, timezone
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import AnalyticsEvent, Project
+
+logger = logging.getLogger(__name__)
 
 VISITOR_COOKIE_NAME = "critique_visitor"
 VISITOR_COOKIE_MAX_AGE = 60 * 60 * 24 * 365  # 1 year
@@ -45,12 +50,16 @@ def track_event(
     visitor_id: str,
     user_id: int = None,
     project_id: int = None,
+    event_key: str = None,
 ) -> bool:
     # Validate project_id refers to an existing project when provided.
     if project_id is not None:
         exists = db.query(Project.id).filter(Project.id == project_id).first()
         if exists is None:
             return False
+    # Only a digest of the client's key is stored, so the column cannot carry
+    # text the client chose.
+    key_digest = hashlib.sha256(event_key.encode()).hexdigest() if event_key else None
     try:
         event = AnalyticsEvent(
             event_name=event_name,
@@ -58,10 +67,20 @@ def track_event(
             user_id=user_id,
             project_id=project_id,
             created_at=datetime.now(timezone.utc),
+            event_key=key_digest,
         )
         db.add(event)
         db.commit()
         return True
-    except Exception:
+    except Exception as exc:
         db.rollback()
+        if isinstance(exc, IntegrityError) and key_digest is not None:
+            try:
+                if db.query(AnalyticsEvent.id).filter(AnalyticsEvent.event_key == key_digest).first():
+                    return True  # a retry of an event that was already stored
+            except Exception:
+                db.rollback()
+        # The exception's text can carry the row's values (visitor id, user id),
+        # so only its type is logged.
+        logger.warning("Analytics event was not stored (%s)", type(exc).__name__)
         return False
