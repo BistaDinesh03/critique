@@ -294,3 +294,51 @@ def test_discover_page_2_hide_answered_empty_keeps_caught_up_state(tmp_path):
     assert "You're all caught up" in html
     assert "Show answered projects" in html
     assert "That page doesn't exist" not in html
+
+
+def test_search_edits_replace_the_history_entry_and_navigation_pushes(tmp_path):
+    """Each debounced search update pushed a history entry, so Back replayed every
+    typed prefix (#959). Search edits now replace the current entry; page and
+    hide-answered changes still push, so Back steps through those."""
+    calls = [
+        {
+            "evaluate": (
+                "(function(){"
+                "  window.__history = [];"
+                "  function record(kind) {"
+                "    return function(state, title, url) {"
+                "      window.__history.push([kind, String(url)]);"
+                "      var q = String(url).indexOf('?');"
+                "      window.location.search = q === -1 ? '' : String(url).slice(q);"
+                "    };"
+                "  }"
+                "  history.pushState = record('push');"
+                "  history.replaceState = record('replace');"
+                "  isAuthenticated = true;"
+                "  return true;"
+                "})()"
+            ),
+            "as": "hooked",
+        },
+        {"evaluate": "setSearch('landing')", "as": "typed"},
+        {"evaluate": "setSearch('landing page')", "as": "typedMore"},
+        {"evaluate": "changePage(1)", "as": "nextPage"},
+        {"evaluate": "setHideAnswered(true)", "as": "filtered"},
+        {"evaluate": "setSearch('')", "as": "cleared"},
+        {"evaluate": "window.__history", "as": "history"},
+    ]
+    fetch_routes = {
+        "/api/projects/?": {
+            "status": 200,
+            "body": {"items": [], "total_pages": 3, "total": 27, "page": 1, "page_size": 9},
+        },
+    }
+    result = run_harness(tmp_path, "discover.html", calls, fetch=fetch_routes, read={"byId": "project-list"})
+
+    assert result["values"]["history"] == [
+        ["replace", "/discover?search=landing"],
+        ["replace", "/discover?search=landing+page"],
+        ["push", "/discover?search=landing+page&page=2"],
+        ["push", "/discover?search=landing+page&hide_answered=1"],
+        ["replace", "/discover?hide_answered=1"],
+    ]
