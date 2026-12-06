@@ -476,8 +476,8 @@ def test_menu_styles_remain_touch_friendly_at_mobile_widths():
     source = (FRONTEND_DIR / "my_projects.html").read_text(encoding="utf-8")
 
     assert "@media (max-width: 480px)" in source
-assert "min-height: 44px;" in source
-assert "width: 44px;" in source
+    assert "min-height: 44px;" in source
+    assert "width: 44px;" in source
     assert "min-width: 176px;" in source
 
 
