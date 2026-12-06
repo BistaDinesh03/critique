@@ -69,9 +69,18 @@
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: 10px;
-            overflow: hidden;
+            /* The action menu floats outside the card, so the card must not
+               clip it. The image rounds its own top corners instead. */
+            overflow: visible;
             display: flex;
             flex-direction: column;
+        }
+
+        /* A card with an open menu sits above its neighbours so the floating
+           dropdown is never painted underneath the next row. */
+        .project-card.menu-open {
+            position: relative;
+            z-index: 10;
         }
 
         .project-card:hover {
@@ -85,6 +94,7 @@
             object-fit: cover;
             display: block;
             background: #f1f5f9;
+            border-radius: 9px 9px 0 0;
         }
 
         .project-info {
@@ -205,15 +215,21 @@
             background: #fef2f2;
         }
 
-        /* The card menu expands inside the card. .project-card clips its
-           children (overflow: hidden), so an absolutely positioned dropdown
-           would be cut off; an inline panel never is. */
+        /* Card action menu: a compact popover anchored to the ellipsis. It is
+           absolutely positioned so opening it never changes the card height or
+           pushes the grid around. */
+        .card-menu {
+            position: relative;
+            display: flex;
+            flex: none;
+        }
+
         .card-menu-toggle {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 34px;
-            height: 34px;
+            width: 36px;
+            height: 36px;
             padding: 0;
             background: var(--surface);
             color: var(--text-secondary);
@@ -234,14 +250,29 @@
         }
 
         .card-menu-list {
+            position: absolute;
+            top: calc(100% + var(--space-2));
+            right: 0;
+            z-index: 40;
             display: flex;
             flex-direction: column;
             gap: 2px;
-            margin-top: var(--space-2);
+            box-sizing: border-box;
+            width: max-content;
+            min-width: 168px;
+            max-width: calc(100vw - 2rem);
             padding: var(--space-2);
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: 8px;
+            box-shadow: 0 8px 24px rgba(2, 6, 23, 0.14);
+        }
+
+        /* Cards near the bottom of the viewport open the menu upwards. The
+           page decides this from the measured trigger/menu boxes. */
+        .card-menu-list.card-menu-list-up {
+            top: auto;
+            bottom: calc(100% + var(--space-2));
         }
 
         .card-menu-list[hidden] {
@@ -249,7 +280,10 @@
         }
 
         .card-menu-item {
+            display: flex;
+            align-items: center;
             width: 100%;
+            min-height: 38px;
             padding: var(--space-2) var(--space-3);
             background: none;
             border: none;
@@ -266,8 +300,7 @@
         }
 
         .card-menu-item-danger {
-            margin-top: var(--space-2);
-            padding-top: var(--space-3);
+            margin-top: var(--space-1);
             border-top: 1px solid var(--border-light);
             border-radius: 0 0 6px 6px;
             color: var(--danger);
@@ -335,8 +368,13 @@
         }
 
         @media (max-width: 480px) {
+            .card-menu-toggle {
+                width: 38px;
+                height: 38px;
+            }
+
             .card-menu-list {
-                width: 100%;
+                min-width: 176px;
             }
 
             .title-editor-actions .btn {
@@ -563,17 +601,15 @@
                         html += '<a href="/project/' + p.id + '" class="btn btn-secondary view-project" aria-label="View project: ' + escapeHtml(p.title) + '">View project</a>';
                     }
                     html += '<span class="spacer"></span>';
+                    html += '<div class="card-menu">';
                     html += '<button type="button" id="menu-toggle-' + p.id + '" onclick="toggleCardMenu(this)" data-project="' + p.id + '" aria-haspopup="menu" aria-expanded="false" aria-controls="card-menu-' + p.id + '" aria-label="More actions: ' + escapeHtml(p.title) + '" class="card-menu-toggle">';
                     html += '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
                     html += '</button>';
-                    html += '</div>';
-
                     html += '<div class="card-menu-list" id="card-menu-' + p.id + '" role="menu" aria-label="Actions for ' + escapeHtml(p.title) + '" hidden>';
-                    html += '<button type="button" role="menuitem" class="card-menu-item menu-edit" onclick="openTitleEditor(' + p.id + ')" aria-label="Edit title: ' + escapeHtml(p.title) + '">Edit title</button>';
-                    if (count > 0) {
-                        html += '<button type="button" role="menuitem" id="share-toggle-' + p.id + '" onclick="toggleShare(this)" data-project="' + p.id + '" data-title="' + escapeHtml(p.title) + '" aria-expanded="false" aria-controls="share-row-' + p.id + '" class="card-menu-item share-trigger" aria-label="Share: ' + escapeHtml(p.title) + '">Share</button>';
-                    }
-                    html += '<button type="button" role="menuitem" class="card-menu-item card-menu-item-danger menu-delete" onclick="deleteProject(' + p.id + ', this)" data-title="' + escapeHtml(p.title) + '" aria-label="Delete ' + escapeHtml(p.title) + '">Delete</button>';
+                    html += '<button type="button" role="menuitem" id="menu-edit-' + p.id + '" class="card-menu-item menu-edit" onclick="openTitleEditor(' + p.id + ')" aria-label="Edit title: ' + escapeHtml(p.title) + '">Edit title</button>';
+                    html += '<button type="button" role="menuitem" id="menu-delete-' + p.id + '" class="card-menu-item card-menu-item-danger menu-delete" onclick="deleteProject(' + p.id + ', this)" data-title="' + escapeHtml(p.title) + '" aria-label="Delete ' + escapeHtml(p.title) + '">Delete</button>';
+                    html += '</div>';
+                    html += '</div>';
                     html += '</div>';
 
                     html += '<form class="title-editor" id="title-editor-' + p.id + '" data-project="' + p.id + '" data-original-title="' + escapeHtml(p.title) + '" onsubmit="saveProjectTitle(event, ' + p.id + ')" hidden>';
@@ -629,9 +665,46 @@
         function closeCardMenu(state, focusToggle) {
             if (!state) return;
             setElementHidden(state.list, true);
-            if (state.toggle) state.toggle.setAttribute('aria-expanded', 'false');
-            if (focusToggle && state.toggle) state.toggle.focus();
+            if (state.list) state.list.classList.remove('card-menu-list-up');
+            if (state.toggle) {
+                state.toggle.setAttribute('aria-expanded', 'false');
+                setCardMenuOpen(state.toggle, false);
+            }
+            if (focusToggle && state.toggle && typeof state.toggle.focus === 'function') {
+                state.toggle.focus();
+            }
             if (activeCardMenu === state) activeCardMenu = null;
+        }
+
+        function setCardMenuOpen(toggle, open) {
+            var card = closestClass(toggle, 'project-card');
+            if (!card) return;
+            if (open) card.classList.add('menu-open');
+            else card.classList.remove('menu-open');
+        }
+
+        // Keep the popover inside the viewport. When there is not enough room
+        // below the trigger, flip it above instead of letting the page clip it.
+        function placeCardMenu(toggle, list) {
+            if (!toggle || !list) return;
+            list.classList.remove('card-menu-list-up');
+            if (typeof toggle.getBoundingClientRect !== 'function') return;
+            if (typeof list.getBoundingClientRect !== 'function') return;
+
+            var viewportHeight = (typeof window !== 'undefined' && window.innerHeight) ||
+                (document.documentElement && document.documentElement.clientHeight) || 0;
+            if (!viewportHeight) return;
+
+            var triggerBox = toggle.getBoundingClientRect();
+            var menuBox = list.getBoundingClientRect();
+            if (!menuBox.height) return;
+
+            var gap = 8;
+            var wouldClipBelow = triggerBox.bottom + gap + menuBox.height > viewportHeight;
+            var fitsAbove = triggerBox.top - gap - menuBox.height >= 0;
+            if (wouldClipBelow && fitsAbove) {
+                list.classList.add('card-menu-list-up');
+            }
         }
 
         function toggleCardMenu(toggle) {
@@ -653,7 +726,9 @@
 
             setElementHidden(list, false);
             toggle.setAttribute('aria-expanded', 'true');
+            setCardMenuOpen(toggle, true);
             activeCardMenu = { toggle: toggle, list: list, index: 0 };
+            placeCardMenu(toggle, list);
 
             var items = menuItems(list);
             if (items.length) items[0].focus();
@@ -683,15 +758,25 @@
             items[index].focus();
         });
 
-        // A click anywhere outside the open menu closes it.
-        document.addEventListener('click', function(e) {
+        // A click anywhere outside the open menu closes it. A click on any part
+        // of the trigger belongs to the trigger: the ellipsis icon is an SVG
+        // child, so comparing event.target to the button itself would close the
+        // menu during the very click that opened it.
+        function handleCardMenuDocumentClick(e) {
             if (!activeCardMenu) return;
-            var target = e.target;
+            var target = e ? e.target : null;
             if (!target) return;
-            if (target === activeCardMenu.toggle) return;
-            if (activeCardMenu.list.contains && activeCardMenu.list.contains(target)) return;
+            var toggle = activeCardMenu.toggle;
+            if (toggle) {
+                if (target === toggle) return;
+                if (toggle.contains && toggle.contains(target)) return;
+            }
+            var list = activeCardMenu.list;
+            if (list && list.contains && list.contains(target)) return;
             closeCardMenu(activeCardMenu, false);
-        });
+        }
+
+        document.addEventListener('click', handleCardMenuDocumentClick);
 
         // ---------------------------------------------------------------
         // Inline owner title editor

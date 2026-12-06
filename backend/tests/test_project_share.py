@@ -5,8 +5,10 @@ project form shows a compact success state -- the confirmation, what
 happens next, the project's title, one primary action (View project) -- with
 the optional, user-initiated share options collapsed behind a single
 secondary action (Share project) until a person asks for them. The suggested
-post carries the maker's own question. My Projects gets an inline share row
-per card, driven by the same ``CritiqueShare`` module.
+post carries the maker's own question. On My Projects, cards without
+responses keep a primary Share action that opens an inline share row driven by
+the same ``CritiqueShare`` module; cards with responses share from their
+feedback dashboard instead.
 
 Sharing never posts anything by itself: the platform links only build that
 platform's own compose/share URL (fixed domains, correctly encoded), the
@@ -791,7 +793,7 @@ def test_card_share_row_offers_the_same_four_actions(tmp_path):
     assert "Threads" not in seen
 
 
-def test_view_feedback_and_delete_survive_next_to_share(tmp_path):
+def test_view_feedback_and_delete_survive_without_share_in_the_menu(tmp_path):
     result = run(
         tmp_path,
         "my_projects.html",
@@ -805,11 +807,31 @@ def test_view_feedback_and_delete_survive_next_to_share(tmp_path):
     assert 'aria-label="View feedback: Sentry bot"' in content
     assert '>View feedback</a>' in content
     assert "deleteProject(1, this)" in content
-    # ...and Share is wired to that card's own data, collapsed by default.
-    assert 'onclick="toggleShare(this)"' in content
-    assert 'data-project="1"' in content
-    assert 'data-title="Sentry bot"' in content
-    assert 'aria-expanded="false"' in content
+    # ...and Share is gone from My Projects because the feedback dashboard
+    # already owns sharing for a project that has responses.
+    assert 'onclick="toggleShare(this)"' not in content
+    assert 'aria-label="Share: Sentry bot"' not in content
+
+
+def test_cards_without_responses_keep_their_primary_share(tmp_path):
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [{"fn": "loadProjects", "args": []}, WAIT_FOR_RENDER],
+        fetch={MY_PROJECTS_URL: {"status": 200, "body": [MY_PROJECTS_LIST[1]]}},
+    )
+
+    content = result["ids"]["content"]
+    # No responses: Share stays the visible primary action, wired to its card.
+    assert (
+        '<button type="button" id="share-toggle-2" onclick="toggleShare(this)" '
+        'data-project="2" data-title="Log Lens" aria-expanded="false" '
+        'aria-controls="share-row-2" class="btn btn-primary share-trigger" '
+        'aria-label="Share: Log Lens">Share</button>'
+    ) in content
+    assert 'aria-label="View project: Log Lens"' in content
+    assert "deleteProject(2, this)" in content
+    assert 'href="/project/2/results"' not in content
 
 
 def test_my_projects_cards_link_to_their_own_public_pages(tmp_path):
@@ -1254,7 +1276,7 @@ def test_reopening_a_card_share_never_leaves_duplicate_controls(tmp_path):
             WAIT_FOR_RENDER,
             {
                 "evaluate": (
-                    "toggleShare(document.getElementById('share-toggle-1')); 'open'"
+                    "toggleShare(document.getElementById('share-toggle-2')); 'open'"
                 ),
                 "as": "open",
             },
@@ -1268,7 +1290,7 @@ def test_reopening_a_card_share_never_leaves_duplicate_controls(tmp_path):
             },
             {
                 "evaluate": (
-                    "toggleShare(document.getElementById('share-toggle-1')); 'close'"
+                    "toggleShare(document.getElementById('share-toggle-2')); 'close'"
                 ),
                 "as": "close",
             },
@@ -1282,7 +1304,7 @@ def test_reopening_a_card_share_never_leaves_duplicate_controls(tmp_path):
             },
             {
                 "evaluate": (
-                    "toggleShare(document.getElementById('share-toggle-1')); 'reopen'"
+                    "toggleShare(document.getElementById('share-toggle-2')); 'reopen'"
                 ),
                 "as": "reopen",
             },
@@ -1295,7 +1317,7 @@ def test_reopening_a_card_share_never_leaves_duplicate_controls(tmp_path):
                 "as": "reopened",
             },
         ],
-        fetch={MY_PROJECTS_URL: {"status": 200, "body": [MY_PROJECTS_LIST[0]]}},
+        fetch={MY_PROJECTS_URL: {"status": 200, "body": [MY_PROJECTS_LIST[1]]}},
     )
 
     assert result["values"]["opened"] == {"panels": 1, "native": 1, "actions": 4}
