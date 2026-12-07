@@ -157,3 +157,17 @@ def test_discover_markup_matches_print_selectors():
         "badge-success",
     ):
         assert token in html, f"{token} missing from discover.html"
+
+
+def test_project_results_hides_share_panel_in_print():
+    html = (FRONTEND_DIR / "project_results.html").read_text(encoding="utf-8")
+    start = html.find("@media print")
+    assert start != -1, "project_results.html has no @media print block"
+    i = html.find("{", start) + 1
+    depth = 1
+    while depth and i < len(html):
+        depth += {"{": 1, "}": -1}.get(html[i], 0)
+        i += 1
+    print_block = html[html.find("{", start) + 1 : i - 1]
+    assert ".results-share-panel" in print_block
+    assert "display: none !important" in print_block
