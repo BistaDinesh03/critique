@@ -196,6 +196,40 @@ def test_csrf_failure_is_still_a_submit_error(tmp_path):
     assert draft["would_use"] == "yes"
 
 
+def refresh_buttons(result):
+    """The Refresh and retry buttons the page built: real buttons, not links."""
+    return [
+        m
+        for m, html in zip(result["createdMeta"], result["created"])
+        if m["tag"] == "BUTTON" and "Refresh and retry" in html
+    ]
+
+
+def test_a_stale_session_offers_a_refresh_that_keeps_the_answers(tmp_path):
+    """The 403 copy told the visitor to refresh but offered no control to do it
+    (#295). The button saves the answers again, changed ones included, then
+    reloads; the form is not sent a second time."""
+    fetch = {
+        "/api/projects/1/responses": {"status": 403, "body": {"detail": "CSRF failed"}},
+        "/api/projects/1": {"status": 200, "body": PROJECT},
+    }
+    calls = submit([
+        {"evaluate": "location.reload = function () { window.__reloads = (window.__reloads || 0) + 1; }; true", "as": "stubbed"},
+        {"checkInput": {"name": "would_use", "value": "maybe"}},
+        {"clickCreatedContaining": "Refresh and retry"},
+        {"evaluate": "window.__reloads || 0", "as": "reloads"},
+    ])
+    result = run(tmp_path, "project_detail.html", calls, fetch=fetch, location="/project/1")
+
+    assert [b["type"] for b in refresh_buttons(result)] == ["button"]
+    assert result["values"]["reloads"] == 1
+    draft = json.loads(result["storage"]["session"]["critique_feedback_1"])
+    assert (draft["clarity"], draft["would_use"]) == ("very_clear", "maybe")
+    assert result["storage"]["session"]["critique_session_retry"] == "1"
+    sent = [r for r in result["requests"] if r["url"].endswith("/api/projects/1/responses") and r["method"] == "POST"]
+    assert len(sent) == 1
+
+
 def test_server_error_is_still_a_submit_error(tmp_path):
     """A 5xx is a real failure, but the visitor sees copy they can act on."""
     fetch = {

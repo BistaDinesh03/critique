@@ -405,6 +405,53 @@ def test_a_stale_session_project_submission_keeps_the_draft(tmp_path):
     assert "Session expired." in result["ids"]["message"]
 
 
+def test_a_stale_session_project_submission_offers_a_refresh(tmp_path):
+    """The homepage 403 also gets a Refresh and retry button that keeps the project (#295)."""
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            *FILL_PROJECT,
+            {"evaluate": "location.reload = function () { window.__reloads = (window.__reloads || 0) + 1; }; true", "as": "stubbed"},
+            {"evaluate": "document.getElementById('title').value = 'Akiya Scout 2'; true", "as": "edited"},
+            {"clickCreatedContaining": "Refresh and retry"},
+            {"evaluate": "window.__reloads || 0", "as": "reloads"},
+        ],
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: {"status": 403, "body": {"detail": "CSRF failed"}},
+        },
+    )
+
+    assert len(posts(result)) == 1, result["requests"]
+    assert result["values"]["reloads"] == 1
+    draft = json.loads(result["storage"]["session"]["critique_project_draft"])
+    assert draft["title"] == "Akiya Scout 2"
+    assert result["storage"]["session"]["critique_session_retry"] == "1"
+
+
+def test_a_second_stale_session_right_after_refreshing_gets_a_stable_message(tmp_path):
+    """A 403 again straight after Refresh and retry does not offer the same
+    reload in a loop: the visitor is told what to do instead (#295)."""
+    result = run(
+        tmp_path,
+        "index.html",
+        FILL_PROJECT,
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: {"status": 403, "body": {"detail": "CSRF failed"}},
+        },
+        session={"critique_session_retry": "1"},
+    )
+
+    message = result["ids"]["message"]
+    assert "still could not be confirmed" in message and "Sign out and back in" in message
+    assert not any("Refresh and retry" in html for html in result["created"])
+    assert "critique_session_retry" not in result["storage"]["session"]  # it lasts one load
+    draft = json.loads(result["storage"]["session"]["critique_project_draft"])
+    assert draft["title"] == "Akiya Scout"
+
+
 def test_a_failed_project_submission_shows_the_detail_not_raw_json(tmp_path):
     """The API's detail sentence is shown; the response body is never
     stringified into the visitor's error message (#225)."""
