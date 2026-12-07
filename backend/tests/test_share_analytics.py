@@ -177,6 +177,7 @@ def test_share_events_carry_no_personal_payload():
         "user_id",
         "project_id",
         "created_at",
+        "event_key",  # a SHA-256 digest of a random retry key, never caller text (#272)
     }
 
     # Extra query parameters (an email, a title, a post body) are ignored:

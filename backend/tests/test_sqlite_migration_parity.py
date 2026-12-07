@@ -212,3 +212,49 @@ def test_sqlite_fresh_database_has_nullable_user_id():
     cols = {c["name"]: c for c in inspector.get_columns("responses")}
     assert "user_id" in cols
     assert cols["user_id"].get("nullable", True) is True
+
+
+def test_sqlite_migration_adds_a_unique_event_key_to_analytics_events():
+    """A database whose analytics_events predates event_key gets the column and its
+    unique index, and keeps its rows; a retried key then cannot add a second row (#272)."""
+    from app.models import AnalyticsEvent
+
+    _drop_all()
+    init_db()
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE analytics_events"))
+        conn.execute(text(
+            "CREATE TABLE analytics_events ("
+            "id INTEGER PRIMARY KEY, event_name VARCHAR(50) NOT NULL, "
+            "visitor_id VARCHAR(64) NOT NULL, user_id INTEGER, project_id INTEGER, "
+            "created_at DATETIME NOT NULL)"
+        ))
+        conn.execute(text(
+            "INSERT INTO analytics_events (event_name, visitor_id, created_at) "
+            "VALUES ('page_view', 'v', '2026-12-01 00:00:00')"
+        ))
+
+    _migrate_sqlite()
+
+    inspector = inspect(engine)
+    assert "event_key" in {c["name"] for c in inspector.get_columns("analytics_events")}
+    indexes = {i["name"]: i for i in inspector.get_indexes("analytics_events")}
+    assert indexes["ix_analytics_events_event_key"]["unique"]
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM analytics_events")).scalar() == 1
+
+    db = SessionLocal()
+    try:
+        db.add(AnalyticsEvent(event_name="page_view", visitor_id="v", event_key="k1234567"))
+        db.commit()
+        db.add(AnalyticsEvent(event_name="page_view", visitor_id="v", event_key="k1234567"))
+        try:
+            db.commit()
+            assert False, "a duplicate event_key should have raised"
+        except Exception:
+            db.rollback()
+    finally:
+        db.close()
+
+    _drop_all()
+    init_db()
