@@ -48,12 +48,9 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
-<<<<<<< HEAD
+# Screenshots left behind by a failing visual comparison (CI uploads them as artifacts)
+backend/tests/visual_baselines/*_actual.png
+
 # Python virtual environments
 .venv/
 **/.venv/
-=======
-
-# Local Python virtual environment
-.venv/
->>>>>>> upstream/main
