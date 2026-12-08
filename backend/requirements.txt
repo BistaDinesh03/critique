@@ -1,7 +1,7 @@
 # Runtime dependencies installed by Render and by the production-deps CI job.
 # Test-only packages (pytest, pytest-cov, playwright, Pillow) belong in
 # requirements-test.txt so they are not installed in production.
-fastapi==0.165.0
+fastapi==0.165.1
 uvicorn[standard]==0.55.0
 httpx==0.29.0
 python-dotenv==1.2.4
