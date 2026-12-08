@@ -8,4 +8,4 @@ python-dotenv==1.2.4
 sqlalchemy==2.1.9
 itsdangerous==2.2.0
 psycopg[binary]==3.3.9
-resend==2.56.2
+resend==2.56.3
