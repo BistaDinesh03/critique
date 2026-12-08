@@ -1561,9 +1561,7 @@
                     // reloads the page. Keep the answers first, or the retry
                     // starts from an empty form.
                     saveFeedbackDraft();
-                    msg.className = 'alert alert-error';
-                    msg.setAttribute('role', 'alert');
-                    msg.textContent = 'Session expired. Your answers are saved — refresh and try again.';
+                    CritiqueUI.showSessionExpired(msg, 'Your answers are saved.', saveFeedbackDraft);
                 } else {
                     if (response.status === 422) {
                         window.CritiqueAnalytics.trackEvent('feedback_submit_validation_failed', projectId);

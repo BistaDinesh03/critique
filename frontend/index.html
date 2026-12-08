@@ -2531,9 +2531,7 @@
                     // Refreshing fixes a stale CSRF/session pair but reloads
                     // the page, so keep the project first.
                     saveProjectDraft();
-                    msg.className = 'alert alert-error';
-                    msg.setAttribute('role', 'alert');
-                    msg.textContent = 'Session expired. Your project is saved — refresh and try again.';
+                    CritiqueUI.showSessionExpired(msg, 'Your project is saved.', saveProjectDraft);
                 } else if (response.status === 422) {
                     safeTrack('project_create_validation_failed');
                     saveProjectDraft();

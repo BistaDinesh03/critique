@@ -102,6 +102,41 @@ var CritiqueUI = (function() {
         startTimer();
     }
 
+    // ============ SESSION EXPIRED (403 on a form post) ============
+    // A stale CSRF/session pair is fixed by reloading the page, and the pages
+    // restore a saved draft on load. The flag lives for exactly one load, so a
+    // second 403 straight after a "Refresh and retry" gets a stable message
+    // instead of offering the same reload again.
+    var SESSION_RETRY_KEY = 'critique_session_retry';
+    var reloadedForSession = false;
+    try {
+        reloadedForSession = sessionStorage.getItem(SESSION_RETRY_KEY) === '1';
+        sessionStorage.removeItem(SESSION_RETRY_KEY);
+    } catch (e) {}
+
+    // `saved` says what is kept ("Your answers are saved."); `saveDraft` keeps
+    // it again on click, so answers changed after the error survive the reload.
+    function showSessionExpired(msg, saved, saveDraft) {
+        msg.className = 'alert alert-error';
+        msg.setAttribute('role', 'alert');
+        if (reloadedForSession) {
+            msg.textContent = 'Your session still could not be confirmed. ' + saved +
+                ' Sign out and back in, then try again.';
+            return;
+        }
+        msg.textContent = 'Session expired. ' + saved + ' ';
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-secondary btn-sm';
+        btn.textContent = 'Refresh and retry';
+        btn.addEventListener('click', function() {
+            if (saveDraft) saveDraft();
+            try { sessionStorage.setItem(SESSION_RETRY_KEY, '1'); } catch (e) {}
+            window.location.reload();
+        });
+        msg.appendChild(btn);
+    }
+
     // ============ MODAL SYSTEM ============
     var confirmModalSequence = 0;
 
@@ -1041,6 +1076,7 @@ var CritiqueUI = (function() {
         scrollBehavior: scrollBehavior,
         showToast: showToast,
         showConfirmModal: showConfirmModal,
+        showSessionExpired: showSessionExpired,
         renderAuthChoice: renderAuthChoice,
         renderEmailForm: renderEmailForm,
         initNavLogin: initNavLogin,
