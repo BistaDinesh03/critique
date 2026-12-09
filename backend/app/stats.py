@@ -1,14 +1,18 @@
-﻿from typing import Dict, List
+from typing import Dict
+
+
+def _get_value(response, key):
+    """Read a response field from either a dictionary or an object."""
+    if isinstance(response, dict):
+        return response.get(key)
+    return getattr(response, key, None)
 
 
 def calculate_stats(responses: list) -> Dict:
-    """Calculate aggregated statistics from responses.
+    """Calculate aggregated statistics from dictionary or object responses.
 
-    Args:
-        responses: List of Response objects with clarity and would_use fields.
-
-    Returns:
-        Dict with total count, clarity percentages, and would_use percentages.
+    Missing or unexpected values are ignored, while the total denominator
+    remains the number of supplied responses to preserve existing behavior.
     """
     total = len(responses)
 
@@ -27,20 +31,18 @@ def calculate_stats(responses: list) -> Dict:
             },
         }
 
-    # Count clarity values
     clarity_counts = {"very_clear": 0, "mostly_clear": 0, "confusing": 0}
     would_use_counts = {"yes": 0, "maybe": 0, "no": 0}
 
     for response in responses:
-        clarity = response.clarity
-        would_use = response.would_use
+        clarity = _get_value(response, "clarity")
+        would_use = _get_value(response, "would_use")
 
         if clarity in clarity_counts:
             clarity_counts[clarity] += 1
         if would_use in would_use_counts:
             would_use_counts[would_use] += 1
 
-    # Calculate percentages (rounded to 1 decimal place)
     clarity_pcts = {
         key: round((count / total) * 100, 1)
         for key, count in clarity_counts.items()
