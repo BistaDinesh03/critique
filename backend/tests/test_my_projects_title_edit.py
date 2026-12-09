@@ -115,13 +115,16 @@ def test_cards_use_the_new_action_hierarchy(tmp_path):
     assert 'aria-label="Share: Notes CLI"' not in html
     assert 'share-toggle-2' not in html
 
-    # Edit title is reachable from every menu; each menu holds exactly the two
-    # remaining actions, with no empty separator where Share used to be.
+    # Edit title and Edit description are reachable from every menu; each menu
+    # holds exactly the three remaining actions, with no empty separator where
+    # Share used to be.
     assert 'onclick="openTitleEditor(1)"' in html
     assert 'onclick="openTitleEditor(2)"' in html
+    assert 'onclick="openDescriptionEditor(1)"' in html
+    assert 'onclick="openDescriptionEditor(2)"' in html
     assert html.count('aria-haspopup="menu"') == 2
     assert html.count('role="menu"') == 2
-    assert html.count('role="menuitem"') == 4
+    assert html.count('role="menuitem"') == 6
     assert html.count('class="card-menu"') == 2
     assert 'aria-label="Actions for Notes CLI"' in html
 
@@ -191,8 +194,8 @@ def test_arrow_keys_move_between_menu_items(tmp_path):
         ],
     )
 
-    # Edit title is first, Delete second.
-    assert result["focused"]["id"] == "menu-delete-2"
+    # Edit title is first, Edit description second, Delete third.
+    assert result["focused"]["id"] == "menu-edit-description-2"
 
 
 def test_one_click_opens_the_menu_even_when_the_icon_is_the_target(tmp_path):
@@ -339,7 +342,7 @@ def test_menu_actions_do_not_navigate_the_card(tmp_path):
     menu = html[start:end]
     # The menu is built from buttons only: no link can navigate to the card.
     assert "<a " not in menu
-    assert menu.count('type="button"') == 2
+    assert menu.count('type="button"') == 3
 
 
 def test_delete_menu_item_still_opens_the_confirmation_modal(tmp_path):
@@ -420,14 +423,15 @@ def test_opening_one_menu_closes_the_other(tmp_path):
     }
 
 
-def test_menu_only_contains_edit_and_delete_without_a_share_separator(tmp_path):
+def test_menu_contains_edit_title_edit_description_and_delete(tmp_path):
     html = load_cards(tmp_path)["html"]
     start = html.index('id="card-menu-2"')
     end = html.index('id="title-editor-2"')
     menu = html[start:end]
 
-    assert menu.count('role="menuitem"') == 2
+    assert menu.count('role="menuitem"') == 3
     assert '>Edit title</button>' in menu
+    assert '>Edit description</button>' in menu
     assert '>Delete</button>' in menu
     assert "Share" not in menu
     assert "share-toggle-2" not in menu
@@ -559,6 +563,13 @@ def test_save_updates_the_card_in_place_and_sends_only_the_title(tmp_path):
             },
             {
                 "evaluate": (
+                    "document.getElementById('menu-edit-description-2')"
+                    ".getAttribute('aria-label')"
+                ),
+                "as": "edit_desc_label",
+            },
+            {
+                "evaluate": (
                     "document.getElementById('menu-delete-2')"
                     ".getAttribute('data-title')"
                 ),
@@ -581,6 +592,7 @@ def test_save_updates_the_card_in_place_and_sends_only_the_title(tmp_path):
     assert result["values"]["hidden"] is True
     assert result["values"]["menu_label"] == "More actions: Better Notes"
     assert result["values"]["edit_label"] == "Edit title: Better Notes"
+    assert result["values"]["edit_desc_label"] == "Edit description: Better Notes"
     assert result["values"]["delete_title"] == "Better Notes"
     assert {"message": "Project title updated", "type": "success"} in result["toasts"]
 
@@ -764,3 +776,275 @@ def test_menu_and_editor_have_focus_and_mobile_styles():
     # A real ellipsis icon, not a text replacement.
     assert 'viewBox="0 0 24 24" fill="currentColor"' in source
     assert 'aria-haspopup="menu"' in source
+
+
+# ---------------------------------------------------------------
+# Description editor
+# ---------------------------------------------------------------
+
+def test_description_editor_prefills_the_current_description_and_cancel_restores_it(tmp_path):
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "openDescriptionEditor(2);"
+                    "document.getElementById('description-input-2').value"
+                ),
+                "as": "prefill",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('description-input-2').value = 'Draft';"
+                    "cancelDescriptionEdit(2);"
+                    "document.getElementById('description-input-2').value"
+                ),
+                "as": "after_cancel",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('description-editor-2')"
+                    ".hasAttribute('hidden')"
+                ),
+                "as": "hidden",
+            },
+        ],
+    )
+
+    assert result["values"]["prefill"] == "Plain-text notes"
+    assert result["values"]["after_cancel"] == "Plain-text notes"
+    assert result["values"]["hidden"] is True
+    assert result["focused"]["id"] == "menu-toggle-2"
+
+
+def test_save_updates_the_card_description_and_sends_only_the_description(tmp_path):
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  openDescriptionEditor(2);"
+                    "  document.getElementById('description-input-2').value ="
+                    " '  Better description  ';"
+                    "  return saveProjectDescription({preventDefault: function() {}}, 2);"
+                    "})()"
+                ),
+                "as": "saved",
+            },
+            {
+                "evaluate": (
+                    "document.querySelectorAll('.project-desc')[1].textContent"
+                ),
+                "as": "card_desc",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('description-editor-2')"
+                    ".hasAttribute('hidden')"
+                ),
+                "as": "hidden",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('description-editor-2')"
+                    ".getAttribute('data-original-description')"
+                ),
+                "as": "original",
+            },
+        ],
+        fetch={
+            MY_PROJECTS_ENDPOINT: {
+                "status": 200,
+                "body": [WITHOUT_RESPONSES, WITH_RESPONSES],
+            },
+            "/api/projects/2": {
+                "status": 200,
+                "body": {
+                    "id": 2,
+                    "title": "Notes CLI",
+                    "description": "Better description",
+                },
+            },
+        },
+    )
+
+    assert result["values"]["card_desc"] == "Better description"
+    assert result["values"]["hidden"] is True
+    assert result["values"]["original"] == "Better description"
+    assert {"message": "Project description updated", "type": "success"} in result["toasts"]
+
+    patch_requests = [r for r in result["requests"] if r["method"] == "PATCH"]
+    assert len(patch_requests) == 1
+    assert patch_requests[0]["url"] == "/api/projects/2"
+    assert json.loads(patch_requests[0]["body"]) == {
+        "description": "Better description"
+    }
+
+
+def test_clearing_the_description_removes_it_from_the_card(tmp_path):
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  openDescriptionEditor(2);"
+                    "  document.getElementById('description-input-2').value = '   ';"
+                    "  return saveProjectDescription({preventDefault: function() {}}, 2);"
+                    "})()"
+                )
+            },
+            {
+                "evaluate": "document.querySelectorAll('.project-desc').length",
+                "as": "count",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('description-input-2').value"
+                ),
+                "as": "input",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('description-editor-2')"
+                    ".getAttribute('data-original-description')"
+                ),
+                "as": "original",
+            },
+        ],
+        fetch={
+            MY_PROJECTS_ENDPOINT: {
+                "status": 200,
+                "body": [WITHOUT_RESPONSES, WITH_RESPONSES],
+            },
+            "/api/projects/2": {
+                "status": 200,
+                "body": {"id": 2, "title": "Notes CLI", "description": None},
+            },
+        },
+    )
+
+    # Only the second card's description is gone; the first card keeps its own.
+    assert result["values"]["count"] == 1
+    assert result["values"]["input"] == ""
+    assert result["values"]["original"] == ""
+
+    patch_requests = [r for r in result["requests"] if r["method"] == "PATCH"]
+    assert len(patch_requests) == 1
+    assert json.loads(patch_requests[0]["body"]) == {"description": ""}
+
+
+def test_description_over_the_server_limit_is_blocked_client_side(tmp_path):
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  openDescriptionEditor(2);"
+                    "  document.getElementById('description-input-2').value ="
+                    " 'x'.repeat(5001);"
+                    "  return saveProjectDescription({preventDefault: function() {}}, 2);"
+                    "})()"
+                )
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('description-error-2').textContent"
+                ),
+                "as": "error",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('description-editor-2')"
+                    ".hasAttribute('hidden')"
+                ),
+                "as": "hidden",
+            },
+        ],
+    )
+
+    assert result["values"]["error"] == "Description must be 5000 characters or fewer."
+    assert result["values"]["hidden"] is False
+    assert [r for r in result["requests"] if r["method"] == "PATCH"] == []
+
+
+def test_description_server_error_keeps_the_saved_value_and_shows_the_editor(tmp_path):
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  openDescriptionEditor(2);"
+                    "  document.getElementById('description-input-2').value = 'Nope';"
+                    "  return saveProjectDescription({preventDefault: function() {}}, 2);"
+                    "})()"
+                )
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('description-editor-2')"
+                    ".getAttribute('data-original-description')"
+                ),
+                "as": "original",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('description-editor-2')"
+                    ".hasAttribute('hidden')"
+                ),
+                "as": "hidden",
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('description-error-2').textContent"
+                ),
+                "as": "error",
+            },
+        ],
+        fetch={
+            MY_PROJECTS_ENDPOINT: {
+                "status": 200,
+                "body": [WITHOUT_RESPONSES, WITH_RESPONSES],
+            },
+            "/api/projects/2": {"status": 500, "body": {"detail": "boom"}},
+        },
+    )
+
+    assert result["values"]["original"] == "Plain-text notes"
+    assert result["values"]["hidden"] is False
+    assert result["values"]["error"] == "Couldn't save the description. Try again."
+
+
+def test_opening_one_inline_editor_closes_the_other(tmp_path):
+    result = load_cards(
+        tmp_path,
+        [
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  openTitleEditor(2);"
+                    "  openDescriptionEditor(2);"
+                    "  return document.getElementById('title-editor-2')"
+                    "    .hasAttribute('hidden');"
+                    "})()"
+                ),
+                "as": "title_hidden",
+            },
+            {
+                "evaluate": (
+                    "(function() {"
+                    "  openTitleEditor(2);"
+                    "  return document.getElementById('description-editor-2')"
+                    "    .hasAttribute('hidden');"
+                    "})()"
+                ),
+                "as": "description_hidden",
+            },
+        ],
+    )
+
+    assert result["values"]["title_hidden"] is True
+    assert result["values"]["description_hidden"] is True
