@@ -5,7 +5,7 @@ is a starting point, not a reservation. Issue state changes quickly, so confirm
 that an issue is open, unassigned, unclaimed in comments, and not attached to an
 open pull request before you start.
 
-**Last checked against the live tracker:** 2026-11-28.
+**Last checked against the live tracker:** 2026-12-11.
 
 - General guidelines: [CONTRIBUTING.md](../CONTRIBUTING.md)
 - Step-by-step walkthrough: [first-contribution.md](first-contribution.md)
@@ -18,14 +18,14 @@ unassigned, and unclaimed when checked. Verify the live state before claiming.
 
 | Issue | What you'll work on | Area |
 |-------|---------------------|------|
-| [#901](https://github.com/BistaDinesh03/critique/issues/901) | Make the feedback progress count only required questions | Frontend, feedback |
-| [#903](https://github.com/BistaDinesh03/critique/issues/903) | Explain who sees written feedback in the form | Frontend, accessibility |
-| [#869](https://github.com/BistaDinesh03/critique/issues/869) | Document `hide_answered` and `has_responded` in the API reference | Documentation |
-| [#870](https://github.com/BistaDinesh03/critique/issues/870) | Give the generated badge SVG an accessible name | Accessibility, tests |
-| [#871](https://github.com/BistaDinesh03/critique/issues/871) | Fix Discover project card heading hierarchy | Accessibility, frontend |
-| [#875](https://github.com/BistaDinesh03/critique/issues/875) | Announce My Projects loading and error states | Accessibility, frontend |
-| [#876](https://github.com/BistaDinesh03/critique/issues/876) | Add a copy-results-link action to the results page | Frontend |
+| [#997](https://github.com/BistaDinesh03/critique/issues/997) | Document the project title-update endpoint in the API reference | Documentation |
 | [#877](https://github.com/BistaDinesh03/critique/issues/877) | Explain the active `hide_answered` filter in the empty state | Frontend |
+| [#907](https://github.com/BistaDinesh03/critique/issues/907) | Use PowerShell-correct virtualenv activation commands in the setup docs | Documentation |
+| [#872](https://github.com/BistaDinesh03/critique/issues/872) | Extend the back-to-top control to My Projects and Project Detail | Frontend |
+| [#861](https://github.com/BistaDinesh03/critique/issues/861) | Add `srcset` and `sizes` to project card images | Frontend, performance |
+| [#858](https://github.com/BistaDinesh03/critique/issues/858) | Add a "skip to content" focusable link | Accessibility |
+| [#859](https://github.com/BistaDinesh03/critique/issues/859) | Add client-side form submission validation feedback | Frontend |
+| [#836](https://github.com/BistaDinesh03/critique/issues/836) | Add a public Privacy & Data page | Documentation, security |
 
 ## More open work
 
@@ -34,7 +34,6 @@ touch more of the codebase. They are not first-task material.
 
 | Issue | What you'll work on | Area |
 |-------|---------------------|------|
-| [#18](https://github.com/BistaDinesh03/critique/issues/18) | Add a question issue template that points to Discussions | GitHub templates |
 | [#71](https://github.com/BistaDinesh03/critique/issues/71) | Make feedback counters consistent after project deletion | Backend |
 | [#83](https://github.com/BistaDinesh03/critique/issues/83) | Use one shared client-IP helper | Backend |
 | [#84](https://github.com/BistaDinesh03/critique/issues/84) | Purge expired email login tokens | Backend |
@@ -48,7 +47,7 @@ touch more of the codebase. They are not first-task material.
 | [#524](https://github.com/BistaDinesh03/critique/issues/524) | Add Playwright smoke tests for critical flows | Tests |
 | [#709](https://github.com/BistaDinesh03/critique/issues/709) | Add a cache for public project listings | Backend, performance |
 | [#769](https://github.com/BistaDinesh03/critique/issues/769) | Add visual baselines for project detail and results | Tests |
-| [#771](https://github.com/BistaDinesh03/critique/issues/771) | Test the footer GitHub star CTA on every page | Tests |
+| [#999](https://github.com/BistaDinesh03/critique/issues/999) | Add the protected `POST /internal/digests/run` endpoint (sub-issue of #569) | Backend, growth |
 
 ## Work in progress — please don't duplicate
 
@@ -56,9 +55,9 @@ Do not start these without asking on the issue first.
 
 | Issue | Why it is not available |
 |-------|-------------------------|
-| [#909](https://github.com/BistaDinesh03/critique/issues/909) | Assigned to `henrivalle`, with open PR [#910](https://github.com/BistaDinesh03/critique/pull/910). |
-| [#878](https://github.com/BistaDinesh03/critique/issues/878) | Open PR [#897](https://github.com/BistaDinesh03/critique/pull/897) addresses it. |
-| [#722](https://github.com/BistaDinesh03/critique/issues/722) | Assigned, with open PR [#892](https://github.com/BistaDinesh03/critique/pull/892). |
+| [#996](https://github.com/BistaDinesh03/critique/issues/996) | Open PR [#1003](https://github.com/BistaDinesh03/critique/pull/1003) implements it. |
+| [#998](https://github.com/BistaDinesh03/critique/issues/998) | Open PR [#1002](https://github.com/BistaDinesh03/critique/pull/1002) implements it. |
+| [#1000](https://github.com/BistaDinesh03/critique/issues/1000) | Open PR [#1001](https://github.com/BistaDinesh03/critique/pull/1001) implements it. |
 
 ## How to claim an issue
 
