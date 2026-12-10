@@ -267,11 +267,12 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the
 
 ### Good first issues
 
-These were open, unassigned, and had no open PR on 2026-11-28. Check the live
+These were open, unassigned, and had no open PR on 2026-12-11. Check the live
 issue state again before you start.
 
-- [#901 — correct the feedback progress count](https://github.com/BistaDinesh03/critique/issues/901)
-- [#903 — explain who sees written feedback](https://github.com/BistaDinesh03/critique/issues/903)
+- [#997 — document the project title-update endpoint](https://github.com/BistaDinesh03/critique/issues/997)
+- [#877 — explain the active `hide_answered` filter in the empty state](https://github.com/BistaDinesh03/critique/issues/877)
+- [#907 — use PowerShell-correct virtualenv activation commands](https://github.com/BistaDinesh03/critique/issues/907)
 
 More beginner work is available under the
 [`good first issue` label](https://github.com/BistaDinesh03/critique/labels/good%20first%20issue).

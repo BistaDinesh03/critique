@@ -1,6 +1,6 @@
 from datetime import datetime
 from urllib.parse import urlsplit
-from pydantic import BaseModel, Field, ConfigDict, field_validator
+from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 from typing import Optional
 
 
@@ -84,23 +84,45 @@ class ProjectCreate(BaseModel):
         return v
 
 
-class ProjectTitleUpdate(BaseModel):
-    """Schema for updating only a project's display title.
+class ProjectUpdate(BaseModel):
+    """Schema for updating a project's display title and/or description.
 
-    Mirrors the title rules on ``ProjectCreate``: trimmed, non-empty, and at
-    most 200 characters (the width of ``Project.title``).
+    Both fields are optional, but a request must set at least one of them.
+    ``title`` mirrors the title rules on ``ProjectCreate`` (trimmed, non-empty,
+    at most 200 characters); ``description`` mirrors its description rules
+    (trimmed, whitespace-only stored as ``None``, at most 5000 characters).
+    An explicit ``null`` description clears it; an omitted one is left unchanged.
     """
 
-    title: str = Field(..., min_length=1, max_length=200)
+    title: Optional[str] = Field(None, min_length=1, max_length=200)
+    description: Optional[str] = Field(None, max_length=5000)
 
     @field_validator("title")
     @classmethod
-    def validate_title(cls, v: str) -> str:
+    def validate_title(cls, v: Optional[str]) -> Optional[str]:
         """Trim and reject whitespace-only titles: min_length counts spaces."""
+        if v is None:
+            return v
         v = v.strip()
         if not v:
             raise ValueError("Title cannot be empty or whitespace")
         return v
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, v: Optional[str]) -> Optional[str]:
+        """Trim descriptions; whitespace-only ones are stored as None."""
+        return strip_optional_text(v)
+
+    @model_validator(mode="after")
+    def validate_requested_fields(self):
+        """Require at least one field, and never an explicit null title."""
+        fields = self.model_fields_set
+        if "title" in fields and self.title is None:
+            raise ValueError("Title cannot be null")
+        if not fields:
+            raise ValueError("Provide a title or a description to update")
+        return self
 
 
 class ProjectOut(BaseModel):

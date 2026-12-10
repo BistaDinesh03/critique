@@ -120,7 +120,12 @@
                 <p class="preferences-lead">Critique emails you when a project you submitted receives feedback. These emails never include what people wrote or who wrote it.</p>
 
                 <div id="preferences-status" class="preference-status" role="status" aria-live="polite">Loading preferences…</div>
-
+                <noscript>
+                    <div class="alert alert-warning" role="note">
+                        Critique needs JavaScript to load and save email preferences.
+                        Please enable it and reload.
+                    </div>
+                </noscript>
                 <form id="preferences-form" hidden>
                     <div class="preference-row">
                         <input type="checkbox" id="feedback-emails-enabled" name="feedback_emails_enabled">
