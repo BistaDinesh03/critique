@@ -135,3 +135,46 @@ def test_stats_cached_response(monkeypatch):
         db.commit()
         db.close()
         clear_stats_cache()
+
+def test_calculate_stats_dictionary_responses():
+    responses = [
+        {"clarity": "very_clear", "would_use": "yes"},
+        {"clarity": "confusing", "would_use": "no"},
+    ]
+    stats = calculate_stats(responses)
+
+    assert stats["total"] == 2
+    assert stats["clarity"] == {
+        "very_clear": 50.0, "mostly_clear": 0, "confusing": 50.0
+    }
+    assert stats["would_use"] == {"yes": 50.0, "maybe": 0, "no": 50.0}
+
+
+def test_calculate_stats_mixed_dictionary_and_object_responses():
+    responses = [
+        {"clarity": "very_clear", "would_use": "yes"},
+        MockResponse("mostly_clear", "maybe"),
+    ]
+    stats = calculate_stats(responses)
+
+    assert stats["total"] == 2
+    assert stats["clarity"]["very_clear"] == 50.0
+    assert stats["clarity"]["mostly_clear"] == 50.0
+    assert stats["would_use"]["yes"] == 50.0
+    assert stats["would_use"]["maybe"] == 50.0
+
+
+def test_calculate_stats_ignores_missing_and_unexpected_values():
+    responses = [
+        {"clarity": "confusing"},
+        {"would_use": "unexpected"},
+        MockResponse("unexpected", "yes"),
+    ]
+    stats = calculate_stats(responses)
+
+    assert stats["total"] == 3
+    assert stats["clarity"]["confusing"] == 33.3
+    assert stats["would_use"]["yes"] == 33.3
+    assert stats["clarity"]["very_clear"] == 0
+    assert stats["would_use"]["no"] == 0
+
