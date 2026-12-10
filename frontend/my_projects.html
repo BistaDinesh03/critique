@@ -313,23 +313,29 @@
         .card-menu-toggle:focus-visible,
         .card-menu-item:focus-visible,
         .title-editor input:focus-visible,
-        .title-editor .btn:focus-visible {
+        .title-editor .btn:focus-visible,
+        .description-editor textarea:focus-visible,
+        .description-editor .btn:focus-visible {
             outline: 2px solid var(--accent);
             outline-offset: 2px;
         }
 
-        .title-editor {
+        .title-editor,
+        .description-editor {
             margin-top: var(--space-3);
             padding-top: var(--space-3);
             border-top: 1px solid var(--border-light);
         }
 
         .title-editor[hidden],
-        .title-editor-error[hidden] {
+        .description-editor[hidden],
+        .title-editor-error[hidden],
+        .description-editor-error[hidden] {
             display: none;
         }
 
-        .title-editor label {
+        .title-editor label,
+        .description-editor label {
             display: block;
             margin-bottom: var(--space-2);
             color: var(--text-primary);
@@ -337,7 +343,8 @@
             font-weight: 600;
         }
 
-        .title-editor input {
+        .title-editor input,
+        .description-editor textarea {
             width: 100%;
             box-sizing: border-box;
             padding: var(--space-2) var(--space-3);
@@ -349,19 +356,27 @@
             font-size: var(--text-sm);
         }
 
-        .title-editor-error {
+        .description-editor textarea {
+            min-height: 96px;
+            resize: vertical;
+        }
+
+        .title-editor-error,
+        .description-editor-error {
             margin: var(--space-2) 0 0;
             color: var(--danger);
             font-size: var(--text-sm);
         }
 
-        .title-editor-actions {
+        .title-editor-actions,
+        .description-editor-actions {
             display: flex;
             gap: var(--space-2);
             margin-top: var(--space-3);
         }
 
-        .title-editor-actions .btn {
+        .title-editor-actions .btn,
+        .description-editor-actions .btn {
             min-height: 34px;
             padding: var(--space-2) var(--space-4);
             font-size: var(--text-sm);
@@ -377,7 +392,8 @@
                 min-width: 176px;
             }
 
-            .title-editor-actions .btn {
+            .title-editor-actions .btn,
+            .description-editor-actions .btn {
                 flex: 1;
                 justify-content: center;
             }
@@ -607,6 +623,7 @@
                     html += '</button>';
                     html += '<div class="card-menu-list" id="card-menu-' + p.id + '" role="menu" aria-label="Actions for ' + escapeHtml(p.title) + '" hidden>';
                     html += '<button type="button" role="menuitem" id="menu-edit-' + p.id + '" class="card-menu-item menu-edit" onclick="openTitleEditor(' + p.id + ')" aria-label="Edit title: ' + escapeHtml(p.title) + '">Edit title</button>';
+                    html += '<button type="button" role="menuitem" id="menu-edit-description-' + p.id + '" class="card-menu-item menu-edit-description" onclick="openDescriptionEditor(' + p.id + ')" aria-label="Edit description: ' + escapeHtml(p.title) + '">Edit description</button>';
                     html += '<button type="button" role="menuitem" id="menu-delete-' + p.id + '" class="card-menu-item card-menu-item-danger menu-delete" onclick="deleteProject(' + p.id + ', this)" data-title="' + escapeHtml(p.title) + '" aria-label="Delete ' + escapeHtml(p.title) + '">Delete</button>';
                     html += '</div>';
                     html += '</div>';
@@ -619,6 +636,16 @@
                     html += '<div class="title-editor-actions">';
                     html += '<button type="submit" class="btn btn-primary" id="title-save-' + p.id + '">Save</button>';
                     html += '<button type="button" class="btn btn-secondary" onclick="cancelTitleEdit(' + p.id + ')">Cancel</button>';
+                    html += '</div>';
+                    html += '</form>';
+
+                    html += '<form class="description-editor" id="description-editor-' + p.id + '" data-project="' + p.id + '" data-original-description="' + escapeHtml(p.description || '') + '" onsubmit="saveProjectDescription(event, ' + p.id + ')" hidden>';
+                    html += '<label for="description-input-' + p.id + '">Project description</label>';
+                    html += '<textarea id="description-input-' + p.id + '" name="description" maxlength="5000" rows="4">' + escapeHtml(p.description || '') + '</textarea>';
+                    html += '<p class="description-editor-error" id="description-error-' + p.id + '" role="alert" hidden></p>';
+                    html += '<div class="description-editor-actions">';
+                    html += '<button type="submit" class="btn btn-primary" id="description-save-' + p.id + '">Save</button>';
+                    html += '<button type="button" class="btn btn-secondary" onclick="cancelDescriptionEdit(' + p.id + ')">Cancel</button>';
                     html += '</div>';
                     html += '</form>';
                     html += '</div>';
@@ -723,6 +750,7 @@
                 activeCardShare = null;
             }
             if (activeTitleEditor !== null) cancelTitleEdit(activeTitleEditor, false);
+            if (activeDescriptionEditor !== null) cancelDescriptionEdit(activeDescriptionEditor, false);
 
             setElementHidden(list, false);
             toggle.setAttribute('aria-expanded', 'true');
@@ -809,6 +837,9 @@
             if (activeTitleEditor !== null && activeTitleEditor !== projectId) {
                 cancelTitleEdit(activeTitleEditor, false);
             }
+            if (activeDescriptionEditor !== null) {
+                cancelDescriptionEdit(activeDescriptionEditor, false);
+            }
             // Always prefill with the current saved title, even after a
             // cancelled or failed edit.
             input.value = editor.getAttribute('data-original-title') || '';
@@ -867,6 +898,8 @@
             if (list) list.setAttribute('aria-label', 'Actions for ' + title);
             var edit = card.querySelector('.menu-edit');
             if (edit) edit.setAttribute('aria-label', 'Edit title: ' + title);
+            var editDesc = card.querySelector('.menu-edit-description');
+            if (editDesc) editDesc.setAttribute('aria-label', 'Edit description: ' + title);
             var remove = card.querySelector('.menu-delete');
             if (remove) {
                 remove.setAttribute('data-title', title);
@@ -946,6 +979,156 @@
             }).catch(function() {
                 setTitleSaving(projectId, false);
                 showTitleError(projectId, "Couldn't reach the server. Try again.");
+            });
+        }
+
+        // ---------------------------------------------------------------
+        // Inline owner description editor
+        // ---------------------------------------------------------------
+        var activeDescriptionEditor = null;
+
+        function showDescriptionError(projectId, message) {
+            var error = document.getElementById('description-error-' + projectId);
+            if (!error) return;
+            error.textContent = message || '';
+            setElementHidden(error, !message);
+        }
+
+        function setDescriptionSaving(projectId, saving) {
+            var save = document.getElementById('description-save-' + projectId);
+            var editor = document.getElementById('description-editor-' + projectId);
+            if (save) {
+                save.disabled = saving;
+                save.textContent = saving ? 'Saving…' : 'Save';
+            }
+            if (editor) editor.setAttribute('aria-busy', saving ? 'true' : 'false');
+        }
+
+        function openDescriptionEditor(projectId) {
+            if (activeCardMenu) closeCardMenu(activeCardMenu, false);
+            if (activeTitleEditor !== null) cancelTitleEdit(activeTitleEditor, false);
+            var editor = document.getElementById('description-editor-' + projectId);
+            var input = document.getElementById('description-input-' + projectId);
+            if (!editor || !input) return;
+
+            if (activeDescriptionEditor !== null && activeDescriptionEditor !== projectId) {
+                cancelDescriptionEdit(activeDescriptionEditor, false);
+            }
+            // Always prefill with the current saved description, even after a
+            // cancelled or failed edit.
+            input.value = editor.getAttribute('data-original-description') || '';
+            showDescriptionError(projectId, '');
+            setDescriptionSaving(projectId, false);
+            setElementHidden(editor, false);
+            activeDescriptionEditor = projectId;
+            input.focus();
+        }
+
+        function cancelDescriptionEdit(projectId, focusToggle) {
+            var editor = document.getElementById('description-editor-' + projectId);
+            if (!editor) return;
+            var input = document.getElementById('description-input-' + projectId);
+            if (input) input.value = editor.getAttribute('data-original-description') || '';
+            showDescriptionError(projectId, '');
+            setDescriptionSaving(projectId, false);
+            setElementHidden(editor, true);
+            if (activeDescriptionEditor === projectId) activeDescriptionEditor = null;
+            if (focusToggle !== false) {
+                var toggle = document.getElementById('menu-toggle-' + projectId);
+                if (toggle) toggle.focus();
+            }
+        }
+
+        function applyProjectDescription(projectId, description) {
+            var editor = document.getElementById('description-editor-' + projectId);
+            var card = editor ? closestClass(editor, 'project-card') : null;
+            if (editor) editor.setAttribute('data-original-description', description || '');
+            var input = document.getElementById('description-input-' + projectId);
+            if (input) input.value = description || '';
+            if (!card) return;
+
+            var desc = card.querySelector('.project-desc');
+            if (!description) {
+                if (desc && desc.parentNode) desc.parentNode.removeChild(desc);
+                return;
+            }
+            if (!desc) {
+                var heading = card.querySelector('.project-title');
+                if (!heading || !heading.parentNode) return;
+                desc = document.createElement('div');
+                desc.className = 'project-desc';
+                heading.parentNode.insertBefore(desc, heading.nextSibling);
+            }
+            desc.textContent = description;
+        }
+
+        function saveProjectDescription(event, projectId) {
+            if (event && event.preventDefault) event.preventDefault();
+            var editor = document.getElementById('description-editor-' + projectId);
+            var input = document.getElementById('description-input-' + projectId);
+            var save = document.getElementById('description-save-' + projectId);
+            if (!editor || !input) return Promise.resolve();
+            // Guard against a double submit while the first request is in
+            // flight; the button stays disabled until it settles.
+            if (save && save.disabled) return Promise.resolve();
+
+            var description = String(input.value || '').trim();
+            if (description.length > 5000) {
+                showDescriptionError(projectId, 'Description must be 5000 characters or fewer.');
+                input.focus();
+                return Promise.resolve();
+            }
+            var original = editor.getAttribute('data-original-description') || '';
+            if (description === original) {
+                cancelDescriptionEdit(projectId);
+                return Promise.resolve();
+            }
+
+            showDescriptionError(projectId, '');
+            setDescriptionSaving(projectId, true);
+
+            var headers = { 'Content-Type': 'application/json' };
+            var csrfToken = getCsrfToken();
+            if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+
+            return fetch('/api/projects/' + projectId, {
+                method: 'PATCH',
+                headers: headers,
+                body: JSON.stringify({ description: description })
+            }).then(function(response) {
+                if (response.ok) {
+                    return response.json().then(function(data) {
+                        var saved = data && data.description !== undefined ? data.description : description;
+                        applyProjectDescription(projectId, saved);
+                        cancelDescriptionEdit(projectId);
+                        CritiqueUI.showToast('Project description updated', 'success');
+                    });
+                }
+                if (response.status === 401) {
+                    setDescriptionSaving(projectId, false);
+                    CritiqueUI.showToast('Session expired. Please sign in again.', 'error');
+                    var content = document.getElementById('content');
+                    if (content) showLoginRequired(content);
+                    return;
+                }
+                var message;
+                if (response.status === 403) {
+                    message = 'You can only edit your own projects.';
+                } else if (response.status === 404) {
+                    message = 'This project no longer exists.';
+                } else if (response.status === 400 || response.status === 422) {
+                    message = 'Enter a description of 5000 characters or fewer.';
+                } else if (response.status === 429) {
+                    message = 'Too many project changes. Please wait a minute, then try again.';
+                } else {
+                    message = "Couldn't save the description. Try again.";
+                }
+                // The card description is untouched: only the inline error changes.
+                setDescriptionSaving(projectId, false);
+                showDescriptionError(projectId, message);
+            }).catch(function() {
+                setDescriptionSaving(projectId, false);
+                showDescriptionError(projectId, "Couldn't reach the server. Try again.");
             });
         }
 
