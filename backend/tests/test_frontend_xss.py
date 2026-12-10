@@ -211,6 +211,9 @@ def test_image_url_cannot_create_onerror_attribute_my_projects(tmp_path):
             "openTitleEditor(1)",
             "cancelTitleEdit(1)",
             "saveProjectTitle(event, 1)",
+            "openDescriptionEditor(1)",
+            "cancelDescriptionEdit(1)",
+            "saveProjectDescription(event, 1)",
             "deleteProject(1, this)",
         },
     )
@@ -294,6 +297,9 @@ def test_title_cannot_create_onmouseover_attribute_my_projects(tmp_path):
             "openTitleEditor(1)",
             "cancelTitleEdit(1)",
             "saveProjectTitle(event, 1)",
+            "openDescriptionEditor(1)",
+            "cancelDescriptionEdit(1)",
+            "saveProjectDescription(event, 1)",
             "deleteProject(1, this)",
         },
     )

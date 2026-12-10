@@ -239,11 +239,15 @@ def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
     assert 'aria-label="More actions: Weather App"' in html
     assert 'aria-label="More actions: Notes CLI"' in html
     assert html.count('role="menu"') == 2
-    assert html.count('role="menuitem"') == 4
+    assert html.count('role="menuitem"') == 6
     assert 'onclick="openTitleEditor(2)"' in html
     assert 'onclick="cancelTitleEdit(2)"' in html
     assert 'onsubmit="saveProjectTitle(event, 2)"' in html
     assert 'aria-label="Edit title: Notes CLI"' in html
+    assert 'onclick="openDescriptionEditor(2)"' in html
+    assert 'onclick="cancelDescriptionEdit(2)"' in html
+    assert 'onsubmit="saveProjectDescription(event, 2)"' in html
+    assert 'aria-label="Edit description: Notes CLI"' in html
     assert 'aria-label="Delete Notes CLI"' in html
     # Delete stays visually separated from ordinary actions.
     assert 'class="card-menu-item card-menu-item-danger menu-delete"' in html
