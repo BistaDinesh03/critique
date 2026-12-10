@@ -7,7 +7,7 @@ issue cannot be advertised as available while it is also listed as in progress.
 The live open/closed state is checked against GitHub when the page is refreshed
 (see the "Last checked" line in the document). A unit test must never make a
 network call, so the closed-issue and duplicate guards below use the numbers
-removed during the 2026-11-28 refresh.
+removed during the 2026-11-28 and 2026-12-11 refreshes.
 """
 
 from __future__ import annotations
@@ -25,11 +25,12 @@ ISSUE_URL = re.compile(
 )
 ANY_ISSUE_URL = re.compile(r"https://github\.com/([^/\s)]+)/([^/\s)]+)/issues/(\d+)")
 
-# Issues closed before or during the 2026-11-28 refresh. They must never be
+# Issues closed before or during an earlier refresh. They must never be
 # advertised as available again.
 KNOWN_CLOSED = {
-    21, 31, 32, 77, 82, 143, 163, 225, 279, 330, 349, 350, 362, 370, 526,
-    765, 766, 767, 768, 770, 772, 773, 774,
+    18, 21, 31, 32, 77, 82, 143, 163, 225, 279, 330, 349, 350, 362, 370,
+    526, 722, 765, 766, 767, 768, 770, 772, 773, 774, 870, 871, 875, 876,
+    878, 901, 903, 909,
 }
 
 # #713 duplicates #88's request-logging proposal; only one may be listed.
@@ -134,12 +135,12 @@ def test_closed_and_duplicate_issues_are_not_available():
 
 
 def test_claimed_issue_is_in_progress_not_available():
-    """#909 is assigned and has an open PR, so it must not be advertised as free."""
+    """#996 has an open PR (#1003), so it must not be advertised as free."""
     text = _read(DOC)
     available = set(_available_numbers(text))
     in_progress = set(_in_progress_numbers(text))
-    assert 909 not in available
-    assert 909 in in_progress
+    assert 996 not in available
+    assert 996 in in_progress
 
 
 def test_document_points_to_live_sources():
