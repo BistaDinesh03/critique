@@ -503,6 +503,7 @@ def test_rate_limit_headers_on_every_rate_limited_endpoint():
             "feedback_mark_read": lambda: client.post(
                 "/api/projects/999999/feedback/mark-read"
             ),
+            "digest_run": lambda: client.post("/internal/digests/run"),
         }
         assert set(requests) == set(limiter.RATE_LIMITS)
         for endpoint, send in requests.items():

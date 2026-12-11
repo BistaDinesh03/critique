@@ -85,6 +85,7 @@ class Settings:
     NOTIFICATION_PREFERENCE_TOKEN_MAX_AGE_DAYS: int = int(
         os.getenv("NOTIFICATION_PREFERENCE_TOKEN_MAX_AGE_DAYS", "365")
     )
+    DIGEST_RUN_SECRET: str = os.getenv("DIGEST_RUN_SECRET", "")
 
     def __init__(self):
         self.APP_ENV = os.getenv("APP_ENV", "development")
@@ -113,6 +114,7 @@ class Settings:
         self.NOTIFICATION_PREFERENCE_TOKEN_MAX_AGE_DAYS = int(
             os.getenv("NOTIFICATION_PREFERENCE_TOKEN_MAX_AGE_DAYS", "365")
         )
+        self.DIGEST_RUN_SECRET = os.getenv("DIGEST_RUN_SECRET", "")
         self.SECRET_KEY = os.getenv("SECRET_KEY") or getattr(self.__class__, "SECRET_KEY", None) or _resolve_secret_key(self.APP_ENV)
 
     @property

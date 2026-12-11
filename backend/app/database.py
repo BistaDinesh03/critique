@@ -88,6 +88,10 @@ def _migrate_postgresql():
         if "email" not in user_cols:
             conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(320)"))
             conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
+        if "digest_last_response_id" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN digest_last_response_id INTEGER"))
+        if "digest_week" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN digest_week INTEGER"))
     
     # Check responses table - make user_id nullable for guest submissions.
     # This is a required migration: guest feedback submission depends on it.
@@ -295,6 +299,14 @@ def _migrate_sqlite():
                 conn.execute(text(
                     "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email "
                     "ON users (email)"
+                ))
+            if "digest_last_response_id" not in user_cols:
+                conn.execute(text(
+                    "ALTER TABLE users ADD COLUMN digest_last_response_id INTEGER"
+                ))
+            if "digest_week" not in user_cols:
+                conn.execute(text(
+                    "ALTER TABLE users ADD COLUMN digest_week INTEGER"
                 ))
     except Exception as exc:
         logging.getLogger(__name__).error(

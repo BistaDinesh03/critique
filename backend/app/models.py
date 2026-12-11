@@ -17,6 +17,8 @@ class User(Base):
     username = Column(String(100), unique=True, nullable=False)
     avatar_url = Column(String(500), nullable=True)
     email = Column(String(320), unique=True, nullable=True, index=True)
+    digest_last_response_id = Column(Integer, nullable=True)
+    digest_week = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     feedback_given_count = Column(Integer, default=0, nullable=False)

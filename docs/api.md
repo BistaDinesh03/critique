@@ -52,6 +52,7 @@ per-email cooldown described after the table.
 | `notification_preferences` | 20 requests / 5 min |
 | `notification_token` | 20 requests / 5 min |
 | `feedback_mark_read` | 60 requests / 5 min |
+| `digest_run` | 5 requests / 60 min |
 
 **Rate-limit headers:** once the limiter has checked a request, its response
 carries three headers so clients can slow down before they hit the limit. That
@@ -324,3 +325,11 @@ payload = {
 response = session.post(f"{BASE_URL}/api/projects/42/responses", json=payload)
 print(response.status_code, response.json())
 ```
+
+---
+
+## Internal — `/internal`
+
+| Method | Path | Auth | CSRF | Rate Limit | Notes |
+|---|---|---|---|---|---|
+| POST | `/internal/digests/run` | Bearer (`DIGEST_RUN_SECRET`) | — | `digest_run` | Runs one weekly digest pass across opted-in owners with new feedback. Returns `404` when `DIGEST_RUN_SECRET` is unset or empty, and `401` on invalid bearer token. |

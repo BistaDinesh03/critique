@@ -265,6 +265,122 @@ def send_login_link(to_email: str, raw_token: str, timeout: float = EMAIL_SEND_T
         return False
 
 
+def _render_digest_html(digests: list[dict]) -> str:
+    """Render minimal HTML summary for weekly project digests."""
+    items = []
+    for digest in digests:
+        title = html.escape(str(digest.get("project_title") or "Untitled project"), quote=True)
+        total = int(digest.get("total") or 0)
+        noun = "response" if total == 1 else "responses"
+        clarity = digest.get("clarity") or {}
+        very_clear = clarity.get("very_clear", 0)
+        mostly_clear = clarity.get("mostly_clear", 0)
+        confusing = clarity.get("confusing", 0)
+        results_url = html.escape(
+            _notification_results_url(int(digest["project_id"])),
+            quote=True,
+        )
+        items.append(
+            f"<li><strong>{title}</strong> &mdash; {total} new {noun} "
+            f"(very clear {very_clear}%, mostly clear {mostly_clear}%, confusing {confusing}%) "
+            f"&middot; <a href=\"{results_url}\">View results</a></li>"
+        )
+    body_list = "".join(items)
+    return (
+        "<!DOCTYPE html><html><body style=\"font-family:sans-serif;color:#16181a;\">"
+        "<h2>Your weekly Critique digest</h2>"
+        f"<ul>{body_list}</ul>"
+        "</body></html>"
+    )
+
+
+def _render_digest_text(digests: list[dict]) -> str:
+    """Render plain-text summary for weekly project digests."""
+    lines = ["Your weekly Critique digest", ""]
+    for digest in digests:
+        title = str(digest.get("project_title") or "Untitled project")
+        total = int(digest.get("total") or 0)
+        noun = "response" if total == 1 else "responses"
+        clarity = digest.get("clarity") or {}
+        results_url = _notification_results_url(int(digest["project_id"]))
+        lines.append(
+            f"- {title}: {total} new {noun} "
+            f"(very clear {clarity.get('very_clear', 0)}%, "
+            f"mostly clear {clarity.get('mostly_clear', 0)}%, "
+            f"confusing {clarity.get('confusing', 0)}%)"
+        )
+        lines.append(f"  View results: {results_url}")
+    return "\n".join(lines) + "\n"
+
+
+def _send_sync_payload(payload: dict, timeout: float) -> bool:
+    """Invoke ``_build_client().send`` on a bounded daemon thread. Never raises."""
+    import threading
+
+    try:
+        client = _build_client()
+        send_ok = False
+        send_exc = None
+
+        def _worker():
+            nonlocal send_ok, send_exc
+            try:
+                client.send(payload)
+                send_ok = True
+            except Exception as exc:
+                send_exc = exc
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+        thread.join(timeout=timeout)
+
+        if thread.is_alive():
+            logger.error("send_weekly_digest: provider call timed out after %s seconds", timeout)
+            return False
+
+        if send_exc is not None:
+            raise send_exc
+
+        return send_ok
+    except Exception:
+        logger.exception("send_weekly_digest: provider call failed")
+        return False
+
+
+def send_weekly_digest(
+    to_email: str,
+    digests: list[dict],
+    timeout: float = EMAIL_SEND_TIMEOUT_SECONDS,
+) -> bool:
+    """Dispatch a weekly digest email via the configured Resend client seam.
+
+    Returns True when accepted by the provider, False on missing config,
+    timeout, or provider failure. Never raises and never logs recipient
+    addresses or private feedback text.
+    """
+    if not digests:
+        return False
+    if not settings.RESEND_API_KEY:
+        logger.error("send_weekly_digest: RESEND_API_KEY is not configured")
+        return False
+
+    sender = (settings.NOTIFICATIONS_EMAIL_FROM or settings.EMAIL_FROM or "").strip()
+    if not sender:
+        logger.error("send_weekly_digest: sender email is not configured")
+        return False
+
+    total_responses = sum(int(d.get("total") or 0) for d in digests)
+    noun = "response" if total_responses == 1 else "responses"
+    payload = {
+        "from": sender,
+        "to": [to_email],
+        "subject": f"Weekly Critique digest: {total_responses} new {noun}",
+        "html": _render_digest_html(digests),
+        "text": _render_digest_text(digests),
+    }
+    return _send_sync_payload(payload, timeout=timeout)
+
+
 # ===== maker feedback notifications =====
 
 NOTIFICATION_SEND_TIMEOUT_SECONDS: float = 10.0
