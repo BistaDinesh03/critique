@@ -101,17 +101,19 @@ def _esc(value: object) -> str:
     return html.escape(str(value), quote=True)
 
 
-def _render_button(label: str, url: str) -> str:
+def _render_button(label: str, url: str, *, align: str = "center", compact: bool = False) -> str:
     safe_label = _esc(label)
     safe_url = _esc(url)
+    padding = "11px 20px" if compact else "15px 28px"
+    font_size = "14px" if compact else "15px"
     return (
         '<table role="presentation" class="critique-button" width="100%" '
-        'cellpadding="0" cellspacing="0" border="0"><tr><td align="center">'
+        f'cellpadding="0" cellspacing="0" border="0"><tr><td align="{_esc(align)}">'
         '<table role="presentation" class="critique-button-inner" cellpadding="0" '
         'cellspacing="0" border="0"><tr>'
         f'<td bgcolor="{_BRAND_BLUE}" style="background:{_BRAND_BLUE};border-radius:6px;">'
-        f'<a href="{safe_url}" style="display:inline-block;padding:15px 28px;{_FONT}'
-        'font-size:15px;font-weight:600;line-height:20px;color:#ffffff;'
+        f'<a href="{safe_url}" style="display:inline-block;padding:{padding};{_FONT}'
+        f'font-size:{font_size};font-weight:600;line-height:20px;color:#ffffff;'
         f'text-decoration:none;">{safe_label}</a>'
         "</td></tr></table></td></tr></table>"
     )
@@ -128,19 +130,29 @@ def _render_email_shell(
     cta_label: str | None = None,
     cta_url: str | None = None,
     cta_note: str | None = None,
+    cta_note_html: str | None = None,
     footer_reason: str,
     footer_links_html: str = "",
 ) -> str:
-    """Render a shared Critique email shell (email-client-safe, inline CSS)."""
+    """Render a shared Critique email shell (email-client-safe, inline CSS).
+
+    ``cta_note`` is plain text and is escaped by default. Use ``cta_note_html``
+    only for trusted, already-safe internal HTML fragments.
+    """
     base = _app_base_url()
     logo_src = _esc(f"{base}/static/logo.png" if base else "/static/logo.png")
     brand_href = _esc(base or "#")
     footer_text = _esc(_app_display_host())
     cta_html = _render_button(cta_label, cta_url) if cta_label and cta_url else ""
-    # cta_note is internal trusted HTML/text (may include entities like &mdash;).
-    cta_note_html = (
-        f'<p style="margin:16px 0 0 0;font-size:13px;line-height:20px;color:{_MUTED};">{cta_note}</p>'
-        if cta_note
+    if cta_note_html:
+        cta_note_content = cta_note_html
+    elif cta_note:
+        cta_note_content = _esc(cta_note)
+    else:
+        cta_note_content = ""
+    cta_note_block = (
+        f'<p style="margin:16px 0 0 0;font-size:13px;line-height:20px;color:{_MUTED};">{cta_note_content}</p>'
+        if cta_note_content
         else ""
     )
     footer_links_block = (
@@ -335,18 +347,18 @@ def _render_digest_html(digests: list[dict], preferences_url: str) -> str:
         confusing = clarity.get("confusing", 0)
         results_url = _esc(_notification_results_url(int(digest["project_id"])))
         items.append(
-            "<li style=\"margin:0 0 14px 0;\">"
+            "<li style=\"margin:0 0 18px 0;padding:0 0 18px 0;border-bottom:1px solid #eeeeec;\">"
             f"<div style=\"font-size:16px;line-height:24px;color:{_TEXT};font-weight:600;\">{title}</div>"
-            f"<div style=\"font-size:14px;line-height:22px;color:{_BODY_TEXT};margin-top:4px;\">{total} new {noun} "
+            f"<div style=\"font-size:14px;line-height:22px;color:{_BODY_TEXT};margin-top:4px;margin-bottom:10px;\">{total} new {noun} "
             f"(very clear {very_clear}%, mostly clear {mostly_clear}%, confusing {confusing}%)</div>"
-            f"<div style=\"margin-top:6px;\"><a href=\"{results_url}\" style=\"color:{_BRAND_BLUE};text-decoration:underline;font-size:14px;\">View results</a></div>"
+            f"{_render_button('View results', _notification_results_url(int(digest['project_id'])), align='left', compact=True)}"
             "</li>"
         )
     body_list = "".join(items) or f"<li style=\"color:{_MUTED};\">No new responses.</li>"
     safe_preferences = _esc(preferences_url)
     body_html = (
         f'<p style="margin:0 0 10px 0;font-size:10px;line-height:14px;font-weight:700;letter-spacing:1.5px;color:{_MUTED};">PROJECTS WITH NEW FEEDBACK</p>'
-        f'<ul style="margin:0;padding:0 0 0 18px;">{body_list}</ul>'
+        f'<ul style="margin:0;padding:0;list-style:none;">{body_list}</ul>'
         f'<p style="margin:20px 0 0 0;font-size:13px;line-height:20px;color:{_MUTED};">Only aggregate counts and clarity percentages are included. Written feedback and reviewer identities are never included in email.</p>'
     )
     footer_links_html = (
@@ -356,10 +368,10 @@ def _render_digest_html(digests: list[dict], preferences_url: str) -> str:
     )
     return _render_email_shell(
         title="Your weekly Critique digest",
-        preheader="A weekly summary of new feedback on your projects.",
+        preheader="Your latest summary of new feedback across your projects.",
         eyebrow="WEEKLY DIGEST",
-        heading="Your weekly Critique digest",
-        intro="Here’s a summary of new feedback on your projects from this weekly digest run.",
+        heading="Your latest feedback summary",
+        intro="Here’s your latest summary of new feedback across your projects.",
         body_html=body_html,
         footer_reason="You received this because feedback digest emails are on for your Critique account. No marketing, ever.",
         footer_links_html=footer_links_html,
@@ -386,8 +398,8 @@ def _render_digest_text(digests: list[dict], preferences_url: str) -> str:
     body_lines.append("Only aggregate counts and clarity percentages are included. Written feedback and reviewer identities are never included in email.")
     return _render_text_email(
         eyebrow="WEEKLY DIGEST",
-        heading="Your weekly Critique digest",
-        intro="Here’s a summary of new feedback on your projects from this weekly digest run.",
+        heading="Your latest feedback summary",
+        intro="Here’s your latest summary of new feedback across your projects.",
         body_lines=body_lines,
         footer_reason="You received this because feedback digest emails are on for your Critique account. No marketing, ever.",
         footer_links=[
@@ -559,7 +571,7 @@ def _render_notification_html(
         body_html=body_html,
         cta_label="Read your feedback",
         cta_url=results_url,
-        cta_note="Your written feedback is private &mdash; only you can read it on your results page.",
+        cta_note_html="Your written feedback is private &mdash; only you can read it on your results page.",
         footer_reason="You received this because feedback notifications are on for your Critique account. No marketing, ever.",
         footer_links_html=footer_links_html,
     )

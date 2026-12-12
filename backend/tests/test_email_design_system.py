@@ -38,8 +38,11 @@ def test_all_email_templates_share_branding_and_plain_text():
         assert text.strip()
 
     # Weekly digest wording is weekly/accurate, not "daily digest".
-    assert "weekly Critique digest" in digest_html
-    assert "Your weekly Critique digest" in digest_text
+    assert "weekly critique digest" in digest_html.lower()  # title keeps weekly label
+    assert "WEEKLY DIGEST" in digest_html
+    assert "weekly" in digest_text.lower()
+    assert "Your latest feedback summary" in digest_html
+    assert "Your latest feedback summary" in digest_text
     assert "daily digest" not in digest_html.lower()
     assert "daily digest" not in digest_text.lower()
 
@@ -48,3 +51,7 @@ def test_all_email_templates_share_branding_and_plain_text():
     assert "Turn off digest emails" in digest_html
     assert "Notification preferences" in notif_html
     assert "Turn off notifications" in notif_html
+
+    # Digest keeps a clear results CTA and plain-text link.
+    assert "View results" in digest_html
+    assert "View results: https://critique.page/project/1/results" in digest_text or "View results: http://127.0.0.1:8000/project/1/results" in digest_text
