@@ -228,11 +228,9 @@ def test_my_projects_populated_grid_lists_cards_with_actions(tmp_path):
         'aria-label="View project: Notes CLI">View project</a>'
     ) in html
 
-    # Share is not repeated in the menu: a project with feedback has no Share
-    # action on My Projects because sharing lives in the feedback dashboard.
-    assert 'aria-label="Share: Notes CLI"' not in html
-    assert 'share-toggle-2' not in html
-    assert 'role="menuitem" id="share-toggle-2"' not in html
+    # A project with responses shows Share, View feedback, and View project.
+    assert 'aria-label="Share: Notes CLI"' in html
+    assert 'share-toggle-2' in html
 
     # The menu itself is a real ARIA menu behind an ellipsis trigger.
     assert 'aria-haspopup="menu"' in html
