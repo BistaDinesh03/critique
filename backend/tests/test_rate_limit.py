@@ -5,6 +5,7 @@ from app.main import app
 from app.database import SessionLocal
 from app.models import Project, Question, Response, User
 from app.auth import get_current_user
+from app.config import settings
 from app.rate_limit import reset_rate_limits
 from starlette.requests import Request
 import app.rate_limit as limiter
@@ -475,8 +476,9 @@ def _assert_rate_limit_headers(res, endpoint, remaining):
     assert 1 <= reset <= limiter.RATE_LIMITS[endpoint]["window"]
 
 
-def test_rate_limit_headers_on_every_rate_limited_endpoint():
+def test_rate_limit_headers_on_every_rate_limited_endpoint(monkeypatch):
     """A first request below the limit reports the limit, what is left and when a slot frees up."""
+    monkeypatch.setattr(settings, "DIGEST_RUN_SECRET", "headers-secret")
     reset_rate_limits()
     cleanup_database()
     client = create_authenticated_client()
@@ -502,6 +504,16 @@ def test_rate_limit_headers_on_every_rate_limited_endpoint():
             ),
             "feedback_mark_read": lambda: client.post(
                 "/api/projects/999999/feedback/mark-read"
+            ),
+            # Invalid tokens hit the broad pre-auth bucket and are rejected
+            # before consuming the authenticated digest_run bucket.
+            "digest_auth": lambda: client.post(
+                "/internal/digests/run",
+                headers={"Authorization": "Bearer invalid"},
+            ),
+            "digest_run": lambda: client.post(
+                "/internal/digests/run",
+                headers={"Authorization": "Bearer headers-secret"},
             ),
         }
         assert set(requests) == set(limiter.RATE_LIMITS)

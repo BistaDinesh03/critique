@@ -265,6 +265,177 @@ def send_login_link(to_email: str, raw_token: str, timeout: float = EMAIL_SEND_T
         return False
 
 
+def _render_digest_html(digests: list[dict], preferences_url: str) -> str:
+    """Render minimal HTML summary for weekly project digests."""
+    items = []
+    for digest in digests:
+        title = html.escape(str(digest.get("project_title") or "Untitled project"), quote=True)
+        total = int(digest.get("total") or 0)
+        noun = "response" if total == 1 else "responses"
+        clarity = digest.get("clarity") or {}
+        very_clear = clarity.get("very_clear", 0)
+        mostly_clear = clarity.get("mostly_clear", 0)
+        confusing = clarity.get("confusing", 0)
+        results_url = html.escape(
+            _notification_results_url(int(digest["project_id"])),
+            quote=True,
+        )
+        items.append(
+            f"<li><strong>{title}</strong> &mdash; {total} new {noun} "
+            f"(very clear {very_clear}%, mostly clear {mostly_clear}%, confusing {confusing}%) "
+            f"&middot; <a href=\"{results_url}\">View results</a></li>"
+        )
+    body_list = "".join(items)
+    safe_preferences = html.escape(preferences_url, quote=True)
+    return (
+        "<!DOCTYPE html><html><body style=\"font-family:sans-serif;color:#16181a;\">"
+        "<h2>Your weekly Critique digest</h2>"
+        f"<ul>{body_list}</ul>"
+        "<p style=\"margin-top:24px;font-size:12px;color:#6b6b66;\">"
+        "You received this because weekly digests are on for your Critique account. "
+        "No marketing, ever.</p>"
+        "<p style=\"font-size:12px;color:#6b6b66;\">"
+        f"<a href=\"{safe_preferences}\" style=\"color:#6b6b66;\">"
+        "Notification preferences</a> &middot; "
+        f"<a href=\"{safe_preferences}\" style=\"color:#6b6b66;\">"
+        "Turn off digest emails</a></p>"
+        "</body></html>"
+    )
+
+
+def _render_digest_text(digests: list[dict], preferences_url: str) -> str:
+    """Render plain-text summary for weekly project digests."""
+    lines = ["Your weekly Critique digest", ""]
+    for digest in digests:
+        title = str(digest.get("project_title") or "Untitled project")
+        total = int(digest.get("total") or 0)
+        noun = "response" if total == 1 else "responses"
+        clarity = digest.get("clarity") or {}
+        results_url = _notification_results_url(int(digest["project_id"]))
+        lines.append(
+            f"- {title}: {total} new {noun} "
+            f"(very clear {clarity.get('very_clear', 0)}%, "
+            f"mostly clear {clarity.get('mostly_clear', 0)}%, "
+            f"confusing {clarity.get('confusing', 0)}%)"
+        )
+        lines.append(f"  View results: {results_url}")
+    lines.extend(
+        [
+            "",
+            "You received this because weekly digests are on for your Critique "
+            "account. No marketing, ever.",
+            f"Notification preferences: {preferences_url}",
+            f"Turn off digest emails: {preferences_url}",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _send_digest_payload(
+    payload: dict,
+    *,
+    idempotency_key: str,
+    timeout: float,
+) -> tuple[str, str | None]:
+    """Return ``(outcome, error_code)`` where outcome is sent/timeout/failed.
+
+    The provider call runs on a bounded daemon thread. If the timeout expires,
+    the thread is intentionally not cancelled: the request may still complete,
+    so the caller must treat the outcome as ambiguous (``timeout``), not as a
+    confirmed failure.
+    """
+    import threading
+
+    try:
+        client = _build_client()
+    except Exception as exc:
+        logger.error(
+            "send_weekly_digest: provider call failed error_type=%s",
+            type(exc).__name__,
+        )
+        return "failed", "provider_error"
+
+    send_ok = False
+    send_exc: Exception | None = None
+
+    def _worker() -> None:
+        nonlocal send_ok, send_exc
+        try:
+            send_async = getattr(client, "send_async", None)
+            if send_async is not None:
+                asyncio.run(
+                    send_async(payload, {"idempotency_key": idempotency_key[:256]})
+                )
+            else:
+                client.send(payload)
+            send_ok = True
+        except Exception as exc:  # pragma: no cover - exercised via caller assertions
+            send_exc = exc
+
+    thread = threading.Thread(target=_worker, daemon=True)
+    thread.start()
+    thread.join(timeout=timeout)
+
+    if thread.is_alive():
+        logger.error("send_weekly_digest: provider call timed out after %s seconds", timeout)
+        return "timeout", "timeout"
+
+    if send_exc is not None:
+        logger.error(
+            "send_weekly_digest: provider call failed error_type=%s",
+            type(send_exc).__name__,
+        )
+        return "failed", "provider_error"
+
+    return ("sent", None) if send_ok else ("failed", "provider_error")
+
+
+def send_weekly_digest(
+    to_email: str,
+    digests: list[dict],
+    *,
+    preferences_token: str,
+    idempotency_key: str,
+    timeout: float = EMAIL_SEND_TIMEOUT_SECONDS,
+) -> tuple[str, str | None]:
+    """Dispatch a weekly digest email via the configured Resend client seam.
+
+    Returns ``(outcome, error_code)`` with outcome ``sent``, ``timeout``, or
+    ``failed``. ``timeout`` is deliberately distinct from ``failed``: the
+    provider request may still complete, so the caller must not release its
+    week claim. Never raises and never logs recipient addresses or private
+    feedback text.
+    """
+    if not digests:
+        return "failed", "empty_digest"
+    if not settings.RESEND_API_KEY:
+        logger.error("send_weekly_digest: RESEND_API_KEY is not configured")
+        return "failed", "provider_not_configured"
+
+    sender = (settings.NOTIFICATIONS_EMAIL_FROM or settings.EMAIL_FROM or "").strip()
+    if not sender:
+        logger.error("send_weekly_digest: sender email is not configured")
+        return "failed", "sender_not_configured"
+    if not to_email or "@" not in to_email:
+        return "failed", "missing_recipient"
+
+    total_responses = sum(int(d.get("total") or 0) for d in digests)
+    noun = "response" if total_responses == 1 else "responses"
+    preferences_url = _notification_preferences_url(preferences_token)
+    payload = {
+        "from": sender,
+        "to": [to_email],
+        "subject": f"Weekly Critique digest: {total_responses} new {noun}",
+        "html": _render_digest_html(digests, preferences_url),
+        "text": _render_digest_text(digests, preferences_url),
+    }
+    return _send_digest_payload(
+        payload,
+        idempotency_key=idempotency_key,
+        timeout=timeout,
+    )
+
+
 # ===== maker feedback notifications =====
 
 NOTIFICATION_SEND_TIMEOUT_SECONDS: float = 10.0

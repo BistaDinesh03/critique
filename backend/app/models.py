@@ -17,6 +17,14 @@ class User(Base):
     username = Column(String(100), unique=True, nullable=False)
     avatar_url = Column(String(500), nullable=True)
     email = Column(String(320), unique=True, nullable=True, index=True)
+    # Digest delivery state. ``digest_last_response_id`` is a high-water mark
+    # for observability and the pre-ledger upgrade path; the authoritative
+    # record of what has been emailed is ``DigestDeliveredResponse``.
+    digest_last_response_id = Column(Integer, nullable=True)
+    digest_week = Column(Integer, nullable=True)
+    digest_status = Column(String(16), nullable=True)
+    digest_lease_expires_at = Column(DateTime(timezone=True), nullable=True)
+    digest_last_attempt_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     feedback_given_count = Column(Integer, default=0, nullable=False)
@@ -25,6 +33,34 @@ class User(Base):
 
     projects = relationship("Project", back_populates="owner", cascade="all, delete-orphan")
     project_views = relationship("ProjectView", back_populates="user", cascade="all, delete-orphan")
+
+
+class DigestDeliveredResponse(Base):
+    """One response already included in an owner's weekly digest.
+
+    Digest selection is driven by this ledger rather than by a maximum response
+    ID. A transaction can allocate a low ID and commit it after a newer ID was
+    already delivered; the explicit (owner_id, response_id) rows ensure that
+    late response is still picked up on the next run. Rows are only written
+    after a successful provider send, so a failed send remains retryable.
+
+    The ledger grows with feedback received while weekly digests are enabled.
+    It stores no recipient, content, or reviewer identity.
+    """
+
+    __tablename__ = "digest_delivered_responses"
+
+    owner_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    response_id = Column(
+        Integer,
+        ForeignKey("responses.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    delivered_at = Column(DateTime, default=utc_now, nullable=False)
 
 
 class Project(Base):

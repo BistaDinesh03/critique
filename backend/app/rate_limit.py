@@ -27,6 +27,8 @@ RATE_LIMITS = {
     "notification_preferences": {"max_requests": 20, "window": 300},
     "notification_token": {"max_requests": 20, "window": 300},
     "feedback_mark_read": {"max_requests": 60, "window": 300},
+    "digest_auth": {"max_requests": 30, "window": 300},
+    "digest_run": {"max_requests": 5, "window": 3600},
 }
 
 
