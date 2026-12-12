@@ -807,10 +807,10 @@ def test_view_feedback_and_delete_survive_without_share_in_the_menu(tmp_path):
     assert 'aria-label="View feedback: Sentry bot"' in content
     assert '>View feedback</a>' in content
     assert "deleteProject(1, this)" in content
-    # ...and Share is gone from My Projects because the feedback dashboard
-    # already owns sharing for a project that has responses.
-    assert 'onclick="toggleShare(this)"' not in content
-    assert 'aria-label="Share: Sentry bot"' not in content
+    # Share is now visible even after feedback arrives — the maker can
+    # share from the same place regardless of response count.
+    assert 'onclick="toggleShare(this)"' in content
+    assert 'aria-label="Share: Sentry bot"' in content
 
 
 def test_cards_without_responses_keep_their_primary_share(tmp_path):

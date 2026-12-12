@@ -102,8 +102,8 @@ def test_cards_use_the_new_action_hierarchy(tmp_path):
     ) in html
     assert html.count('aria-label="Share: Weather App"') == 1
 
-    # With responses: View feedback primary, View project secondary, and no
-    # Share at all -- sharing already lives in the feedback/results dashboard.
+    # With responses: Share is now also visible, View feedback primary,
+    # View project secondary, and Share lives alongside them.
     assert (
         '<a href="/project/2/results" class="btn btn-primary view-feedback" '
         'aria-label="View feedback: Notes CLI">View feedback</a>'
@@ -112,8 +112,8 @@ def test_cards_use_the_new_action_hierarchy(tmp_path):
         '<a href="/project/2" class="btn btn-ghost view-project" '
         'aria-label="View project: Notes CLI">View project</a>'
     ) in html
-    assert 'aria-label="Share: Notes CLI"' not in html
-    assert 'share-toggle-2' not in html
+    assert 'aria-label="Share: Notes CLI"' in html
+    assert 'share-toggle-2' in html
 
     # Edit title and Edit description are reachable from every menu; each menu
     # holds exactly the three remaining actions, with no empty separator where
@@ -433,8 +433,8 @@ def test_menu_contains_edit_title_edit_description_and_delete(tmp_path):
     assert '>Edit title</button>' in menu
     assert '>Edit description</button>' in menu
     assert '>Delete</button>' in menu
-    assert "Share" not in menu
-    assert "share-toggle-2" not in menu
+    # Share is now shown on cards with responses in card-actions, not in the menu.
+    assert 'share-toggle-2' not in menu
     # Delete is the only separated, danger-coloured action.
     assert menu.count("card-menu-item-danger") == 1
     assert 'id="menu-delete-2"' in menu

@@ -605,16 +605,15 @@
                         html += '<div class="activity-state">' + escapeHtml(activity) + '</div>';
                     }
                     html += '<div class="card-actions">';
-                    // Feedback is the reward once someone has answered; a
-                    // project with no responses does not offer a results page
-                    // that would only be empty. Everything else that used to
-                    // crowd the row now lives behind the ellipsis menu.
+                    // Share is always available — makers can share even after
+                    // feedback arrives, since that is the main way they get
+                    // more feedback. View feedback remains available for
+                    // projects that have responses.
+                    var viewProjectClass = count > 0 ? 'btn btn-ghost' : 'btn btn-secondary';
+                    html += '<button type="button" id="share-toggle-' + p.id + '" onclick="toggleShare(this)" data-project="' + p.id + '" data-title="' + escapeHtml(p.title) + '" aria-expanded="false" aria-controls="share-row-' + p.id + '" class="btn btn-primary share-trigger" aria-label="Share: ' + escapeHtml(p.title) + '">Share</button>';
+                    html += '<a href="/project/' + p.id + '" class="' + viewProjectClass + ' view-project" aria-label="View project: ' + escapeHtml(p.title) + '">View project</a>';
                     if (count > 0) {
-                        html += '<a href="/project/' + p.id + '" class="btn btn-ghost view-project" aria-label="View project: ' + escapeHtml(p.title) + '">View project</a>';
                         html += '<a href="/project/' + p.id + '/results" class="btn btn-primary view-feedback" aria-label="View feedback: ' + escapeHtml(p.title) + '">View feedback</a>';
-                    } else {
-                        html += '<button type="button" id="share-toggle-' + p.id + '" onclick="toggleShare(this)" data-project="' + p.id + '" data-title="' + escapeHtml(p.title) + '" aria-expanded="false" aria-controls="share-row-' + p.id + '" class="btn btn-primary share-trigger" aria-label="Share: ' + escapeHtml(p.title) + '">Share</button>';
-                        html += '<a href="/project/' + p.id + '" class="btn btn-secondary view-project" aria-label="View project: ' + escapeHtml(p.title) + '">View project</a>';
                     }
                     html += '<span class="spacer"></span>';
                     html += '<div class="card-menu">';
