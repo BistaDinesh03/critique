@@ -533,10 +533,11 @@ var CritiqueUI = (function() {
                         // the sign-in link was accepted. Failed sends emit neither.
                         trackAuthEvent('login_started', context);
                     }
-                    // Success is only shown after the backend confirmed the
-                    // request; the endpoint always answers generically, so this
-                    // never reveals whether an account exists.
-                    renderCheckEmail(el, config, emailValue);
+                    // The endpoint always answers generically (this never
+                    // reveals whether an account exists), but sent: false means
+                    // no link was dispatched (cooldown or soft failure), so the
+                    // panel must not claim one was sent.
+                    renderCheckEmail(el, config, emailValue, !!(data && data.sent === true));
                     return;
                 }
                 setBusy(false);
@@ -553,7 +554,7 @@ var CritiqueUI = (function() {
         focusAfterRender(emailInput);
     }
 
-    function renderCheckEmail(el, config, emailValue) {
+    function renderCheckEmail(el, config, emailValue, sentFlag) {
         config = config || {};
         var context = config.context === undefined ? null : config.context;
         var cooldownMs = typeof config.resendCooldownMs === 'number'
@@ -564,12 +565,16 @@ var CritiqueUI = (function() {
         el.className = 'login-prompt';
         el.removeAttribute('aria-busy');
 
-        var title = makeTitle(AUTH_COPY.checkTitle);
+        var title = makeTitle(sentFlag ? AUTH_COPY.checkTitle : 'Request received');
         el.appendChild(title);
 
         var sent = document.createElement('p');
         sent.className = 'login-prompt-text';
-        sent.appendChild(document.createTextNode('We sent a secure sign-in link to '));
+        if (sentFlag) {
+            sent.appendChild(document.createTextNode('We sent a secure sign-in link to '));
+        } else {
+            sent.appendChild(document.createTextNode('Request received. A sign-in link may already be on its way to '));
+        }
         var address = document.createElement('strong');
         address.className = 'login-prompt-email';
         address.textContent = emailValue;
@@ -577,21 +582,29 @@ var CritiqueUI = (function() {
         sent.appendChild(document.createTextNode('.'));
         el.appendChild(sent);
 
-        appendText(
-            el,
-            'login-prompt-note',
-            config.emailSentHint || 'Click the link in the email to finish signing in.'
-        );
-        appendText(
-            el,
-            'login-prompt-note',
-            'The link expires in 15 minutes and can only be used once.'
-        );
-        appendText(
-            el,
-            'login-prompt-note',
-            "Don't see it? Check your spam or promotions folder."
-        );
+        if (sentFlag) {
+            appendText(
+                el,
+                'login-prompt-note',
+                config.emailSentHint || 'Click the link in the email to finish signing in.'
+            );
+            appendText(
+                el,
+                'login-prompt-note',
+                'The link expires in 15 minutes and can only be used once.'
+            );
+            appendText(
+                el,
+                'login-prompt-note',
+                "Don't see it? Check your spam or promotions folder."
+            );
+        } else {
+            appendText(
+                el,
+                'login-prompt-note',
+                'Please wait a minute before trying again.'
+            );
+        }
 
         var status = document.createElement('p');
         status.className = 'login-prompt-status';
@@ -685,7 +698,9 @@ var CritiqueUI = (function() {
                         trackAuthEvent('email_verification_sent', context);
                     }
                     lastSentAt = Date.now();
-                    status.textContent = 'A new sign-in link is on its way. Check your inbox.';
+                    status.textContent = (resData && resData.sent === true)
+                        ? 'A new sign-in link is on its way. Check your inbox.'
+                        : 'Request received. If a link was requested recently, it may already be on its way — please wait a minute before retrying.';
                     paintCooldown();
                 } else if (response.status === 429) {
                     status.textContent = AUTH_COPY.rateLimitError;

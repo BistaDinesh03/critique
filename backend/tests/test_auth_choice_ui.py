@@ -264,7 +264,9 @@ def test_email_start_sent_false_does_not_fire_sent_events(tmp_path):
         location="/project/1",
     )
     assert len(email_posts(result)) == 1
-    assert "Check your inbox" in result["html"]
+    # sent: false must not claim a link was sent (cooldown / soft failure).
+    assert "We sent a secure sign-in link" not in result["html"]
+    assert "Request received" in result["html"]
     assert len(events(result, "email_verification_sent")) == 0
     assert len(events(result, "login_started")) == 0
 
