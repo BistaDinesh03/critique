@@ -437,7 +437,8 @@ def test_email_auth_error_recovers_after_a_retry(auth_visual_browser, width):
         _auth_snapshot(page, "email_error_recovery", width)
 
         page.get_by_role("button", name="Email me a sign-in link").click()
-        expect(page.get_by_role("heading", name="Check your inbox")).to_be_visible()
+        expect(page.get_by_role("heading", name="Request received")).to_be_visible()
+        expect(page.get_by_text("We sent a secure sign-in link")).to_have_count(0)
         assert response_count == 2
         _auth_snapshot(page, "email_recovered", width)
     finally:

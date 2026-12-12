@@ -73,6 +73,9 @@ normalized email address within 60 seconds intentionally returns `{"ok": true, "
 without sending another email. This is separate from the IP-based
 `email_login_start` limit; that limit still applies and can return `429`.
 The cooldown is tracked in process memory, not as a durable delivery limit.
+Clients must only confirm delivery when `sent` is `true`; on `sent: false` they
+should show a neutral "request received" state with retry guidance rather than
+claiming a link was sent.
 Reporting send failures is separately tracked in [#81](https://github.com/BistaDinesh03/critique/issues/81).
 
 ## Authentication — `/auth`
