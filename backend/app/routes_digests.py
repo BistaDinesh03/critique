@@ -174,12 +174,21 @@ def _as_utc(value: Optional[datetime]) -> Optional[datetime]:
     return value.astimezone(timezone.utc)
 
 
-def _claim_baseline(db: Session, owner_id: int, week_key: int, now: datetime) -> bool:
-    """Atomically claim the one-time first-run baseline for an owner.
+def _baseline_owner(
+    db: Session,
+    owner_id: int,
+    project_ids: list[int],
+    week_key: int,
+    now: datetime,
+) -> str:
+    """Record the first-run baseline in one transaction without sending email.
 
-    A first run records which responses already existed but sends no email.
-    This keeps historical feedback out of the first digest while preserving
-    everything that arrives after the baseline for the next run.
+    The baseline marks only responses observed in this transaction as already
+    known. Responses not observed (including late-committed lower-ID rows that
+    become visible later) remain absent from the delivery ledger and will be
+    selected on a subsequent run. The claim and baseline commit are atomic, so a
+    crash cannot leave a recoverable state that expands the baseline to include
+    responses that arrived during the crash window.
     """
     result = db.execute(
         update(User)
@@ -205,23 +214,15 @@ def _claim_baseline(db: Session, owner_id: int, week_key: int, now: datetime) ->
         )
         .execution_options(synchronize_session=False)
     )
-    db.commit()
-    return result.rowcount == 1
+    if result.rowcount != 1:
+        db.rollback()
+        return "skipped"
 
-
-def _baseline_owner(
-    db: Session,
-    owner_id: int,
-    project_ids: list[int],
-    week_key: int,
-    now: datetime,
-) -> str:
-    """Persist the first-run baseline without sending an email."""
     existing_ids = _response_ids(db, project_ids)
     _insert_delivered(db, owner_id, existing_ids, now)
     baseline_id = max(existing_ids) if existing_ids else 0
 
-    result = db.execute(
+    finalize = db.execute(
         update(User)
         .where(
             User.id == owner_id,
@@ -236,7 +237,7 @@ def _baseline_owner(
         )
         .execution_options(synchronize_session=False)
     )
-    if result.rowcount != 1:
+    if finalize.rowcount != 1:
         db.rollback()
         return "skipped"
     db.commit()
@@ -504,8 +505,6 @@ def _process_owner_digest(owner_id: int, week_key: int) -> str:
 
             # First-ever run: record history as already known, send nothing.
             if owner.digest_last_response_id is None:
-                if not _claim_baseline(db, owner_id, week_key, now):
-                    return "skipped"
                 return _baseline_owner(db, owner_id, project_ids, week_key, now)
 
             cursor = int(owner.digest_last_response_id)
@@ -559,9 +558,9 @@ def _process_owner_digest(owner_id: int, week_key: int) -> str:
             return "failed"
         except Exception as exc:
             db.rollback()
-            # Log only the exception class: provider messages can echo request
-            # details, recipients, or credentials.
-            logger.exception(
+            # Log only the exception class: provider messages/tracebacks can echo
+            # request details, recipients, or credentials.
+            logger.error(
                 "digest_run: owner processing failed owner_id=%s error_type=%s",
                 owner_id,
                 type(exc).__name__,

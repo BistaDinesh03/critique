@@ -915,3 +915,85 @@ def test_provider_exception_details_do_not_reach_logs(digest_env, monkeypatch, c
     assert "owner@example.com" not in combined_logs
     assert "RuntimeError" in combined_logs
 
+
+
+def test_baseline_does_not_mark_unobserved_response_as_delivered(digest_env, monkeypatch):
+    """A response not observed during baseline must remain deliverable later.
+
+    This models a row committed during baseline establishment but not seen by
+    the baseline read (the MVCC/late-commit window). Ledger selection must pick
+    it up on the next run.
+    """
+    db = digest_env["db"]
+    headers = digest_env["auth_header"]
+    owner, _project, question = digest_env["seed_owner"](digest_last_response_id=None)
+    historical = digest_env["add_response"](question, suggestion="historical")
+
+    real_ids = routes_digests._response_ids
+
+    def ids_without_late(*args, **kwargs):
+        ids = real_ids(*args, **kwargs)
+        return [i for i in ids if i != late.id]
+
+    # Insert a "late" response that exists in DB but will not be observed by the
+    # baseline read.
+    late = digest_env["add_response"](question, suggestion="arrived during baseline")
+
+    monkeypatch.setattr(routes_digests, "_response_ids", ids_without_late)
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202650)
+
+    first = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert first.status_code == 200
+    assert first.json()["baselined"] == 1
+    assert first.json()["sent"] == 0
+
+    db.expire_all()
+    refreshed = db.get(User, owner.id)
+    assert refreshed.digest_status == routes_digests.STATUS_BASELINED
+    delivered = {
+        row[0]
+        for row in db.query(DigestDeliveredResponse.response_id)
+        .filter(DigestDeliveredResponse.owner_id == owner.id)
+        .all()
+    }
+    assert historical.id in delivered
+    assert late.id not in delivered
+
+    # The unobserved response is preserved and delivered in the next week.
+    monkeypatch.setattr(routes_digests, "_response_ids", real_ids)
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202651)
+    second = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert second.status_code == 200
+    assert second.json()["sent"] == 1
+    assert "1 new response" in digest_env["sent"][0]["subject"]
+    assert "arrived during baseline" not in repr(digest_env["sent"][0])
+
+    db.expire_all()
+    delivered_after = {
+        row[0]
+        for row in db.query(DigestDeliveredResponse.response_id)
+        .filter(DigestDeliveredResponse.owner_id == owner.id)
+        .all()
+    }
+    assert late.id in delivered_after
+
+
+def test_concurrent_baseline_attempt_only_one_wins(digest_env, monkeypatch):
+    db = digest_env["db"]
+    owner, project, question = digest_env["seed_owner"](digest_last_response_id=None)
+    digest_env["add_response"](question)
+
+    now = routes_digests._utcnow()
+    with SessionLocal() as s1:
+        status = routes_digests._baseline_owner(s1, owner.id, [project.id], 202650, now)
+        assert status == "baselined"
+
+    # A second worker trying to baseline an already-baselined owner must skip.
+    with SessionLocal() as s2:
+        status2 = routes_digests._baseline_owner(s2, owner.id, [project.id], 202650, now)
+        assert status2 == "skipped"
+
+    db.expire_all()
+    refreshed = db.get(User, owner.id)
+    assert refreshed.digest_status == routes_digests.STATUS_BASELINED
+    assert refreshed.digest_last_response_id is not None
