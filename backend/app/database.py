@@ -92,6 +92,16 @@ def _migrate_postgresql():
             conn.execute(text("ALTER TABLE users ADD COLUMN digest_last_response_id INTEGER"))
         if "digest_week" not in user_cols:
             conn.execute(text("ALTER TABLE users ADD COLUMN digest_week INTEGER"))
+        if "digest_status" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN digest_status VARCHAR(16)"))
+        if "digest_lease_expires_at" not in user_cols:
+            conn.execute(text(
+                "ALTER TABLE users ADD COLUMN digest_lease_expires_at TIMESTAMP WITH TIME ZONE"
+            ))
+        if "digest_last_attempt_at" not in user_cols:
+            conn.execute(text(
+                "ALTER TABLE users ADD COLUMN digest_last_attempt_at TIMESTAMP WITH TIME ZONE"
+            ))
     
     # Check responses table - make user_id nullable for guest submissions.
     # This is a required migration: guest feedback submission depends on it.
@@ -307,6 +317,18 @@ def _migrate_sqlite():
             if "digest_week" not in user_cols:
                 conn.execute(text(
                     "ALTER TABLE users ADD COLUMN digest_week INTEGER"
+                ))
+            if "digest_status" not in user_cols:
+                conn.execute(text(
+                    "ALTER TABLE users ADD COLUMN digest_status VARCHAR(16)"
+                ))
+            if "digest_lease_expires_at" not in user_cols:
+                conn.execute(text(
+                    "ALTER TABLE users ADD COLUMN digest_lease_expires_at DATETIME"
+                ))
+            if "digest_last_attempt_at" not in user_cols:
+                conn.execute(text(
+                    "ALTER TABLE users ADD COLUMN digest_last_attempt_at DATETIME"
                 ))
     except Exception as exc:
         logging.getLogger(__name__).error(

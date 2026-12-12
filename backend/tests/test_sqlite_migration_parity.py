@@ -74,7 +74,9 @@ def test_sqlite_migration_upgrades_legacy_schema():
     inspector = inspect(engine)
     user_cols = {c["name"] for c in inspector.get_columns("users")}
     assert {"feedback_given_count", "feedback_helpful_count", "feedback_score",
-            "email", "digest_last_response_id", "digest_week"} <= user_cols
+            "email", "digest_last_response_id", "digest_week",
+            "digest_status", "digest_lease_expires_at",
+            "digest_last_attempt_at"} <= user_cols
 
     project_cols = {c["name"] for c in inspector.get_columns("projects")}
     assert {"feedback_count", "last_feedback_at", "last_served_at",

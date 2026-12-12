@@ -13,6 +13,7 @@ from app.config import settings
 from app.database import SessionLocal, init_db
 from app.main import app
 from app.models import (
+    DigestDeliveredResponse,
     MakerNotificationPreference,
     Project,
     Question,
@@ -47,7 +48,7 @@ def digest_env(monkeypatch):
         *,
         email: str | None = ...,
         digest_enabled: bool | None = True,
-        digest_last_response_id: int | None = None,
+        digest_last_response_id: int | None = 0,
         digest_week: int | None = None,
         project_title: str | None = None,
     ):
@@ -136,6 +137,9 @@ def digest_env(monkeypatch):
         db.close()
         cleanup = SessionLocal()
         try:
+            cleanup.query(DigestDeliveredResponse).filter(
+                DigestDeliveredResponse.owner_id.in_(created["users"] or [0])
+            ).delete(synchronize_session=False)
             cleanup.query(Response).filter(
                 Response.id.in_(created["responses"] or [0])
             ).delete(synchronize_session=False)
@@ -291,15 +295,21 @@ def test_digest_run_skips_no_new_feedback_opted_out_no_pref_and_no_email(digest_
     db.commit()
 
     # 2. Opted out explicitly with new response.
-    opted_out_user, _p2, q2 = digest_env["seed_owner"](digest_enabled=False)
+    opted_out_user, _p2, q2 = digest_env["seed_owner"](
+        digest_enabled=False, digest_last_response_id=None
+    )
     digest_env["add_response"](q2)
 
     # 3. No preference row at all with new response.
-    no_pref_user, _p3, q3 = digest_env["seed_owner"](digest_enabled=None)
+    no_pref_user, _p3, q3 = digest_env["seed_owner"](
+        digest_enabled=None, digest_last_response_id=None
+    )
     digest_env["add_response"](q3)
 
     # 4. Opted in, no usable email with new response.
-    no_email_user, _p4, q4 = digest_env["seed_owner"](email=None, digest_enabled=True)
+    no_email_user, _p4, q4 = digest_env["seed_owner"](
+        email=None, digest_enabled=True, digest_last_response_id=None
+    )
     digest_env["add_response"](q4)
 
     resp = digest_env["client"].post("/internal/digests/run", headers=headers)
@@ -348,9 +358,10 @@ def test_digest_run_dispatch_failure_releases_claim_and_isolates_owners(digest_e
     db.expire_all()
     u1 = db.get(User, owner1.id)
     u2 = db.get(User, owner2.id)
-    # Owner 1's claim rolled back to its pre-run week so it retries next run; cursor stayed None.
+    # Owner 1's claim rolled back to its pre-run week so it retries next run.
+    # The cursor stays at the baseline (0) because no digest was delivered.
     assert u1.digest_week == 202648
-    assert u1.digest_last_response_id is None
+    assert u1.digest_last_response_id == 0
     # Owner 2 committed cleanly inside its own boundary despite owner 1 failing.
     assert u2.digest_week == 202650
     assert u2.digest_last_response_id == r2.id
@@ -442,25 +453,465 @@ def test_digest_run_never_logs_secret_or_private_feedback(digest_env, monkeypatc
     assert owner.email not in combined_logs
 
 
-def test_send_weekly_digest_times_out_when_provider_hangs(monkeypatch):
+def test_send_weekly_digest_times_out_without_cancelling_provider_call(monkeypatch):
+    """A timed-out provider call can still complete; the outcome must be ambiguous."""
+    import threading
     import time
 
-    class HangingEmails:
+    started = threading.Event()
+    release = threading.Event()
+    completed = threading.Event()
+    delivered = []
+
+    class SlowEmails:
         @staticmethod
-        def send(_payload):
-            time.sleep(1.5)
+        def send(payload):
+            started.set()
+            release.wait(5)
+            delivered.append(payload)
+            completed.set()
             return {"id": "too-late"}
 
     monkeypatch.setattr(settings, "RESEND_API_KEY", "re_test_digest_key")
     monkeypatch.setattr(settings, "NOTIFICATIONS_EMAIL_FROM", "notifications@critique.page")
-    monkeypatch.setattr("app.email._build_client", lambda: HangingEmails)
+    monkeypatch.setattr("app.email._build_client", lambda: SlowEmails)
 
     start = time.monotonic()
-    ok = email_module.send_weekly_digest(
+    outcome, error_code = email_module.send_weekly_digest(
         "maker@example.com",
         [{"project_id": 1, "project_title": "Timed", "total": 1, "clarity": {}}],
+        preferences_token="pref-token",
+        idempotency_key="digest-key",
         timeout=0.1,
     )
     elapsed = time.monotonic() - start
-    assert ok is False
+
+    assert (outcome, error_code) == ("timeout", "timeout")
     assert elapsed < 1.0
+    assert started.wait(1.0)
+    assert delivered == []
+
+    # The worker thread was not cancelled; it completes once the provider is
+    # allowed to finish. This is the uncertainty the delivery state records.
+    release.set()
+    assert completed.wait(2.0)
+    assert len(delivered) == 1
+
+
+def test_send_weekly_digest_passes_provider_idempotency_key(monkeypatch):
+    captured = {}
+
+    class AsyncEmails:
+        @staticmethod
+        async def send_async(payload, options):
+            captured["payload"] = payload
+            captured["options"] = options
+            return {"id": "async-ok"}
+
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "re_test_digest_key")
+    monkeypatch.setattr(settings, "NOTIFICATIONS_EMAIL_FROM", "notifications@critique.page")
+    monkeypatch.setattr("app.email._build_client", lambda: AsyncEmails)
+
+    outcome, error_code = email_module.send_weekly_digest(
+        "maker@example.com",
+        [{"project_id": 1, "project_title": "Idempotent", "total": 2, "clarity": {}}],
+        preferences_token="pref-token",
+        idempotency_key="critique-digest:1:202650",
+    )
+
+    assert (outcome, error_code) == ("sent", None)
+    assert captured["options"] == {"idempotency_key": "critique-digest:1:202650"}
+    assert "Notification preferences" in captured["payload"]["html"]
+    assert "Turn off digest emails" in captured["payload"]["text"]
+
+
+def test_digest_email_preferences_links_are_present_and_escaped():
+    from app.email import _render_digest_html, _render_digest_text
+
+    digests = [{
+        "project_id": 7,
+        "project_title": 'Title "quoted"',
+        "total": 1,
+        "clarity": {"very_clear": 100, "mostly_clear": 0, "confusing": 0},
+    }]
+    preferences_url = 'https://critique.example/email-preferences?token="<unsafe>&x=1'
+    html_body = _render_digest_html(digests, preferences_url)
+    text_body = _render_digest_text(digests, preferences_url)
+
+    assert "Notification preferences" in html_body
+    assert "Turn off digest emails" in html_body
+    assert "email-preferences?token=" in html_body
+    assert "<unsafe>" not in html_body
+    assert "&quot;" in html_body
+    assert "Notification preferences" in text_body
+    assert "Turn off digest emails" in text_body
+
+
+def test_digest_run_does_not_advertise_internal_route_in_openapi():
+    schema = app.openapi()
+    assert "/internal/digests/run" not in schema["paths"]
+
+
+def test_first_run_baselines_history_without_sending(digest_env, monkeypatch):
+    db = digest_env["db"]
+    headers = digest_env["auth_header"]
+    owner, _project, question = digest_env["seed_owner"](
+        digest_last_response_id=None
+    )
+    historical_one = digest_env["add_response"](question, suggestion="historical one")
+    historical_two = digest_env["add_response"](question, suggestion="historical two")
+
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202650)
+    first = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert first.status_code == 200
+    assert first.json()["sent"] == 0
+    assert first.json()["baselined"] == 1
+    assert digest_env["sent"] == []
+
+    db.expire_all()
+    refreshed = db.get(User, owner.id)
+    assert refreshed.digest_last_response_id == max(historical_one.id, historical_two.id)
+    assert refreshed.digest_week == 202650
+    assert refreshed.digest_status == routes_digests.STATUS_BASELINED
+    assert refreshed.digest_lease_expires_at is None
+    recorded = {
+        row[0]
+        for row in db.query(DigestDeliveredResponse.response_id)
+        .filter(DigestDeliveredResponse.owner_id == owner.id)
+        .all()
+    }
+    assert recorded == {historical_one.id, historical_two.id}
+
+    # A response after the baseline is not discarded; it waits for the next
+    # weekly send instead of being reported in the baseline run.
+    new_response = digest_env["add_response"](question, suggestion="new after baseline")
+    same_week = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert same_week.status_code == 200
+    assert same_week.json()["sent"] == 0
+    assert digest_env["sent"] == []
+
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202651)
+    next_week = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert next_week.status_code == 200
+    assert next_week.json()["sent"] == 1
+    assert len(digest_env["sent"]) == 1
+    payload = digest_env["sent"][0]
+    assert "1 new response" in payload["subject"]
+    assert "historical one" not in repr(payload)
+    assert "historical two" not in repr(payload)
+    assert "new after baseline" not in repr(payload)
+
+    db.expire_all()
+    refreshed = db.get(User, owner.id)
+    assert refreshed.digest_last_response_id == new_response.id
+    assert refreshed.digest_status == routes_digests.STATUS_SENT
+    assert db.query(DigestDeliveredResponse).filter(
+        DigestDeliveredResponse.owner_id == owner.id,
+        DigestDeliveredResponse.response_id == new_response.id,
+    ).first() is not None
+
+
+def test_first_run_with_empty_history_baselines_zero(digest_env, monkeypatch):
+    db = digest_env["db"]
+    headers = digest_env["auth_header"]
+    owner, _project, question = digest_env["seed_owner"](
+        digest_last_response_id=None
+    )
+
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202650)
+    first = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert first.status_code == 200
+    assert first.json()["baselined"] == 1
+
+    db.expire_all()
+    refreshed = db.get(User, owner.id)
+    assert refreshed.digest_last_response_id == 0
+    assert refreshed.digest_status == routes_digests.STATUS_BASELINED
+
+    response = digest_env["add_response"](question)
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202651)
+    second = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert second.status_code == 200
+    assert second.json()["sent"] == 1
+    db.expire_all()
+    assert db.get(User, owner.id).digest_last_response_id == response.id
+
+
+def test_late_committed_lower_id_is_delivered_after_cursor_advanced(digest_env, monkeypatch):
+    db = digest_env["db"]
+    headers = digest_env["auth_header"]
+    owner, _project, question = digest_env["seed_owner"]()
+
+    high_id = 5000
+    high = digest_env["add_response"](question, response_id=high_id)
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202650)
+    first = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert first.status_code == 200
+    assert first.json()["sent"] == 1
+
+    db.expire_all()
+    assert db.get(User, owner.id).digest_last_response_id == high.id
+
+    # Simulate a transaction that allocated a lower ID before the first send
+    # but committed it afterwards. A max-ID cursor would skip it forever.
+    late = digest_env["add_response"](question, response_id=high_id - 10)
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202651)
+    second = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert second.status_code == 200
+    assert second.json()["sent"] == 1
+    payload = digest_env["sent"][1]
+    assert "1 new response" in payload["subject"]
+
+    db.expire_all()
+    assert db.get(User, owner.id).digest_last_response_id == high.id
+    assert db.query(DigestDeliveredResponse).filter(
+        DigestDeliveredResponse.owner_id == owner.id,
+        DigestDeliveredResponse.response_id == late.id,
+    ).first() is not None
+
+
+def test_legacy_cursor_with_empty_ledger_backfills_history(digest_env, monkeypatch):
+    db = digest_env["db"]
+    headers = digest_env["auth_header"]
+    owner, _project, question = digest_env["seed_owner"](digest_last_response_id=0)
+    old = digest_env["add_response"](question, suggestion="old history")
+    new = digest_env["add_response"](question, suggestion="new after cursor")
+
+    owner.digest_last_response_id = old.id
+    db.commit()
+
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202650)
+    response = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["sent"] == 1
+    payload = digest_env["sent"][0]
+    assert "1 new response" in payload["subject"]
+    assert "old history" not in repr(payload)
+
+    db.expire_all()
+    assert db.get(User, owner.id).digest_last_response_id == new.id
+
+
+def test_abandoned_sending_claim_is_reclaimed_after_lease(digest_env, monkeypatch):
+    db = digest_env["db"]
+    headers = digest_env["auth_header"]
+    owner, _project, question = digest_env["seed_owner"]()
+    response = digest_env["add_response"](question)
+
+    now = routes_digests._utcnow()
+    owner.digest_week = 202650
+    owner.digest_status = routes_digests.STATUS_SENDING
+    owner.digest_lease_expires_at = now - timedelta(minutes=1)
+    db.commit()
+
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202650)
+    retried = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert retried.status_code == 200
+    assert retried.json()["sent"] == 1
+
+    db.expire_all()
+    refreshed = db.get(User, owner.id)
+    assert refreshed.digest_last_response_id == response.id
+    assert refreshed.digest_status == routes_digests.STATUS_SENT
+
+
+def test_active_sending_claim_is_not_duplicated(digest_env, monkeypatch):
+    db = digest_env["db"]
+    headers = digest_env["auth_header"]
+    owner, _project, question = digest_env["seed_owner"]()
+    digest_env["add_response"](question)
+
+    owner.digest_week = 202650
+    owner.digest_status = routes_digests.STATUS_SENDING
+    owner.digest_lease_expires_at = routes_digests._utcnow() + timedelta(minutes=5)
+    db.commit()
+
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202650)
+    response = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["sent"] == 0
+    assert digest_env["sent"] == []
+
+
+def test_claim_week_is_exclusive_and_unknown_is_not_reclaimed(digest_env):
+    db = digest_env["db"]
+    owner, _project, _question = digest_env["seed_owner"]()
+    now = routes_digests._utcnow()
+
+    assert routes_digests._claim_week(db, owner.id, 202650, now) is True
+    assert routes_digests._claim_week(db, owner.id, 202650, now) is False
+
+    db.expire_all()
+    refreshed = db.get(User, owner.id)
+    refreshed.digest_status = routes_digests.STATUS_UNKNOWN
+    refreshed.digest_lease_expires_at = None
+    db.commit()
+    assert routes_digests._claim_week(db, owner.id, 202650, now) is False
+
+    refreshed.digest_status = routes_digests.STATUS_SENDING
+    refreshed.digest_lease_expires_at = now - timedelta(seconds=1)
+    db.commit()
+    assert routes_digests._claim_week(db, owner.id, 202650, now) is True
+
+
+def test_timeout_keeps_week_claimed_and_retries_next_week(digest_env, monkeypatch):
+    db = digest_env["db"]
+    headers = digest_env["auth_header"]
+    owner, _project, question = digest_env["seed_owner"]()
+    response = digest_env["add_response"](question)
+
+    keys = []
+
+    def timeout_send(to_email, digests, *, preferences_token, idempotency_key, timeout=10.0):
+        keys.append(idempotency_key)
+        return "timeout", "timeout"
+
+    monkeypatch.setattr(routes_digests.email_service, "send_weekly_digest", timeout_send)
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202650)
+
+    first = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert first.status_code == 200
+    assert first.json()["sent"] == 0
+    assert first.json()["unknown"] == 1
+    assert keys == ["critique-digest:%s:202650" % owner.id]
+
+    db.expire_all()
+    refreshed = db.get(User, owner.id)
+    assert refreshed.digest_week == 202650
+    assert refreshed.digest_status == routes_digests.STATUS_UNKNOWN
+    assert refreshed.digest_lease_expires_at is None
+    assert refreshed.digest_last_response_id == 0
+    assert db.query(DigestDeliveredResponse).filter(
+        DigestDeliveredResponse.owner_id == owner.id
+    ).count() == 0
+
+    # Same-week retry is intentionally suppressed because the first request
+    # may still be in flight.
+    second = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert second.status_code == 200
+    assert second.json()["sent"] == 0
+    assert keys == ["critique-digest:%s:202650" % owner.id]
+
+    def healthy_send(to_email, digests, *, preferences_token, idempotency_key, timeout=10.0):
+        keys.append(idempotency_key)
+        digest_env["sent"].append({"to": [to_email], "idempotency_key": idempotency_key})
+        return "sent", None
+
+    monkeypatch.setattr(routes_digests.email_service, "send_weekly_digest", healthy_send)
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202651)
+    third = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert third.status_code == 200
+    assert third.json()["sent"] == 1
+    assert keys[-1] == "critique-digest:%s:202651" % owner.id
+
+    db.expire_all()
+    assert db.get(User, owner.id).digest_last_response_id == response.id
+
+
+def test_finalize_failure_keeps_claim_recoverable_for_same_week_retry(digest_env, monkeypatch):
+    db = digest_env["db"]
+    headers = digest_env["auth_header"]
+    owner, _project, question = digest_env["seed_owner"]()
+    response = digest_env["add_response"](question)
+
+    sent_keys = []
+
+    def healthy_send(to_email, digests, *, preferences_token, idempotency_key, timeout=10.0):
+        sent_keys.append(idempotency_key)
+        return "sent", None
+
+    monkeypatch.setattr(routes_digests.email_service, "send_weekly_digest", healthy_send)
+    real_finalize = routes_digests._finalize_delivery
+
+    def exploding_finalize(*args, **kwargs):
+        raise RuntimeError("database went away after send")
+
+    monkeypatch.setattr(routes_digests, "_finalize_delivery", exploding_finalize)
+    monkeypatch.setattr(routes_digests, "current_iso_week", lambda now=None: 202650)
+
+    first = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert first.status_code == 200
+    assert first.json()["sent"] == 0
+    assert first.json()["failed"] == 1
+
+    db.expire_all()
+    refreshed = db.get(User, owner.id)
+    assert refreshed.digest_last_response_id == 0
+    assert refreshed.digest_status == routes_digests.STATUS_SENDING
+    assert db.query(DigestDeliveredResponse).filter(
+        DigestDeliveredResponse.owner_id == owner.id
+    ).count() == 0
+
+    # The lease expires because the finalize transaction died. The retry is
+    # at-least-once, but reuses the same weekly idempotency key.
+    refreshed.digest_lease_expires_at = routes_digests._utcnow() - timedelta(seconds=1)
+    db.commit()
+    monkeypatch.setattr(routes_digests, "_finalize_delivery", real_finalize)
+
+    second = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert second.status_code == 200
+    assert second.json()["sent"] == 1
+    assert sent_keys == [
+        "critique-digest:%s:202650" % owner.id,
+        "critique-digest:%s:202650" % owner.id,
+    ]
+
+    db.expire_all()
+    assert db.get(User, owner.id).digest_last_response_id == response.id
+
+
+def test_invalid_tokens_do_not_consume_digest_run_bucket(digest_env):
+    for _ in range(10):
+        rejected = digest_env["client"].post(
+            "/internal/digests/run",
+            headers={"Authorization": "Bearer wrong-token"},
+        )
+        assert rejected.status_code == 401
+
+    headers = digest_env["auth_header"]
+    for _ in range(5):
+        allowed = digest_env["client"].post("/internal/digests/run", headers=headers)
+        assert allowed.status_code == 200
+
+    limited = digest_env["client"].post("/internal/digests/run", headers=headers)
+    assert limited.status_code == 429
+
+
+def test_authentication_attempts_are_broadly_rate_limited(digest_env):
+    limit = 30
+    for _ in range(limit):
+        rejected = digest_env["client"].post(
+            "/internal/digests/run",
+            headers={"Authorization": "Bearer wrong-token"},
+        )
+        assert rejected.status_code == 401
+
+    limited = digest_env["client"].post(
+        "/internal/digests/run",
+        headers={"Authorization": "Bearer wrong-token"},
+    )
+    assert limited.status_code == 429
+
+
+def test_provider_exception_details_do_not_reach_logs(digest_env, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    _owner, _project, question = digest_env["seed_owner"]()
+    digest_env["add_response"](question, suggestion="PRIVATE_REVIEW_TEXT")
+
+    class LeakyEmails:
+        @staticmethod
+        def send(_payload):
+            raise RuntimeError(
+                "recipient=owner@example.com api_key=re_live_SECRET "
+                "body=PRIVATE_REVIEW_TEXT"
+            )
+
+    monkeypatch.setattr("app.email._build_client", lambda: LeakyEmails)
+    digest_env["client"].post("/internal/digests/run", headers=digest_env["auth_header"])
+
+    combined_logs = "\n".join(record.getMessage() for record in caplog.records)
+    assert "re_live_SECRET" not in combined_logs
+    assert "PRIVATE_REVIEW_TEXT" not in combined_logs
+    assert "owner@example.com" not in combined_logs
+    assert "RuntimeError" in combined_logs
+
