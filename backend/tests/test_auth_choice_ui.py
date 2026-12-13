@@ -251,8 +251,8 @@ def test_email_send_failure_keeps_the_form_and_says_so(tmp_path):
     assert send_buttons and send_buttons[0]["disabled"] is False
 
 
-def test_email_start_sent_false_does_not_fire_sent_events(tmp_path):
-    """When /auth/email/start succeeds with sent: false (cooldown/send failure), no sent event is fired."""
+def test_email_start_sent_false_does_not_claim_the_link_was_sent(tmp_path):
+    """A 200 with sent: false (cooldown or dispatch failure) must not say mail went out."""
     result = run(
         tmp_path,
         "project_detail.html",
@@ -263,8 +263,14 @@ def test_email_start_sent_false_does_not_fire_sent_events(tmp_path):
         fetch={"/auth/email/start": {"status": 200, "body": {"ok": True, "sent": False}}},
         location="/project/1",
     )
+    html = result["html"]
     assert len(email_posts(result)) == 1
-    assert "Check your inbox" in result["html"]
+    assert "We sent a secure sign-in link" not in html
+    assert "Check your inbox" not in html
+    assert "Request received" in html
+    assert "builder@example.com" in html
+    assert "may still be on its way" in html
+    assert "Wait a minute before requesting another" in html
     assert len(events(result, "email_verification_sent")) == 0
     assert len(events(result, "login_started")) == 0
 
@@ -745,6 +751,35 @@ def test_resend_after_cooldown_sends_another_link_and_announces_it(tmp_path):
     assert len(events(result, "email_verification_sent")) == 2
 
 
+def test_resend_sent_false_does_not_claim_a_new_link_was_sent(tmp_path):
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            *EMAIL_FLOW,
+            {
+                "evaluate": (
+                    "(function(orig) { Date.now = function() { return orig() + 120000; }; "
+                    "return Date.now(); })(Date.now)"
+                )
+            },
+            {"clickCreatedContaining": "Resend in"},
+        ],
+        fetch={
+            "/auth/email/start": [
+                {"status": 200, "body": {"ok": True, "sent": True}},
+                {"status": 200, "body": {"ok": True, "sent": False}},
+            ]
+        },
+    )
+    html = result["html"]
+    assert len(email_posts(result)) == 2, result["requests"]
+    assert "A new sign-in link is on its way" not in html
+    assert "Request received. If a link can be sent, it may already be on its way." in html
+    assert "Wait a minute before requesting another." in html
+    assert len(events(result, "email_verification_sent")) == 1
+
+
 def test_resend_rate_limit_is_reported_without_false_success(tmp_path):
     result = run(
         tmp_path,
@@ -761,7 +796,7 @@ def test_resend_rate_limit_is_reported_without_false_success(tmp_path):
         ],
         fetch={
             "/auth/email/start": [
-                {"status": 200, "body": {"ok": True}},
+                {"status": 200, "body": {"ok": True, "sent": True}},
                 {"status": 429, "body": {}},
             ]
         },
