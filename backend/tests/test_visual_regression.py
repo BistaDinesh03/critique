@@ -424,7 +424,7 @@ def test_email_auth_error_recovers_after_a_retry(auth_visual_browser, width):
             route.fulfill(
                 status=200,
                 content_type="application/json",
-                body='{"ok":true,"sent":false}',
+                body='{"ok":true,"sent":true}',
             )
 
     page.route("**/auth/email/start", email_response)
