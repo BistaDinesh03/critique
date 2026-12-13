@@ -25,6 +25,7 @@ from app.rate_limit import rate_limit_headers_for
 from app.routes_analytics import router as analytics_router
 from app.routes_analytics_dashboard import router as analytics_dashboard_router
 from app.routes_badge import router as badge_router
+from app.routes_digests import router as digests_router
 from app.routes_notifications import router as notifications_router
 from app.routes_projects import router as projects_router
 from app.routes_responses import router as responses_router
@@ -173,6 +174,7 @@ app.include_router(stats_router)
 app.include_router(analytics_router)
 app.include_router(analytics_dashboard_router)
 app.include_router(notifications_router)
+app.include_router(digests_router)
 app.include_router(seo_router)
 
 mimetypes.add_type("image/webp", ".webp")

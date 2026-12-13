@@ -178,7 +178,16 @@ gitignored; never commit real credentials.
 | `DATABASE_URL` | Defaults to SQLite; use PostgreSQL in production |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | Optional GitHub login |
 | `RESEND_API_KEY` / `EMAIL_FROM` | Optional email magic-link login |
+| `DIGEST_RUN_SECRET` | Optional bearer secret for the internal weekly-digest runner; the route returns `404` while unset |
 | `ANALYTICS_OWNER_USERNAMES` | Usernames allowed to open the analytics dashboard |
+
+`DIGEST_RUN_SECRET` is only needed by the operator or scheduler that calls
+`POST /internal/digests/run`. Generate a high-entropy value with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`, store it in the
+hosting environment (never in the repository), and send it as
+`Authorization: Bearer <secret>`. The endpoint deliberately behaves as `404 Not
+Found` when the variable is unset or blank, so an unconfigured deployment does
+not expose a digest trigger.
 
 See [docs/github-oauth-setup.md](docs/github-oauth-setup.md) for sign-in setup
 and [docs/troubleshooting.md](docs/troubleshooting.md) for common local issues.
