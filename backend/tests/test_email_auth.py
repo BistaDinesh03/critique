@@ -21,6 +21,7 @@ from app.models import AnalyticsEvent, User, EmailLoginToken
 from app.config import settings
 from app.csrf import generate_csrf_token, CSRF_COOKIE_NAME
 from app import auth as auth_module
+from app.rate_limit import reset_rate_limits
 
 
 def _unique_email():
@@ -248,6 +249,40 @@ def test_start_cooldown_blocks_second_request_within_window(client, fake_email):
             db.close()
     finally:
         _cleanup_tokens_by_email(email)
+
+
+def test_start_cooldown_anti_enumeration_existing_vs_new(client, fake_email):
+    """Known and unknown addresses look identical when the cooldown blocks a send."""
+    init_db()
+    existing_email = _unique_email()
+    new_email = _unique_email()
+
+    db = SessionLocal()
+    try:
+        db.add(User(email=existing_email, username="email_" + uuid.uuid4().hex[:16]))
+        db.commit()
+    finally:
+        db.close()
+
+    try:
+        assert client.post("/auth/email/start", json={"email": existing_email}).json() == {
+            "ok": True, "sent": True,
+        }
+        assert client.post("/auth/email/start", json={"email": new_email}).json() == {
+            "ok": True, "sent": True,
+        }
+
+        reset_rate_limits()
+        existing_again = client.post("/auth/email/start", json={"email": existing_email})
+        new_again = client.post("/auth/email/start", json={"email": new_email})
+
+        assert existing_again.status_code == new_again.status_code == 200
+        assert existing_again.json() == new_again.json() == {"ok": True, "sent": False}
+        assert len(fake_email) == 2
+    finally:
+        _cleanup_tokens_by_email(existing_email)
+        _cleanup_tokens_by_email(new_email)
+        _cleanup_user_by_email(existing_email)
 
 
 def test_start_survives_email_send_failure(client, monkeypatch):
