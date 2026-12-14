@@ -145,6 +145,40 @@
             font-weight: 600;
         }
 
+        .unread-status {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: var(--space-2);
+            margin: var(--space-3) 0 0;
+        }
+
+        .unread-status .unread-notice {
+            margin: 0;
+        }
+
+        .unread-notice.is-error {
+            background: #fef2f2;
+            color: #b91c1c;
+        }
+
+        .unread-retry {
+            border: 0;
+            background: none;
+            color: var(--accent);
+            font: inherit;
+            font-size: var(--text-xs);
+            font-weight: 600;
+            text-decoration: underline;
+            cursor: pointer;
+            padding: 2px 4px;
+        }
+
+        .unread-retry[disabled] {
+            opacity: 0.6;
+            cursor: default;
+        }
+
         .question-card {
             background: var(--surface);
             border: 1px solid var(--border);
@@ -530,16 +564,90 @@
 
         // Only the authenticated owner can mark feedback read. Called after the
         // results page has rendered successfully, never on a failed API load.
+        // The unread state is cleared only once the server confirms it: on a
+        // failure the notice stays truthful and offers a retry instead of
+        // claiming feedback was read when it was not.
+        let markReadInFlight = false;
+
+        function unreadLabel(count) {
+            return count + ' new response' + (count !== 1 ? 's' : '');
+        }
+
+        function showMarkReadSettled(count) {
+            const notice = document.getElementById('unread-notice');
+            const retry = document.getElementById('mark-read-retry');
+            if (notice) {
+                notice.className = 'unread-notice is-settled';
+                notice.removeAttribute('aria-busy');
+                notice.textContent = unreadLabel(count) + ' · marked as read';
+            }
+            if (retry) {
+                retry.hidden = true;
+                retry.disabled = true;
+                retry.textContent = 'Try again';
+                retry.removeAttribute('aria-busy');
+            }
+        }
+
+        function showMarkReadRetry(count) {
+            const notice = document.getElementById('unread-notice');
+            const retry = document.getElementById('mark-read-retry');
+            if (notice) {
+                notice.className = 'unread-notice is-error';
+                notice.removeAttribute('aria-busy');
+                notice.textContent = unreadLabel(count) + ' · could not mark as read.';
+            }
+            if (retry) {
+                retry.hidden = false;
+                retry.disabled = false;
+                retry.textContent = 'Try again';
+                retry.removeAttribute('aria-busy');
+            }
+        }
+
+        function wireMarkReadRetry() {
+            const retry = document.getElementById('mark-read-retry');
+            const notice = document.getElementById('unread-notice');
+            if (!retry || !notice) return;
+            retry.addEventListener('click', function() {
+                const count = parseInt(notice.getAttribute('data-unread-count'), 10);
+                if (count > 0) markFeedbackAsRead({ is_owner: true, unread_count: count });
+            });
+        }
+
         async function markFeedbackAsRead(data) {
-            if (!data || !data.is_owner || !(data.unread_count > 0)) return;
+            if (!data || !data.is_owner || !(data.unread_count > 0)) return false;
+            if (markReadInFlight) return false;
+            const notice = document.getElementById('unread-notice');
+            if (!notice) return false;
+            // Already confirmed by an earlier call or retry: no second POST.
+            if (notice.classList.contains('is-settled')) return true;
+
+            const count = data.unread_count;
+            const retry = document.getElementById('mark-read-retry');
+            markReadInFlight = true;
+            notice.setAttribute('aria-busy', 'true');
+            if (retry) {
+                retry.disabled = true;
+                retry.textContent = 'Marking as read…';
+                retry.setAttribute('aria-busy', 'true');
+            }
             try {
-                await fetch('/api/projects/' + encodeURIComponent(String(projectId)) + '/feedback/mark-read', {
+                const response = await fetch('/api/projects/' + encodeURIComponent(String(projectId)) + '/feedback/mark-read', {
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: { 'X-CSRF-Token': getCsrfToken() }
                 });
+                if (!response.ok) throw new Error('mark-read failed with ' + response.status);
+                showMarkReadSettled(count);
+                return true;
             } catch (error) {
-                // Read-state is best-effort; never hide feedback over it.
+                // Read-state is best-effort, but it must not lie: keep the
+                // unread notice and offer a retry.
+                showMarkReadRetry(count);
+                return false;
+            } finally {
+                markReadInFlight = false;
             }
         }
 
@@ -861,7 +969,10 @@
                 html += '<div class="results-share-panel no-print" id="results-share-panel" hidden></div>';
             }
             if (data.is_owner && data.unread_count > 0) {
-                html += '<p class="unread-notice">' + data.unread_count + ' new response' + (data.unread_count !== 1 ? 's' : '') + ' · marked as read</p>';
+                html += '<div class="unread-status">';
+                html += '<p class="unread-notice" id="unread-notice" role="status" aria-live="polite" data-unread-count="' + data.unread_count + '">' + unreadLabel(data.unread_count) + '</p>';
+                html += '<button type="button" class="unread-retry" id="mark-read-retry" hidden disabled>Try again</button>';
+                html += '</div>';
             }
             if (data.is_owner && (data.discover_impressions !== null && data.discover_impressions !== undefined)) {
                 const impressions = data.discover_impressions || 0;
@@ -906,6 +1017,7 @@
                 html += '</div>';
                 content.innerHTML = html;
                 initResultsShare(data);
+                wireMarkReadRetry();
                 var ownerResultsCopy = document.getElementById('owner-results-copy-link');
                 if (ownerResultsCopy) {
                     ownerResultsCopy.addEventListener('click', function() {
@@ -989,6 +1101,7 @@
 
             content.innerHTML = html;
             initResultsShare(data);
+            wireMarkReadRetry();
 
             // Delegated filtering (no inline onclick handlers).
             var filterBar = content.querySelector('.filter-bar');

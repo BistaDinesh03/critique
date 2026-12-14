@@ -1431,7 +1431,7 @@
             const clarityEl = document.querySelector('input[name="clarity"]:checked');
             const wouldUseEl = document.querySelector('input[name="would_use"]:checked');
             if (!clarityEl || !wouldUseEl) {
-                window.CritiqueAnalytics.trackEvent('feedback_submit_validation_failed', projectId);
+                trackSubmitEvent('feedback_submit_validation_failed', null);
                 msg.className = 'alert alert-error';
                 msg.setAttribute('role', 'alert');
                 msg.textContent = 'Please answer both required questions before submitting.';
@@ -1454,6 +1454,39 @@
             // recorded (finished) or is waiting for sign-in (gated).
             let finished = false;
             let gated = false;
+
+            // Analytics is never allowed to decide whether feedback can be
+            // sent. If the module is missing, or a call throws, the submit
+            // path continues unchanged. When the server supplied an
+            // X-Request-ID, it is passed along so this event and the matching
+            // server log line can be joined.
+            function submitRequestId(response) {
+                try {
+                    const value = response && response.headers && response.headers.get
+                        ? response.headers.get('X-Request-ID')
+                        : null;
+                    // Accept only the shape the server issues (the same one its
+                    // middleware validates), so a malformed header can never be
+                    // echoed into the page or the analytics URL.
+                    return value && /^[A-Za-z0-9-]{1,64}$/.test(value) ? value : null;
+                } catch (headerError) {
+                    return null;
+                }
+            }
+
+            function trackSubmitEvent(name, response) {
+                try {
+                    if (!window.CritiqueAnalytics || typeof window.CritiqueAnalytics.trackEvent !== 'function') return;
+                    const requestId = submitRequestId(response);
+                    window.CritiqueAnalytics.trackEvent(
+                        name,
+                        projectId,
+                        requestId ? { requestId: requestId } : undefined
+                    );
+                } catch (analyticsError) {
+                    // Analytics delivery is best-effort by design.
+                }
+            }
 
             const payload = {
                 clarity: document.querySelector('input[name="clarity"]:checked').value,
@@ -1480,7 +1513,7 @@
                 }
             }
 
-            window.CritiqueAnalytics.trackEvent('feedback_submit_attempt', projectId);
+            trackSubmitEvent('feedback_submit_attempt', null);
             try {
                 let response = await sendFeedback(getCsrfToken());
                 let data = await readJson(response);
@@ -1492,7 +1525,7 @@
                     }
                 }
                 if (response.ok) {
-                    window.CritiqueAnalytics.trackEvent('feedback_submit', projectId);
+                    trackSubmitEvent('feedback_submit', response);
                     clearFeedbackDraft();
                     clearEmailFallbackDraft();
                     // Keep the confirmation on screen instead of wiping it with
@@ -1510,7 +1543,7 @@
                     // this only fires if a future policy re-introduces the
                     // sign-in gate. The draft is kept and login_prompt_shown
                     // records the gate; it is not a submit error.
-                    window.CritiqueAnalytics.trackEvent('feedback_submit_unauthorized', projectId);
+                    trackSubmitEvent('feedback_submit_unauthorized', response);
                     saveFeedbackDraft();
                     gated = true;
                     showInlineLoginPrompt(msg);
@@ -1518,7 +1551,7 @@
                     // The server already holds a response from this person
                     // (another device, a cleared session). Emit feedback_already_responded
                     // rather than feedback_submit_error to avoid polluting error metrics (#270).
-                    window.CritiqueAnalytics.trackEvent('feedback_already_responded', projectId);
+                    trackSubmitEvent('feedback_already_responded', response);
                     finished = true;
                     markFeedbackSubmitted();
                     disableResponseForm();
@@ -1528,8 +1561,8 @@
                 } else if (response.status === 404) {
                     // The project or its active question is gone: retrying
                     // cannot succeed, so close the form calmly.
-                    window.CritiqueAnalytics.trackEvent('feedback_submit_project_missing', projectId);
-                    window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
+                    trackSubmitEvent('feedback_submit_project_missing', response);
+                    trackSubmitEvent('feedback_submit_error', response);
                     finished = true;
                     disableResponseForm();
                     const doneBtn = document.getElementById('submit-btn');
@@ -1547,16 +1580,16 @@
                     // is left running. The reason event separates intentional
                     // throttling from application defects; the legacy error
                     // event stays for historical continuity.
-                    window.CritiqueAnalytics.trackEvent('feedback_submit_rate_limited', projectId);
-                    window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
+                    trackSubmitEvent('feedback_submit_rate_limited', response);
+                    trackSubmitEvent('feedback_submit_error', response);
                     saveFeedbackDraft();
                     const wait = retryAfterSeconds(response) || 60;
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
                     msg.textContent = submitFailureMessage(429, wait);
                 } else if (response.status === 403) {
-                    window.CritiqueAnalytics.trackEvent('feedback_submit_forbidden', projectId);
-                    window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
+                    trackSubmitEvent('feedback_submit_forbidden', response);
+                    trackSubmitEvent('feedback_submit_error', response);
                     // A stale CSRF/session pair is fixed by refreshing, which
                     // reloads the page. Keep the answers first, or the retry
                     // starts from an empty form.
@@ -1564,19 +1597,25 @@
                     CritiqueUI.showSessionExpired(msg, 'Your answers are saved.', saveFeedbackDraft);
                 } else {
                     if (response.status === 422) {
-                        window.CritiqueAnalytics.trackEvent('feedback_submit_validation_failed', projectId);
+                        trackSubmitEvent('feedback_submit_validation_failed', response);
                     } else if (response.status >= 500) {
-                        window.CritiqueAnalytics.trackEvent('feedback_submit_server_error', projectId);
+                        trackSubmitEvent('feedback_submit_server_error', response);
                     }
-                    window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
+                    trackSubmitEvent('feedback_submit_error', response);
                     msg.className = 'alert alert-error';
                     msg.setAttribute('role', 'alert');
                     saveFeedbackDraft();
                     msg.textContent = submitFailureMessage(response.status);
+                    // A server-side failure is the one someone may report.
+                    // The reference joins this screen to the server log line.
+                    if (response.status >= 500) {
+                        const reference = submitRequestId(response);
+                        if (reference) msg.textContent += ' Reference: ' + reference + '.';
+                    }
                 }
             } catch (e) {
-                window.CritiqueAnalytics.trackEvent('feedback_submit_network_error', projectId);
-                window.CritiqueAnalytics.trackEvent('feedback_submit_error', projectId);
+                trackSubmitEvent('feedback_submit_network_error', null);
+                trackSubmitEvent('feedback_submit_error', null);
                 console.error('Submit error:', e);
                 msg.className = 'alert alert-error';
                 msg.setAttribute('role', 'alert');

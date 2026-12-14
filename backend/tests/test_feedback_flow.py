@@ -1028,3 +1028,61 @@ def test_feedback_form_suggestion_textarea_has_maxlength(tmp_path):
         read={"byId": "content"},
     )
     assert '<textarea class="form-textarea" id="suggestion" maxlength="2000"' in result["html"]
+
+
+def test_server_error_events_carry_the_request_id_for_log_correlation(tmp_path):
+    """A failed submit reports the server's X-Request-ID with its error events.
+
+    Analytics can only say *that* a submission failed. Echoing the request id
+    lets the ``feedback_submit_error`` event be joined to the server log line
+    that recorded the status, without storing anything about the visitor.
+    """
+    fetch = {
+        "/api/projects/1/responses": {
+            "status": 500,
+            "body": {"detail": "Boom on the server"},
+            "headers": {"X-Request-ID": "req-abc-123"},
+        },
+        "/api/projects/1": {"status": 200, "body": PROJECT},
+    }
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        submit(),
+        fetch=fetch,
+        location="/project/1",
+    )
+
+    server_error = events(result, "feedback_submit_server_error")
+    legacy_error = events(result, "feedback_submit_error")
+    assert len(server_error) == 1
+    assert len(legacy_error) == 1
+    for event in (server_error[0], legacy_error[0]):
+        assert "request_id=req-abc-123" in event["url"]
+    # The reference is visible to the person who might report the failure.
+    assert "Reference: req-abc-123" in result["ids"]["message"]
+    # The correlation id is not a place for the visitor's own words.
+    assert "private" not in server_error[0]["url"]
+
+
+def test_an_invalid_request_id_is_not_forwarded(tmp_path):
+    """A header that is not the server's id shape is dropped, not echoed."""
+    fetch = {
+        "/api/projects/1/responses": {
+            "status": 500,
+            "body": {"detail": "Boom"},
+            "headers": {"X-Request-ID": "bad id; drop table"},
+        },
+        "/api/projects/1": {"status": 200, "body": PROJECT},
+    }
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        submit(),
+        fetch=fetch,
+        location="/project/1",
+    )
+
+    for event in events(result, "feedback_submit_error"):
+        assert "request_id=" not in event["url"]
+    assert "bad id" not in result["ids"]["message"]

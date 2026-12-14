@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.database import SessionLocal
 from app.models import AnalyticsEvent, Project
 
 logger = logging.getLogger(__name__)
@@ -84,3 +85,45 @@ def track_event(
         # so only its type is logged.
         logger.warning("Analytics event was not stored (%s)", type(exc).__name__)
         return False
+
+
+def record_first_feedback_event(project_id: int, owner_id: int) -> bool:
+    """Record ``first_feedback_received`` in its own database session.
+
+    This event is authoritative, but it must never decide whether the feedback
+    response itself survives. It therefore runs *after* the response
+    transaction commits, in an independent session, and it never raises: a
+    failed analytics write is logged and the caller keeps its 201.
+
+    The event is attributed to the project owner with a system-generated
+    visitor id, never the reviewer's cookie. The existence guard keeps the
+    event idempotent if this is called again for the same project (for
+    example, after a retry or an older event already exists).
+
+    Returns True when the event is present (recorded now or already stored).
+    """
+    db = SessionLocal()
+    try:
+        existing = (
+            db.query(AnalyticsEvent.id)
+            .filter(
+                AnalyticsEvent.project_id == project_id,
+                AnalyticsEvent.event_name == "first_feedback_received",
+            )
+            .first()
+        )
+        if existing is not None:
+            return True
+        return track_event(
+            db=db,
+            event_name="first_feedback_received",
+            visitor_id=secrets.token_hex(16),  # system ID; never reviewer cookie
+            user_id=owner_id,
+            project_id=project_id,
+        )
+    except Exception as exc:
+        # Exception text can carry stored values, so only the type is logged.
+        logger.warning("First-feedback event was not stored (%s)", type(exc).__name__)
+        return False
+    finally:
+        db.close()

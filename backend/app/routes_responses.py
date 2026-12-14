@@ -1,5 +1,4 @@
 import logging
-import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -7,10 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 from app.database import get_db, in_int64_range
-from app.models import AnalyticsEvent, Project, Question, Response, User
+from app.models import Project, Question, Response, User
 from app.schemas import ResponseCreate, ResponseOut, ResponseOwnerOut
-from app.analytics import get_or_create_visitor_id
-from app.auth import get_current_user, get_current_user_optional
+from app.analytics import record_first_feedback_event
+from app.auth import get_current_user_optional
 from app.csrf import require_csrf
 from app.rate_limit import rate_limit
 from app.ip_hash import hash_ip as _hash_ip
@@ -141,27 +140,22 @@ def create_response(
         user.feedback_given_count = (user.feedback_given_count or 0) + 1
         user.feedback_score = (user.feedback_score or 0) + 1
 
-    # Emit first-feedback event in the same transaction. Existence guard is
-    # defense-in-depth; the atomic counter claim above is the primary guard.
-    if is_first_feedback:
-        existing_first = (
-            db.query(AnalyticsEvent.id)
-            .filter(
-                AnalyticsEvent.project_id == project.id,
-                AnalyticsEvent.event_name == "first_feedback_received",
-            )
-            .first()
-        )
-        if existing_first is None:
-            db.add(AnalyticsEvent(
-                event_name="first_feedback_received",
-                visitor_id=secrets.token_hex(16),  # system ID; never reviewer cookie
-                user_id=project.owner_id,           # attributed to maker
-                project_id=project.id,
-            ))
-
+    # The first-feedback analytics event is recorded *after* this transaction
+    # commits, in its own session (see below). It used to be inserted here,
+    # which meant a failing analytics write rolled back the stored response --
+    # losing real feedback to protect a counter.
     db.commit()
     db.refresh(response)
+
+    # The response is durable. Record the authoritative first-feedback event
+    # independently: analytics storage must never decide whether feedback (or
+    # the notification scheduling below) survives. The helper swallows and
+    # logs its own failures; the guard here is defense-in-depth at the boundary.
+    if is_first_feedback:
+        try:
+            record_first_feedback_event(project.id, project.owner_id)
+        except Exception:
+            logger.exception("first_feedback_received recording failed at route boundary")
 
     # The response is already durable. Scheduling uses its own session and
     # swallows every failure, so notification work can never turn a successful
