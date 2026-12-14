@@ -7,5 +7,5 @@ httpx==0.29.0
 python-dotenv==1.2.4
 sqlalchemy==2.1.9
 itsdangerous==2.2.0
-psycopg[binary]==3.3.9
+psycopg[binary]==3.3.10
 resend==2.56.3
