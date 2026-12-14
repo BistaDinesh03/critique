@@ -8,7 +8,7 @@ function trackPageView() {
     trackEvent(eventName, projectId);
 }
 
-function trackEvent(eventName, projectId) {
+function trackEvent(eventName, projectId, options) {
     // Strict validation - never send invalid events. The allowlist is
     // generated from backend/app/routes_analytics.py VALID_EVENTS so the two
     // sides cannot drift; see static/analytics_events.js.
@@ -20,6 +20,14 @@ function trackEvent(eventName, projectId) {
     if (projectId && !isNaN(projectId)) {
         url += '&project_id=' + parseInt(projectId);
     }
+    // An analytics caller may pass the X-Request-ID of the request it is
+    // reporting on (for example a failed feedback submit) so the server can
+    // log the two together. The id is opaque, never a person, and is checked
+    // against the server's accepted shape before it is sent.
+    var requestId = options && options.requestId;
+    if (requestId && /^[A-Za-z0-9-]{1,64}$/.test(requestId)) {
+        url += '&request_id=' + encodeURIComponent(requestId);
+    }
     url += '&event_key=' + newEventKey();
     sendEvent(url, 0);
 }
@@ -28,6 +36,12 @@ function trackEvent(eventName, projectId) {
 // is sent again with the same event_key, which the server stores only once.
 // Each event is retried at most twice, and at most MAX_RETRYING wait at a time.
 var RETRY_DELAYS_MS = [1000, 4000];
+// A 429 means we are the load the limiter is absorbing. The event_key still
+// makes one retry idempotent, so a single retry is safe, but it waits longer
+// and is never repeated in a burst: at most one 429 retry per event, capped at
+// 15s even if the server asks for more.
+var RATE_LIMIT_RETRY_DELAY_MS = 5000;
+var RATE_LIMIT_RETRY_MAX_DELAY_MS = 15000;
 var MAX_RETRYING = 20;
 var retrying = 0;
 
@@ -36,7 +50,12 @@ function sendEvent(url, attempt) {
     // GitHub sign-in link), so paired click events are not cancelled
     // independently by the browser and lost.
     fetch(url, { method: 'POST', credentials: 'same-origin', keepalive: true }).then(function(response) {
-        if (response && response.status === 503) retryEvent(url, attempt);
+        if (!response) return;
+        if (response.status === 503) {
+            retryEvent(url, attempt);
+        } else if (response.status === 429 && attempt === 0) {
+            retryRateLimited(url, response);
+        }
     }, function() {
         retryEvent(url, attempt);
     });
@@ -49,6 +68,26 @@ function retryEvent(url, attempt) {
         retrying--;
         sendEvent(url, attempt + 1);
     }, RETRY_DELAYS_MS[attempt]);
+}
+
+function retryRateLimited(url, response) {
+    if (retrying >= MAX_RETRYING) return;
+    var delay = RATE_LIMIT_RETRY_DELAY_MS;
+    var header = null;
+    try {
+        header = response.headers && response.headers.get ? response.headers.get('Retry-After') : null;
+    } catch (e) {
+        header = null;
+    }
+    var seconds = parseInt(header, 10);
+    if (!isNaN(seconds) && seconds > 0) {
+        delay = Math.min(seconds * 1000, RATE_LIMIT_RETRY_MAX_DELAY_MS);
+    }
+    retrying++;
+    setTimeout(function() {
+        retrying--;
+        sendEvent(url, 1);
+    }, delay);
 }
 
 function newEventKey() {

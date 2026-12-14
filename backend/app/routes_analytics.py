@@ -1,3 +1,4 @@
+import logging
 import re
 
 from fastapi import APIRouter, Depends, Request, HTTPException
@@ -10,9 +11,16 @@ from app.models import Project, User
 from app.rate_limit import rate_limit
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
+logger = logging.getLogger(__name__)
 
 # A random key (crypto.randomUUID() or 32 hex digits), never text.
 _EVENT_KEY_PATTERN = re.compile(r"^[0-9a-f-]{32,36}$")
+
+# Same shape the request-id middleware accepts (backend/app/main.py). An
+# analytics caller may echo the X-Request-ID of the request it is reporting on
+# so the event and the server log line can be joined. It is logged, never
+# stored, and never treated as an identifier of a person.
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 VALID_EVENTS = {
     "page_view",
@@ -75,6 +83,7 @@ def track(
     request: Request,
     project_id: int = None,
     event_key: str = None,
+    request_id: str = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user_optional),
     _: None = Depends(rate_limit("analytics")),
@@ -84,6 +93,11 @@ def track(
         raise HTTPException(status_code=400, detail="Invalid event name")
     if event_key is not None and not _EVENT_KEY_PATTERN.match(event_key):
         raise HTTPException(status_code=400, detail="Invalid event key")
+
+    # An invalid correlation id is dropped rather than rejected: analytics must
+    # not turn a reporting detail into a failed write. Only a validated id is
+    # logged, which also keeps caller-controlled text out of the log.
+    correlation_id = request_id if request_id and _REQUEST_ID_PATTERN.fullmatch(request_id) else None
 
     visitor_id = get_or_create_visitor_id(request)
     user_id = current_user.id if current_user else None
@@ -103,6 +117,11 @@ def track(
         )
         # A write that failed is not acknowledged: 503 tells the client to retry.
         status = 200 if success else 503
+
+    if correlation_id is not None:
+        # Joins this event to the feedback request that produced it. No visitor,
+        # user, project, or free text is logged alongside it.
+        logger.info("analytics_event name=%s request_id=%s", event_name, correlation_id)
 
     response = JSONResponse({"ok": success}, status_code=status)
     set_visitor_cookie(response, visitor_id)

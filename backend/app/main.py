@@ -74,6 +74,20 @@ class RateLimitHeadersMiddleware(BaseHTTPMiddleware):
 _FEEDBACK_SUBMIT_PATH_RE = re.compile(r"^/api/projects/\d+/responses$")
 
 
+def log_feedback_outcome(request: Request, status_code: int) -> None:
+    """Log a feedback submission's HTTP status and request id, never the body.
+
+    Shared by the normal-path middleware and the catch-all exception handler so
+    an unhandled 500 emits the same correlation line exactly once.
+    """
+    if request.method == "POST" and _FEEDBACK_SUBMIT_PATH_RE.match(request.url.path):
+        logging.getLogger("app.feedback").info(
+            "feedback_submit status=%s request_id=%s",
+            status_code,
+            getattr(request.state, "request_id", "-"),
+        )
+
+
 class FeedbackOutcomeLogMiddleware(BaseHTTPMiddleware):
     """Record the HTTP status of feedback submissions, with no personal data.
 
@@ -87,12 +101,7 @@ class FeedbackOutcomeLogMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request, call_next):
         response = await call_next(request)
-        if request.method == "POST" and _FEEDBACK_SUBMIT_PATH_RE.match(request.url.path):
-            logging.getLogger("app.feedback").info(
-                "feedback_submit status=%s request_id=%s",
-                response.status_code,
-                getattr(request.state, "request_id", "-"),
-            )
+        log_feedback_outcome(request, response.status_code)
         return response
 
 
@@ -256,8 +265,25 @@ def _page_response(
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request, exc):
-    """Generic error handler that doesn't leak stack traces."""
-    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+    """Generic error handler that doesn't leak stack traces.
+
+    Starlette's ``ServerErrorMiddleware`` sits outside the user middleware
+    stack, so the normal ``RequestIDMiddleware`` and
+    ``FeedbackOutcomeLogMiddleware`` epilogues never run for an unhandled
+    exception. Re-apply the correlation here: a valid ``X-Request-ID`` on the
+    response and the same ``feedback_submit status=500`` line the middleware
+    would have written, without exposing the exception itself.
+    """
+    request_id = getattr(request.state, "request_id", None)
+    if not isinstance(request_id, str) or not _REQUEST_ID_RE.fullmatch(request_id):
+        request_id = uuid.uuid4().hex
+        request.state.request_id = request_id
+    log_feedback_outcome(request, 500)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+        headers={"X-Request-ID": request_id},
+    )
 
 
 def _wants_html(request: Request) -> bool:

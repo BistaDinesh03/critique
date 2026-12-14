@@ -169,6 +169,8 @@ function hydrateElement(parent, html) {
         child.className = value;
       } else if (name === 'disabled') {
         child.disabled = true;
+      } else if (name === 'hidden') {
+        child.hidden = true;
       } else if (name === 'checked') {
         child.checked = true;
       } else if (name === 'value') {
@@ -211,6 +213,16 @@ function makeElement(tagName, created) {
     attributes: {},
     children: [],
     parentNode: null,
+    // In the real DOM `hidden` reflects the attribute in both directions, and
+    // pages rely on that: some toggle it as a property, others through
+    // setAttribute/removeAttribute, and the markup parser sets the attribute.
+    get hidden() {
+      return 'hidden' in this.attributes;
+    },
+    set hidden(value) {
+      if (value) this.setAttribute('hidden', '');
+      else this.removeAttribute('hidden');
+    },
     classList: {
       add(...names) {
         names.forEach((name) => name && classes.add(name));
