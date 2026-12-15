@@ -240,11 +240,28 @@ def test_csrf_token_rotated_on_login():
         db.add(elt)
         db.commit()
 
+        # GET now renders the confirmation page (200) without consuming the
+        # token, and sets a fresh CSRF cookie for the form.
         response = test_client.get(f"/auth/email/verify?token={raw_token}", follow_redirects=False)
-        assert response.status_code in (302, 303, 307)
+        assert response.status_code == 200
+        _page_cookie = SimpleCookie()
+        for _h in response.headers.get_list("set-cookie"):
+            _page_cookie.load(_h)
+        page_csrf = _page_cookie[CSRF_COOKIE_NAME].value
+        assert page_csrf is not None
+        assert page_csrf != initial_csrf
+
+        # The explicit POST consumes the token and rotates CSRF again at the
+        # authentication boundary.
+        confirmed = test_client.post(
+            "/auth/email/verify",
+            data={"token": raw_token, "csrf_token": page_csrf},
+            follow_redirects=False,
+        )
+        assert confirmed.status_code in (302, 303, 307)
         new_csrf = test_client.cookies.get(CSRF_COOKIE_NAME, domain="testserver.local")
         assert new_csrf is not None
-        assert new_csrf != initial_csrf
+        assert new_csrf != page_csrf
     finally:
         db.query(EmailLoginToken).filter(EmailLoginToken.email == email).delete()
         _delete_analytics_for_email(db, email)

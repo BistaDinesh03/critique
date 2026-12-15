@@ -248,21 +248,21 @@ def _render_email_html(login_url: str) -> str:
     """Render the magic-link sign-in email. No user-controlled content interpolated."""
     safe_url = _esc(login_url)
     body_html = (
-        f'<p style="margin:0 0 8px 0;font-size:14px;line-height:22px;color:{_MUTED};">This link expires in 15 minutes and can only be used once.</p>'
+        f'<p style="margin:0 0 8px 0;font-size:14px;line-height:22px;color:{_MUTED};">This link expires in 24 hours and can only be used once.</p>'
         f'<p style="margin:0 0 8px 0;font-size:14px;line-height:22px;color:{_MUTED};">If the button doesn\'t work, copy and paste this URL into your browser:</p>'
         f'<p style="margin:0 0 24px 0;word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:20px;">'
         f'<a href="{safe_url}" style="color:{_BRAND_BLUE};text-decoration:underline;">{safe_url}</a></p>'
     )
     return _render_email_shell(
         title="Your Critique sign-in link",
-        preheader="Your secure sign-in link for Critique. Expires in 15 minutes.",
+        preheader="Your secure sign-in link for Critique. Expires in 24 hours.",
         eyebrow="SIGN IN",
         heading="Your Critique sign-in link",
         intro="You requested a secure sign-in link for Critique. Use the button below to continue.",
         body_html=body_html,
         cta_label="Continue to Critique",
         cta_url=login_url,
-        cta_note="For your security, this link works once and expires in 15 minutes.",
+        cta_note="For your security, this link works once and expires in 24 hours.",
         footer_reason="You received this email because someone requested a sign-in link for this address. If it wasn't you, you can safely ignore this message.",
     )
 
@@ -274,7 +274,7 @@ def _render_email_text(login_url: str) -> str:
         heading="Your Critique sign-in link",
         intro="You requested a secure sign-in link for Critique. Open the link below to continue:",
         body_lines=[
-            "This link expires in 15 minutes and can only be used once.",
+            "This link expires in 24 hours and can only be used once.",
             "If you didn't request this, you can safely ignore this message.",
         ],
         cta_label="Continue to Critique",
@@ -343,21 +343,21 @@ def _render_verification_html(verify_url: str) -> str:
     """Render the notification-email verification message. No user content."""
     safe_url = _esc(verify_url)
     body_html = (
-        f'<p style="margin:0 0 8px 0;font-size:14px;line-height:22px;color:{_MUTED};">This link expires in 15 minutes and can only be used once. It confirms this address for Critique feedback notifications on your account; it does not sign you in.</p>'
+        f'<p style="margin:0 0 8px 0;font-size:14px;line-height:22px;color:{_MUTED};">This link expires in 24 hours and can only be used once. It confirms this address for Critique feedback notifications on your account; it does not sign you in.</p>'
         f'<p style="margin:0 0 8px 0;font-size:14px;line-height:22px;color:{_MUTED};">If the button doesn\'t work, copy and paste this URL into your browser:</p>'
         f'<p style="margin:0 0 24px 0;word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:20px;">'
         f'<a href="{safe_url}" style="color:{_BRAND_BLUE};text-decoration:underline;">{safe_url}</a></p>'
     )
     return _render_email_shell(
         title="Verify your email for Critique notifications",
-        preheader="Verify this email address for Critique feedback notifications. Expires in 15 minutes.",
+        preheader="Verify this email address for Critique feedback notifications. Expires in 24 hours.",
         eyebrow="EMAIL VERIFICATION",
         heading="Verify your email address",
         intro="You asked to use this address for Critique feedback notifications. Confirm it below.",
         body_html=body_html,
         cta_label="Verify email address",
         cta_url=verify_url,
-        cta_note="For your security, this link works once and expires in 15 minutes.",
+        cta_note="For your security, this link works once and expires in 24 hours.",
         footer_reason="You received this email because it was added to a Critique account. If it wasn't you, you can safely ignore this message — nothing will be connected.",
     )
 
@@ -369,7 +369,7 @@ def _render_verification_text(verify_url: str) -> str:
         heading="Verify your email address",
         intro="You asked to use this address for Critique feedback notifications. Open the link below to confirm it:",
         body_lines=[
-            "This link expires in 15 minutes and can only be used once.",
+            "This link expires in 24 hours and can only be used once.",
             "If you didn't request this, you can safely ignore this message.",
         ],
         cta_label="Verify email address",

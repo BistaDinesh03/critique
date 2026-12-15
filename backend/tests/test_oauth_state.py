@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from app import auth as auth_module
 from app.analytics import VISITOR_COOKIE_NAME
 from app.auth import OAUTH_STATE_COOKIE_NAME, RETURN_TO_COOKIE_NAME
+from app.csrf import CSRF_COOKIE_NAME
 from app.database import SessionLocal, init_db
 from app.main import app
 from app.models import AnalyticsEvent, EmailLoginToken, User
@@ -588,7 +589,17 @@ def test_email_login_works_while_an_oauth_state_is_pending(client, github):
     finally:
         db.close()
 
-    verified = client.get("/auth/email/verify?token=" + raw_token, follow_redirects=False)
+    page = client.get("/auth/email/verify?token=" + raw_token, follow_redirects=False)
+    assert page.status_code == 200  # confirmation page; nothing consumed yet
+    _page_cookie = SimpleCookie()
+    for _h in page.headers.get_list("set-cookie"):
+        _page_cookie.load(_h)
+    csrf = _page_cookie[CSRF_COOKIE_NAME].value
+    verified = client.post(
+        "/auth/email/verify",
+        data={"token": raw_token, "csrf_token": csrf},
+        follow_redirects=False,
+    )
     assert verified.status_code in (302, 307)
     assert "critique_session" in verified.cookies
     assert client.get("/auth/check", follow_redirects=False).status_code == 200

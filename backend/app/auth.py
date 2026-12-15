@@ -1,6 +1,6 @@
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import RedirectResponse, JSONResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -8,12 +8,14 @@ from app.config import settings
 from app.database import get_db
 from app.models import User
 from app.analytics import get_or_create_visitor_id, set_visitor_cookie, track_event
-from app.csrf import generate_csrf_token, set_csrf_cookie, require_csrf
+from app.csrf import CSRF_COOKIE_NAME, generate_csrf_token, set_csrf_cookie, require_csrf
 from app.rate_limit import rate_limit
 from app.ip_hash import hash_ip as _shared_hash_ip
 import hashlib
 import hmac
+import html
 import secrets
+from urllib.parse import parse_qs
 import time
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
@@ -706,7 +708,7 @@ def email_start(
         raw_token = secrets.token_urlsafe(32)
         token_hash = _hash_token(raw_token)
         now = datetime.now(timezone.utc)
-        expires_at = now + timedelta(minutes=15)
+        expires_at = now + EMAIL_TOKEN_LIFETIME
 
         row = EmailLoginToken(
             email=normalized,
@@ -737,17 +739,160 @@ def email_start(
     return {"ok": True, "sent": sent}
 
 
+# Phase 0 security decision, applied in Phase 2's confirmation change: email
+# tokens (login and notification verification) live 24 hours from issuance,
+# because link scanners/previews may open the URL well before the human does.
+# This only sets expiry for *newly issued* tokens; already-issued tokens keep
+# the expiry they were created with -- nothing is extended or backfilled.
+EMAIL_TOKEN_LIFETIME = timedelta(hours=24)
+
+
+def _classify_token(db: Session, token_hash: str, purpose: str, now: datetime) -> str:
+    """Read-only token classification for the GET confirmation page.
+
+    Returns "ok", "invalid" (unknown, wrong purpose, or already used), or
+    "expired". Never marks anything used -- GET must not consume tokens, so
+    scanners and mail previews opening the link cannot burn it.
+    """
+    row = (
+        db.query(EmailLoginToken)
+        .filter(
+            EmailLoginToken.token_hash == token_hash,
+            EmailLoginToken.purpose == purpose,
+        )
+        .first()
+    )
+    if row is None or row.used_at is not None:
+        return "invalid"
+    expires_at = row.expires_at
+    if expires_at is not None:
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= now:
+            return "expired"
+    return "ok"
+
+
+def _token_confirmation_response(
+    *, action: str, token: str, csrf_token: str, title: str, heading: str, intro: str, button_label: str
+) -> HTMLResponse:
+    """Minimal same-origin confirmation page for a token link.
+
+    No external scripts, styles, images, or assets (nothing for a scanner to
+    fetch and nothing to leak the token to third parties); the only request
+    it can make is the explicit form POST back to ``action``. The CSRF token
+    is embedded as a hidden field and must match the cookie set alongside.
+    """
+    esc = lambda v: html.escape(str(v), quote=True)  # noqa: E731
+    body = (
+        "<!DOCTYPE html>\n"
+        '<html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{esc(title)}</title>"
+        "<style>"
+        "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;"
+        "margin:0;background:#f6f6f3;color:#16181a;display:flex;min-height:100vh;"
+        "align-items:center;justify-content:center;padding:24px;box-sizing:border-box}"
+        "main{background:#fff;border:1px solid #ecece8;border-radius:12px;max-width:440px;"
+        "width:100%;padding:32px;box-sizing:border-box}"
+        "h1{font-size:24px;margin:0 0 12px}"
+        "p{color:#555;line-height:1.6;margin:0 0 20px}"
+        "button{background:#2563eb;color:#fff;border:0;border-radius:8px;padding:12px 20px;"
+        "font-size:16px;cursor:pointer;width:100%}"
+        "</style></head><body><main>"
+        f"<h1>{esc(heading)}</h1>"
+        f"<p>{esc(intro)}</p>"
+        f'<form method="post" action="{esc(action)}">'
+        f'<input type="hidden" name="token" value="{esc(token)}">'
+        f'<input type="hidden" name="csrf_token" value="{esc(csrf_token)}">'
+        f'<button type="submit">{esc(button_label)}</button>'
+        "</form>"
+        "<p style=\"margin-top:16px;margin-bottom:0\">This link can only be used once and expires 24 hours after it was sent.</p>"
+        "</main></body></html>"
+    )
+    return HTMLResponse(
+        body,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+async def _read_token_form(request: Request) -> dict:
+    """Parse a small urlencoded form body without extra dependencies."""
+    try:
+        raw = await request.body()
+    except Exception:
+        return {}
+    if len(raw) > 4096:
+        return {}
+    try:
+        parsed = parse_qs(raw.decode("utf-8", "strict"), keep_blank_values=True)
+    except (UnicodeDecodeError, ValueError):
+        return {}
+    return {key: values[0] for key, values in parsed.items() if values}
+
+
+def _form_csrf_valid(request: Request, submitted) -> bool:
+    """CSRF check for token-confirmation POSTs: cookie must match the form field."""
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    if not cookie_token or not submitted:
+        return False
+    if not cookie_token.isascii() or not str(submitted).isascii():
+        return False
+    return hmac.compare_digest(cookie_token, str(submitted))
+
+
 @router.get("/email/verify")
-def email_verify(
+def email_verify_page(
     request: Request,
     token: Optional[str] = None,
     db: Session = Depends(get_db),
     _: None = Depends(rate_limit("email_login_verify")),
 ):
-    """Consume a magic-link token, establish a session, and redirect."""
+    """Show the sign-in confirmation page WITHOUT consuming the token.
+
+    Mail scanners and link previews may open this URL automatically; GET
+    therefore only classifies the token (read-only) and renders a minimal
+    confirmation page. Only the explicit POST consumes it.
+    """
     visitor_id = get_or_create_visitor_id(request)
 
     if not token or len(token) > 200:
+        return _email_link_error_response(db, "email_link_invalid", visitor_id)
+
+    now = datetime.now(timezone.utc)
+    outcome = _classify_token(db, _hash_token(token), "login", now)
+    if outcome == "expired":
+        return _email_link_error_response(db, "email_link_expired", visitor_id)
+    if outcome != "ok":
+        return _email_link_error_response(db, "email_link_invalid", visitor_id)
+
+    csrf_token = generate_csrf_token()
+    response = _token_confirmation_response(
+        action="/auth/email/verify",
+        token=token,
+        csrf_token=csrf_token,
+        title="Continue to Critique",
+        heading="Continue to Critique",
+        intro="This sign-in link was requested for your email address. Press the button to finish signing in.",
+        button_label="Continue to Critique",
+    )
+    set_csrf_cookie(response, csrf_token)
+    set_visitor_cookie(response, visitor_id)
+    return response
+
+
+@router.post("/email/verify")
+async def email_verify(
+    request: Request,
+    db: Session = Depends(get_db),
+    _: None = Depends(rate_limit("email_login_verify")),
+):
+    """Consume a magic-link token on explicit confirmation, then sign in."""
+    visitor_id = get_or_create_visitor_id(request)
+
+    form = await _read_token_form(request)
+    token = form.get("token") or ""
+    if not _form_csrf_valid(request, form.get("csrf_token")) or not token or len(token) > 200:
         return _email_link_error_response(db, "email_link_invalid", visitor_id)
 
     token_hash = _hash_token(token)
@@ -877,7 +1022,7 @@ def email_verification_start(
     own address, an address owned by another account, a cooldown, and a
     malformed address are indistinguishable, so this reveals nothing about
     which addresses belong to other accounts. Tokens are hashed, single-use,
-    15-minute, and purpose-bound to this user; they never sign anyone in.
+    24-hour, and purpose-bound to this user; they never sign anyone in.
     """
     normalized = _normalize_email(payload.email)
 
@@ -900,7 +1045,7 @@ def email_verification_start(
                 email=normalized,
                 token_hash=_hash_token(raw_token),
                 created_at=now,
-                expires_at=now + timedelta(minutes=15),
+                expires_at=now + EMAIL_TOKEN_LIFETIME,
                 used_at=None,
                 requester_ip_hash=_hash_ip(_client_ip_for_hash(request)),
                 return_to=None,
@@ -920,9 +1065,43 @@ def email_verification_start(
 
 
 @router.get("/email/verify-notification")
-def email_verify_notification(
+def email_verify_notification_page(
     request: Request,
     token: Optional[str] = None,
+    db: Session = Depends(get_db),
+    _: None = Depends(rate_limit("email_login_verify")),
+):
+    """Show the verification confirmation page WITHOUT consuming the token.
+
+    Like the sign-in page, GET is read-only classification only, so mail
+    scanners/previews can open the link without burning it. Consumption and
+    verification happen exclusively on the explicit POST below.
+    """
+    failure = RedirectResponse("/?error=email_link")
+    if not token or len(token) > 200:
+        return failure
+
+    now = datetime.now(timezone.utc)
+    if _classify_token(db, _hash_token(token), "notification", now) != "ok":
+        return failure
+
+    csrf_token = generate_csrf_token()
+    response = _token_confirmation_response(
+        action="/auth/email/verify-notification",
+        token=token,
+        csrf_token=csrf_token,
+        title="Verify your email address",
+        heading="Verify your email address",
+        intro="This link was requested to connect an email address to your Critique account for feedback notifications. Press the button to confirm it.",
+        button_label="Verify email address",
+    )
+    set_csrf_cookie(response, csrf_token)
+    return response
+
+
+@router.post("/email/verify-notification")
+async def email_verify_notification(
+    request: Request,
     db: Session = Depends(get_db),
     _: None = Depends(rate_limit("email_login_verify")),
 ):
@@ -935,7 +1114,9 @@ def email_verify_notification(
     meantime is refused. Failures reuse the generic email-link error page.
     """
     failure = RedirectResponse("/?error=email_link")
-    if not token or len(token) > 200:
+    form = await _read_token_form(request)
+    token = form.get("token") or ""
+    if not _form_csrf_valid(request, form.get("csrf_token")) or not token or len(token) > 200:
         return failure
 
     now = datetime.now(timezone.utc)

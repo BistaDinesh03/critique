@@ -336,7 +336,7 @@
                         return;
                     }
                     if (!response.ok) throw new Error('verification request failed');
-                    emailFeedback.textContent = 'If that address can be used for your account, a verification link is on its way. It expires in 15 minutes.';
+                    emailFeedback.textContent = 'If that address can be used for your account, a verification link is on its way. It expires in 24 hours.';
                     emailInput.value = '';
                 } catch (error) {
                     emailFeedback.textContent = 'Could not send the verification link. Please try again.';

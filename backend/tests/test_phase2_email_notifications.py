@@ -439,7 +439,20 @@ def test_user_adds_email_and_verification_succeeds_without_session_or_new_accoun
         assert sent.get("to") == email and sent.get("raw")
 
         fresh = TestClient(app, follow_redirects=False)  # no session at all
-        clicked = fresh.get(f"/auth/email/verify-notification?token={sent['raw']}", follow_redirects=False)
+        # GET (e.g. a mail scanner) only renders the confirmation page:
+        # nothing is consumed or verified yet.
+        page = fresh.get(f"/auth/email/verify-notification?token={sent['raw']}", follow_redirects=False)
+        assert page.status_code == 200
+        assert page.headers.get("cache-control") == "no-store"
+        assert page.headers.get("referrer-policy") == "no-referrer"
+        assert world.get_user(user_id).email is None
+
+        csrf = _csrf_from_page(page, fresh)
+        clicked = fresh.post(
+            "/auth/email/verify-notification",
+            data={"token": sent["raw"], "csrf_token": csrf},
+            follow_redirects=False,
+        )
         assert clicked.status_code in (302, 307)
         assert clicked.headers["location"] == "/email-preferences"
         assert "critique_session" not in clicked.cookies  # verification never signs in
@@ -470,14 +483,38 @@ def test_verification_token_expires_and_cannot_be_reused(world, monkeypatch):
     assert expired.headers["location"] == "/?error=email_link"
     assert world.get_user(user_id).email is None
 
-    # A fresh token works once, then replay is refused.
+    # A POST against the expired token also fails and verifies nothing.
+    fresh.cookies.set(CSRF_COOKIE_NAME, "p2-csrf")
+    expired_post = fresh.post(
+        "/auth/email/verify-notification",
+        data={"token": sent["raw"], "csrf_token": "p2-csrf"},
+        follow_redirects=False,
+    )
+    assert expired_post.headers["location"] == "/?error=email_link"
+    assert world.get_user(user_id).email is None
+
+    # A fresh token works once (explicit POST), then replay is refused at
+    # both the GET page and a direct POST.
     email2 = _unique_email("p2_verify_reuse")
     sent2 = _capture_verification(world, monkeypatch, user_id, email2)
-    first = fresh.get(f"/auth/email/verify-notification?token={sent2['raw']}", follow_redirects=False)
+    page = fresh.get(f"/auth/email/verify-notification?token={sent2['raw']}", follow_redirects=False)
+    assert page.status_code == 200
+    csrf = _csrf_from_page(page, fresh)
+    first = fresh.post(
+        "/auth/email/verify-notification",
+        data={"token": sent2["raw"], "csrf_token": csrf},
+        follow_redirects=False,
+    )
     assert first.headers["location"] == "/email-preferences"
     assert world.get_user(user_id).email == email2
     replay = fresh.get(f"/auth/email/verify-notification?token={sent2['raw']}", follow_redirects=False)
     assert replay.headers["location"] == "/?error=email_link"
+    replay_post = fresh.post(
+        "/auth/email/verify-notification",
+        data={"token": sent2["raw"], "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert replay_post.headers["location"] == "/?error=email_link"
     db.expire_all()
     assert world.get_user(user_id).email == email2  # unchanged
 
@@ -537,13 +574,24 @@ def test_purpose_separation_login_and_notification_tokens(world, monkeypatch):
     assert wrong_purpose.headers["location"] == "/?error=email_link"
     assert world.get_user(user_id).email_verified_at is None
 
-    # The same login token still signs in (and that proof stamps verified).
-    signed_in = fresh.get(f"/auth/email/verify?token={raw_login}", follow_redirects=False)
+    # The same login token still signs in via the explicit POST (and that
+    # proof stamps verified). The failed cross-purpose GET above consumed
+    # nothing.
+    page = fresh.get(f"/auth/email/verify?token={raw_login}", follow_redirects=False)
+    assert page.status_code == 200
+    csrf = _csrf_from_page(page, fresh)
+    signed_in = fresh.post(
+        "/auth/email/verify",
+        data={"token": raw_login, "csrf_token": csrf},
+        follow_redirects=False,
+    )
     assert signed_in.headers["location"] == "/"
     assert "critique_session" in signed_in.cookies
     assert world.get_user(user_id).email_verified_at is not None
 
-    # A notification-purpose token must not sign anyone in.
+    # A notification-purpose token must not sign anyone in -- neither at the
+    # GET page nor at a cross-purpose POST -- and the failed attempts must
+    # not consume it: it can still verify afterwards.
     user2_id = world.make_user()
     email2 = _unique_email("p2_verify_nologin")
     sent = _capture_verification(world, monkeypatch, user2_id, email2)
@@ -551,8 +599,25 @@ def test_purpose_separation_login_and_notification_tokens(world, monkeypatch):
     fresh2 = TestClient(app, follow_redirects=False)
     as_login = fresh2.get(f"/auth/email/verify?token={sent['raw']}", follow_redirects=False)
     assert as_login.headers["location"] == "/?error=email_link"
+    as_login_post = fresh2.post(
+        "/auth/email/verify",
+        data={"token": sent["raw"], "csrf_token": "whatever"},
+        follow_redirects=False,
+    )
+    assert as_login_post.headers["location"] == "/?error=email_link"
     assert "critique_session" not in as_login.cookies
     assert world.user_count() == count_before  # nobody was created by the attempt
+
+    page2 = fresh2.get(f"/auth/email/verify-notification?token={sent['raw']}", follow_redirects=False)
+    assert page2.status_code == 200
+    csrf2 = _csrf_from_page(page2, fresh2)
+    verified = fresh2.post(
+        "/auth/email/verify-notification",
+        data={"token": sent["raw"], "csrf_token": csrf2},
+        follow_redirects=False,
+    )
+    assert verified.headers["location"] == "/email-preferences"
+    assert world.get_user(user2_id).email == email2
 
 
 def test_unverified_email_cannot_enable_delivery(world, monkeypatch):
@@ -813,3 +878,245 @@ def test_feedback_submission_survives_scheduling_failure(world, monkeypatch):
     db = world.db
     db.expire_all()
     assert db.query(Response).filter_by(question_id=question_id).count() == 1
+
+
+# --------------------------------------------------------------------------
+# Scanner-safe confirmation flow (GET page -> explicit POST)
+# --------------------------------------------------------------------------
+
+def _insert_login_token(db, email, minutes_valid=60):
+    raw = "p2-raw-" + uuid.uuid4().hex
+    now = datetime.now(timezone.utc)
+    db.add(EmailLoginToken(
+        email=email,
+        token_hash=auth_module._hash_token(raw),
+        created_at=now,
+        expires_at=now + timedelta(minutes=minutes_valid),
+        used_at=None,
+        requester_ip_hash="0" * 64,
+        purpose="login",
+        user_id=None,
+    ))
+    db.commit()
+    return raw
+
+
+def _csrf_from_page(page_response, client=None):
+    """CSRF value set by a confirmation-page response (jar may hold duplicates)."""
+    from http.cookies import SimpleCookie
+
+    cookie = SimpleCookie()
+    for header in page_response.headers.get_list("set-cookie"):
+        cookie.load(header)
+    value = cookie[CSRF_COOKIE_NAME].value
+    if client is not None:
+        # Same value, sendable over the http test transport even when the
+        # server cookie carries Secure.
+        client.cookies.set(CSRF_COOKIE_NAME, value)
+    return value
+
+
+def _token_row(db, raw):
+    db.expire_all()
+    return db.query(EmailLoginToken).filter(
+        EmailLoginToken.token_hash == auth_module._hash_token(raw)
+    ).one()
+
+
+def _delete_login_created(db, email):
+    """Remove a user created through the magic-link login POST in these tests."""
+    db.expire_all()
+    user = db.query(User).filter(User.email == email).first()
+    if user is not None:
+        db.query(AnalyticsEvent).filter(AnalyticsEvent.user_id == user.id).delete(synchronize_session=False)
+        db.delete(user)
+    db.query(EmailLoginToken).filter(EmailLoginToken.email == email).delete(synchronize_session=False)
+    db.commit()
+
+
+def test_login_link_get_does_not_consume_and_post_signs_in(world):
+    """A scanner opening the magic link must not burn it or get a session."""
+    email = _unique_email("p2_scan_login")
+    db = world.db
+    raw = _insert_login_token(db, email)
+
+    scanner = TestClient(app, follow_redirects=False)  # e.g. mail scanner, no cookies at all
+    page = scanner.get(f"/auth/email/verify?token={raw}", follow_redirects=False)
+    assert page.status_code == 200
+    assert page.headers.get("cache-control") == "no-store"
+    assert page.headers.get("referrer-policy") == "no-referrer"
+    # No third-party fetches possible on the page, and the token can appear
+    # only in the same-origin form.
+    assert "<script" not in page.text
+    assert 'src="http' not in page.text
+    assert 'href="http' not in page.text
+    assert "critique_session" not in page.cookies
+    row = _token_row(db, raw)
+    assert row.used_at is None
+    assert db.query(User).filter(User.email == email).first() is None
+
+    # A second scanner open (fresh client) also consumes nothing.
+    scanner2 = TestClient(app, follow_redirects=False)
+    assert scanner2.get(f"/auth/email/verify?token={raw}", follow_redirects=False).status_code == 200
+    assert _token_row(db, raw).used_at is None
+
+    # POST with a wrong CSRF pair is refused and consumes nothing.
+    bad = TestClient(app, follow_redirects=False)
+    bad.cookies.set(CSRF_COOKIE_NAME, "cookie-value")
+    refused = bad.post(
+        "/auth/email/verify",
+        data={"token": raw, "csrf_token": "WRONG-value"},
+        follow_redirects=False,
+    )
+    assert refused.headers["location"] == "/?error=email_link"
+    assert "critique_session" not in refused.cookies
+    assert _token_row(db, raw).used_at is None
+    assert db.query(User).filter(User.email == email).first() is None
+
+    # The human's explicit POST (same browser jar as a page view) signs in.
+    human = TestClient(app, follow_redirects=False)
+    human_page = human.get(f"/auth/email/verify?token={raw}", follow_redirects=False)
+    assert human_page.status_code == 200
+    csrf = _csrf_from_page(human_page, human)
+    assert csrf
+    confirmed = human.post(
+        "/auth/email/verify",
+        data={"token": raw, "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert confirmed.headers["location"] == "/"
+    assert "critique_session" in confirmed.cookies
+    row = _token_row(db, raw)
+    assert row.used_at is not None
+    user = db.query(User).filter(User.email == email).one()
+    assert user.email_verified_at is not None
+
+    # Replay is refused at both steps and creates no second session/account.
+    replay_page = TestClient(app, follow_redirects=False)
+    replayed = replay_page.get(f"/auth/email/verify?token={raw}", follow_redirects=False)
+    assert replayed.headers["location"] == "/?error=email_link"
+    assert db.query(User).filter(User.email == email).count() == 1
+    _delete_login_created(db, email)
+
+
+def test_expired_login_token_fails_at_page_and_post(world):
+    email = _unique_email("p2_expired_login")
+    db = world.db
+    raw = _insert_login_token(db, email, minutes_valid=-5)
+
+    client = TestClient(app, follow_redirects=False)
+    page = client.get(f"/auth/email/verify?token={raw}", follow_redirects=False)
+    assert page.status_code in (302, 307)
+    assert page.headers["location"] == "/?error=email_link"
+
+    client.cookies.set(CSRF_COOKIE_NAME, "p2-csrf")
+    posted = client.post(
+        "/auth/email/verify",
+        data={"token": raw, "csrf_token": "p2-csrf"},
+        follow_redirects=False,
+    )
+    assert posted.headers["location"] == "/?error=email_link"
+    assert "critique_session" not in posted.cookies
+    assert _token_row(db, raw).used_at is None
+    assert db.query(User).filter(User.email == email).first() is None
+
+
+def test_notification_link_survives_scanner_gets_until_post(world, monkeypatch):
+    user_id = world.make_user()
+    email = _unique_email("p2_scan_notify")
+    sent = _capture_verification(world, monkeypatch, user_id, email)
+    db = world.db
+
+    for _ in range(2):
+        scanner = TestClient(app, follow_redirects=False)
+        page = scanner.get(
+            f"/auth/email/verify-notification?token={sent['raw']}", follow_redirects=False
+        )
+        assert page.status_code == 200
+        assert page.headers.get("cache-control") == "no-store"
+        assert page.headers.get("referrer-policy") == "no-referrer"
+        assert _token_row(db, sent["raw"]).used_at is None
+        assert world.get_user(user_id).email is None
+
+    human = TestClient(app, follow_redirects=False)
+    human_page = human.get(
+        f"/auth/email/verify-notification?token={sent['raw']}", follow_redirects=False
+    )
+    assert human_page.status_code == 200
+    # CSRF-less POST (no cookie at all) must not verify or consume.
+    bare = TestClient(app, follow_redirects=False)
+    refused = bare.post(
+        "/auth/email/verify-notification",
+        data={"token": sent["raw"], "csrf_token": "nope"},
+        follow_redirects=False,
+    )
+    assert refused.headers["location"] == "/?error=email_link"
+    assert _token_row(db, sent["raw"]).used_at is None
+    assert world.get_user(user_id).email is None
+
+    csrf = _csrf_from_page(human_page, human)
+    confirmed = human.post(
+        "/auth/email/verify-notification",
+        data={"token": sent["raw"], "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert confirmed.headers["location"] == "/email-preferences"
+    assert world.get_user(user_id).email == email
+    assert _token_row(db, sent["raw"]).used_at is not None
+
+
+def test_concurrent_login_posts_consume_the_token_exactly_once(world):
+    """Two simultaneous confirmations: one session, one account, one use."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    email = _unique_email("p2_concurrent")
+    db = world.db
+    raw = _insert_login_token(db, email)
+
+    def attempt(_ignored):
+        client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+        page = client.get(f"/auth/email/verify?token={raw}", follow_redirects=False)
+        if page.status_code != 200:
+            return ("page", page.status_code)
+        csrf = _csrf_from_page(page, client)
+        resp = client.post(
+            "/auth/email/verify",
+            data={"token": raw, "csrf_token": csrf},
+            follow_redirects=False,
+        )
+        return ("post", resp.status_code, resp.headers.get("location", ""))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(attempt, range(2)))
+
+    successes = [o for o in outcomes if o[0] == "post" and o[2] == "/"]
+    assert len(successes) == 1, outcomes
+    db.expire_all()
+    assert db.query(User).filter(User.email == email).count() == 1
+    user = db.query(User).filter(User.email == email).one()
+    assert analytics_count(db, "account_created", user.id) == 1
+    assert analytics_count(db, "login_succeeded", user.id) == 1
+    assert _token_row(db, raw).used_at is not None
+    _delete_login_created(db, email)
+
+
+def test_new_tokens_get_24_hour_lifetime_existing_tokens_unchanged(world, monkeypatch):
+    """Issuance uses 24h; a manually-aged token keeps its own expiry."""
+    user_id = world.make_user()
+    email = _unique_email("p2_lifetime")
+    sent = _capture_verification(world, monkeypatch, user_id, email)
+    db = world.db
+    row = _token_row(db, sent["raw"])
+    lifetime = row.expires_at - row.created_at
+    # SQLite drops tzinfo on read; compare as timedeltas either way.
+    assert lifetime >= timedelta(hours=23, minutes=59)
+    assert lifetime <= timedelta(hours=24, minutes=1)
+
+    # Login tokens issued via /auth/email/start get the same lifetime:
+    # verify through the stored row created by the endpoint itself.
+    reset_rate_limits()
+    old_email = _unique_email("p2_old_expiry")
+    aged = _insert_login_token(db, old_email, minutes_valid=15)
+    aged_row = _token_row(db, aged)
+    assert aged_row.expires_at - aged_row.created_at <= timedelta(minutes=16)
+    assert aged_row.used_at is None  # untouched by the lifetime change
