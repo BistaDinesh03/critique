@@ -208,15 +208,30 @@ privacy guarantees, configuration, and the GitHub-only-no-email limitation.
 | POST | `/api/analytics/track?event_name=...&project_id=...&event_key=...` | Optional | `analytics` | Parameters are passed in the query string (no request body). `event_name` must be on the server-side allowlist or the request is rejected with `400 {"detail": "Invalid event name"}`. Returns `{"ok": bool}` and sets/refreshes the visitor cookie: `200 {"ok": true}` when the event is stored, `200 {"ok": false}` for a `project_id` that doesn't exist, and `503 {"ok": false}` when the write failed, which the client may retry. The optional `event_key` (32 to 36 lowercase hex digits and hyphens, such as a `crypto.randomUUID()`; `400 {"detail": "Invalid event key"}` otherwise) makes retries safe: a second request with a key that is already stored returns `200 {"ok": true}` without adding a row. Only a SHA-256 digest of the key is stored. `static/analytics.js` sends a new key with each event and retries a 503 or an unanswered request at most twice, after 1 s and 4 s. Stores only the
   event name, an anonymous visitor ID, optional user/project IDs, and a
   timestamp — no IP addresses, free-form text, or third-party scripts. |
-| GET | `/api/analytics/dashboard` | Required (owner allowlist) | — | Aggregated totals for the site owner; `403` for other signed-in users. Supports optional `start` and `end` ISO 8601 query parameters for date-range filtering. |
+| GET | `/api/analytics/dashboard` | Required (owner allowlist) | — | Aggregated totals for the site owner; `403` for other signed-in users. Supports optional `start` (inclusive) and `end` (exclusive) ISO 8601 UTC query parameters. With neither parameter the response is labeled **All time**, never silently weekly or monthly. `start >= end` or an invalid date returns `400`. Read-only: dashboard requests never create, change, or delete analytics rows. |
 
 ### Dashboard response
 
-Returns `totals`, `event_ratios`, `range`, and `labels`. `event_ratios` are **event-count ratios**, not unique-user conversion rates; `labels` explains this and the legacy/authoritative event pairs.
+Returns `totals`, `event_ratios`, `range`, and `labels`. Counts are raw event totals in the selected window; `labels` explains legacy versus authoritative instrumentation and each ratio.
+
+`range` is `{"start": <ISO UTC string or null>, "end": <ISO UTC string or null>, "label": <string>, "is_all_time": <bool>, "timezone": "UTC"}`. Null/omitted bounds produce `label: "All time"` and `is_all_time: true`; explicit bounds produce a UTC label noting start-inclusive, end-exclusive semantics.
+
+**Correction to the `unique_visitors` total:** that key was renamed to `distinct_visitor_ids`. It counts distinct raw visitor IDs on events in range, including random server-generated IDs and cookie resets; it is **not a count of verified unique people**. Existing response top-level keys (`totals`, `event_ratios`, `range`, `labels`) and all 43 `event_ratios` keys are preserved.
+
+`event_ratios` are **event-count ratios within the same window**, not unique-user conversion rates. A value is a percentage string only when the denominator is non-empty and both events are comparable. Otherwise it is `null` (unavailable), including zero denominators and these deliberately unsupported pairs:
+
+- unrelated actions (`project_submits_per_feedback_submit`);
+- mixes of legacy client instrumentation and authoritative server instrumentation (`project_published_per_project_create_attempt`, `login_success_legacy_per_login_started`, `login_succeeded_per_login_started`, `email_verification_success_per_email_verification_sent`, `email_link_*_per_email_verification_sent`);
+- reason-specific feedback failure events over older submit-attempt history (`feedback_*_per_feedback_submit_attempt`, `feedback_rate_limited_per_feedback_submit_error`);
+- attempt-era mixes: `feedback_submit_attempt`/`feedback_submit_error` began 2026-09-23, after `feedback_start`/`feedback_submit` (2026-09-08), so `feedback_submit_attempts_per_feedback_start`, `feedback_submits_per_feedback_submit_attempt`, and `feedback_attempts_with_recorded_outcome_per_feedback_submit_attempt` are unavailable (reconciliation totals remain in `totals`); `feedback_submit_errors_per_feedback_submit_attempt` is retained because both events began together;
+- non-share page classes: `page_view`, `discover_view`, and `project_view` are mutually exclusive classes from `trackPageView`, so `project_views_per_page_view` is unavailable;
+- non-paired lifecycle/transition counts (`maker_*`, `feedback_notification_*`).
+
+Project cohort metrics restrict both numerator and denominator to published projects in range: `first_feedback_received_per_project_published`, `published_projects_with_any_share_per_project_published`, and `published_projects_with_first_feedback_per_project_published`. The share denominator/cohort uses recorded share UI/action events and does not prove a completed share. Time-to-first-feedback values are `null` when no published-in-range project has both timestamps.
 
 Feedback totals include legacy `feedback_submit_errors` and reason-specific counts (`feedback_submit_validation_failed`, `feedback_submit_rate_limited`, `feedback_submit_unauthorized`, `feedback_submit_forbidden`, `feedback_submit_project_missing`, `feedback_submit_server_error`, `feedback_submit_network_error`). Reconciliation: `feedback_recorded_outcomes = feedback_submit + feedback_already_responded + feedback_submit_unauthorized + max(feedback_submit_errors, sum(reason error events))`.
 
-Authentication totals include authoritative server-side `login_succeeded` and `account_created`, plus `email_link_opened/expired/invalid/failed`. Legacy client events `login_success` and `email_verification_success` remain for historical continuity and are not authoritative.
+Authentication totals include authoritative server-side `login_succeeded` and `account_created`, plus `email_link_opened/expired/invalid/failed`. Legacy client events `login_success` and `email_verification_success` remain for historical continuity and are not authoritative. Legacy `project_submit` (September 2026) is never combined with authoritative `project_published` (December 2026) or treated as equivalent; earlier and later instrumentation counts are not comparable without that caveat.
 
 ## SEO — `/`
 
