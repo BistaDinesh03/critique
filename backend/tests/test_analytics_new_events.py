@@ -262,18 +262,17 @@ def test_dashboard_ratios_with_events():
         assert r.status_code == 200
         ratios = r.json()["event_ratios"]
 
-        # attempts_per_start = 2/4 = 50.0
-        assert ratios["feedback_submit_attempts_per_feedback_start"] == "50.0%"
-        # submits_per_attempt = 1/2 = 50.0
-        assert ratios["feedback_submits_per_feedback_submit_attempt"] == "50.0%"
+        # Attempt-era mixes are unavailable (attempt events began later).
+        assert ratios["feedback_submit_attempts_per_feedback_start"] is None
+        assert ratios["feedback_submits_per_feedback_submit_attempt"] is None
         # errors_per_attempt = 1/2 = 50.0
         assert ratios["feedback_submit_errors_per_feedback_submit_attempt"] == "50.0%"
         # github share = 3/4 = 75.0
         assert ratios["github_auth_method_share"] == "75.0%"
         # email share = 1/4 = 25.0
         assert ratios["email_auth_method_share"] == "25.0%"
-        # email success rate = 1/2 = 50.0
-        assert ratios["email_verification_success_per_email_verification_sent"] == "50.0%"
+        # Legacy email verification success is not a reliable delivery rate.
+        assert ratios["email_verification_success_per_email_verification_sent"] is None
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         db2.close()
@@ -281,7 +280,7 @@ def test_dashboard_ratios_with_events():
 
 
 def test_dashboard_ratios_zero_denominator_safe():
-    """Empty database: every new ratio returns 0, no division-by-zero crash."""
+    """Empty database: every new ratio is unavailable (None), no division-by-zero crash."""
     from app.auth import get_current_user
 
     reset_rate_limits()
@@ -320,7 +319,7 @@ def test_dashboard_ratios_zero_denominator_safe():
         ]:
             assert data["totals"][key] == 0, f"{key} should be 0"
 
-        # Every new ratio returns "0%" without raising.
+        # Every ratio is unavailable (None) without raising; empty data is not 0%.
         ratios = data["event_ratios"]
         for key in [
             "feedback_submit_attempts_per_feedback_start",
@@ -330,7 +329,8 @@ def test_dashboard_ratios_zero_denominator_safe():
             "email_auth_method_share",
             "email_verification_success_per_email_verification_sent",
         ]:
-            assert ratios[key] == "0%", f"{key} should be 0%"
+            assert ratios[key] is None, f"{key} should be unavailable"
+        assert all(value is None for value in ratios.values())
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         db2.close()
@@ -381,14 +381,14 @@ def test_dashboard_existing_ratios_unchanged():
         assert r.status_code == 200
         ratios = r.json()["event_ratios"]
 
-        # project_views_per_page_view = 2/10 = 20.0
-        assert ratios["project_views_per_page_view"] == "20.0%"
+        # page_view/project_view are mutually exclusive page classes, not a share.
+        assert ratios["project_views_per_page_view"] is None
         # feedback_starts_per_project_view = 2/2 = 100.0
         assert ratios["feedback_starts_per_project_view"] == "100.0%"
         # feedback_submits_per_feedback_start = 1/2 = 50.0
         assert ratios["feedback_submits_per_feedback_start"] == "50.0%"
-        # project_submits_per_feedback_submit = 0/1 = 0.0
-        assert ratios["project_submits_per_feedback_submit"] == "0.0%"
+        # Unrelated actions are unavailable rather than a 0.0% funnel ratio.
+        assert ratios["project_submits_per_feedback_submit"] is None
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         db2.close()
