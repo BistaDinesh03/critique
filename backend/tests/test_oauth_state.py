@@ -191,7 +191,7 @@ def test_login_sends_state_to_github(client, github):
     # Existing authorization contract is unchanged.
     assert query["client_id"] == [auth_module.settings.GITHUB_CLIENT_ID]
     assert query["redirect_uri"] == [auth_module.settings.GITHUB_REDIRECT_URI]
-    assert query["scope"] == ["read:user"]
+    assert query["scope"] == ["read:user user:email"]
     # New: state is sent to GitHub.
     assert query["state"] == [state]
 

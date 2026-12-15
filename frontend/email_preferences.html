@@ -147,6 +147,28 @@
                     </div>
                 </form>
 
+                <div id="email-address-section" hidden>
+                    <div class="preference-row">
+                        <div>
+                            <h2 style="margin:0;font-size:var(--text-lg);">Email address for notifications</h2>
+                            <p id="email-address-status" role="status">Checking…</p>
+                        </div>
+                    </div>
+                    <form id="email-address-form">
+                        <div class="preference-row">
+                            <div>
+                                <label for="notification-email">Email address</label>
+                                <p>Add an address or verify the one you added before. We email you a confirmation link; feedback emails start only once the address is verified.</p>
+                                <input type="email" id="notification-email" name="email" required autocomplete="email" style="margin-top:var(--space-2);max-width:100%;">
+                            </div>
+                        </div>
+                        <div class="preference-actions">
+                            <button type="submit" class="btn btn-secondary">Send verification link</button>
+                        </div>
+                    </form>
+                    <p id="email-address-feedback" class="preference-status" role="status" aria-live="polite"></p>
+                </div>
+
                 <div id="preferences-error" class="preference-note" hidden role="alert"></div>
                 <p class="preference-note">Critique sends product notifications only. No marketing, no feedback text, no reviewer identities. Turning notifications off takes effect immediately for queued emails.</p>
             </section>
@@ -172,12 +194,18 @@
         var errorEl = document.getElementById('preferences-error');
         var feedbackToggle = document.getElementById('feedback-emails-enabled');
         var digestToggle = document.getElementById('digest-enabled');
+        var emailSection = document.getElementById('email-address-section');
+        var emailStatus = document.getElementById('email-address-status');
+        var emailForm = document.getElementById('email-address-form');
+        var emailInput = document.getElementById('notification-email');
+        var emailFeedback = document.getElementById('email-address-feedback');
 
         function showError(message) {
             statusEl.textContent = '';
             errorEl.textContent = message;
             errorEl.hidden = false;
             form.hidden = true;
+            if (emailSection) emailSection.hidden = true;
         }
 
         function applyPreferences(prefs) {
@@ -186,9 +214,21 @@
             digestToggle.disabled = !feedbackToggle.checked;
             statusEl.textContent = prefs.has_usable_email
                 ? 'Your preferences are up to date.'
-                : 'Your account has no usable email address, so feedback emails are not available. You can still read all feedback on your results page.';
+                : 'Your account has no verified email address, so feedback emails are not available. You can still read all feedback on your results page.';
             errorEl.hidden = true;
             form.hidden = false;
+            if (emailSection) {
+                if (token) {
+                    emailSection.hidden = true;
+                } else {
+                    emailSection.hidden = false;
+                    emailStatus.textContent = prefs.email_verified
+                        ? 'A verified email address is connected to your account.'
+                        : (prefs.has_email
+                            ? 'An email address is connected but is not verified yet, so feedback emails are paused. Verify an address to turn them on.'
+                            : 'No email address is connected, so feedback emails are unavailable. Add and verify one to turn them on.');
+                }
+            }
         }
 
         feedbackToggle.addEventListener('change', function () {
@@ -274,6 +314,37 @@
                 button.disabled = false;
             }
         });
+
+        if (emailForm) {
+            emailForm.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                var button = emailForm.querySelector('button[type="submit"]');
+                if (button) button.disabled = true;
+                emailFeedback.textContent = 'Sending…';
+                try {
+                    var response = await fetch('/auth/email/verification/start', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-Token': getCsrfToken()
+                        },
+                        body: JSON.stringify({ email: emailInput.value })
+                    });
+                    if (response.status === 401) {
+                        showError('Your session expired. Sign in again to verify an email address.');
+                        return;
+                    }
+                    if (!response.ok) throw new Error('verification request failed');
+                    emailFeedback.textContent = 'If that address can be used for your account, a verification link is on its way. It expires in 15 minutes.';
+                    emailInput.value = '';
+                } catch (error) {
+                    emailFeedback.textContent = 'Could not send the verification link. Please try again.';
+                } finally {
+                    if (button) button.disabled = false;
+                }
+            });
+        }
 
         loadPreferences();
         trackPageView();

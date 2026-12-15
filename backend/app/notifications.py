@@ -161,8 +161,16 @@ def current_preference_token(db: Session, user_id: int) -> str:
 
 
 def usable_email(user: Optional[User]) -> Optional[str]:
-    """Return a normalized email only when it is usable for notifications."""
-    if user is None:
+    """Return a normalized email only when it is usable for notifications.
+
+    Usable means verified: a stored address whose control was proven (GitHub
+    verified capture, consumed magic link, or completed notification-email
+    verification). A stored-but-unverified address is never treated as
+    verified, so it cannot enable delivery in scheduling, dispatch, digests,
+    or the preference surface. Legacy rows with an address but no
+    verification stamp fail safe (no delivery) until a proof happens again.
+    """
+    if user is None or getattr(user, "email_verified_at", None) is None:
         return None
     email = (user.email or "").strip().lower()
     if not email or len(email) > 320 or email.count("@") != 1:
@@ -537,6 +545,20 @@ async def _deliver_notification(notification_id: int) -> str:
         kind = notification.kind
         idempotency_key = notification.idempotency_key
 
+    # Re-read eligibility immediately before the provider call: a preference
+    # change (or cancellation) that landed while this row was being prepared
+    # must still stop the send. This narrows -- but cannot fully close -- the
+    # race with a change made during the provider request itself.
+    allowed = _delivery_still_allowed(notification_id)
+    if allowed is None:
+        # Could not re-check (e.g. transient DB error): release the claim for
+        # a later retry rather than dropping the notification.
+        _release_unconfigured(notification_id)
+        return "skipped"
+    if not allowed:
+        _finalize_without_send(notification_id, "preferences_disabled", skip=True)
+        return "skipped"
+
     delivered, error_code = await send_feedback_notification(
         to_email=to_email,
         project_id=project_id,
@@ -547,6 +569,34 @@ async def _deliver_notification(notification_id: int) -> str:
         idempotency_key=idempotency_key,
     )
     return _record_delivery_result(notification_id, delivered, error_code, project_id)
+
+
+def _delivery_still_allowed(notification_id: int) -> Optional[bool]:
+    """Re-check claim/preference state right before a provider call.
+
+    True = still allowed, False = definitely not (cancelled/unclaimed or
+    preferences now disallow), None = could not check (transient error);
+    callers must not drop the notification on None.
+    """
+    try:
+        with db_session() as db:
+            row = db.get(MakerNotification, notification_id)
+            if row is None or row.status != "processing":
+                return False
+            pref = (
+                db.query(MakerNotificationPreference)
+                .filter(MakerNotificationPreference.user_id == row.owner_id)
+                .first()
+            )
+            if pref is not None and (
+                not pref.feedback_emails_enabled
+                or (row.kind == "digest" and not pref.digest_enabled)
+            ):
+                return False
+            return True
+    except Exception:
+        logger.exception("could not recheck notification eligibility")
+        return None
 
 
 def _release_unconfigured(notification_id: int) -> None:
@@ -622,6 +672,12 @@ def _record_delivery_result(
             backoff_seconds = min(3600, 60 * (2 ** max(0, row.attempts - 1)))
             row.next_attempt_at = now + timedelta(seconds=backoff_seconds)
 
+    # Analytics semantics: "sent" means the provider accepted this
+    # notification exactly once (this terminal transition fires once per
+    # notification, however many attempts preceded it). It is NOT proof the
+    # recipient received or read the email -- no such evidence exists here,
+    # so nothing is ever counted as recipient-delivered. "failed" fires only
+    # at dead-letter exhaustion, not per retryable attempt.
     if user_id is not None:
         if delivered:
             _record_event("feedback_notification_sent", user_id, project_id)
