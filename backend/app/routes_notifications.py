@@ -23,13 +23,24 @@ from app.schemas import (
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 
 
+def _email_flags(user) -> dict:
+    """Booleans about the stored address; never the address itself."""
+    if user is None:
+        return {"has_usable_email": False, "has_email": False, "email_verified": False}
+    return {
+        "has_usable_email": usable_email(user) is not None,
+        "has_email": bool((user.email or "").strip()),
+        "email_verified": bool(user.email) and getattr(user, "email_verified_at", None) is not None,
+    }
+
+
 def _prefs_out(db: Session, user: User) -> NotificationPreferencesOut:
     pref = get_or_create_preferences(db, user.id)
     db.commit()
     return NotificationPreferencesOut(
         feedback_emails_enabled=bool(pref.feedback_emails_enabled),
         digest_enabled=bool(pref.digest_enabled),
-        has_usable_email=usable_email(user) is not None,
+        **_email_flags(user),
     )
 
 
@@ -63,7 +74,7 @@ def update_my_notification_preferences(
     return TokenPreferencesOut(
         feedback_emails_enabled=bool(pref.feedback_emails_enabled),
         digest_enabled=bool(pref.digest_enabled),
-        has_usable_email=usable_email(user) is not None,
+        **_email_flags(user),
         token=token,
     )
 
@@ -84,7 +95,7 @@ def get_token_notification_preferences(
     return NotificationPreferencesOut(
         feedback_emails_enabled=bool(pref.feedback_emails_enabled),
         digest_enabled=bool(pref.digest_enabled),
-        has_usable_email=usable_email(user) is not None,
+        **_email_flags(user),
     )
 
 
@@ -112,6 +123,6 @@ def update_token_notification_preferences(
     return TokenPreferencesOut(
         feedback_emails_enabled=bool(pref.feedback_emails_enabled),
         digest_enabled=bool(pref.digest_enabled),
-        has_usable_email=usable_email(user) is not None,
+        **_email_flags(user),
         token=token,
     )

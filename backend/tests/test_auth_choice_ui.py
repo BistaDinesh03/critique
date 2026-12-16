@@ -699,7 +699,7 @@ def test_successful_request_shows_confirmation_and_recovery_actions(tmp_path):
     assert len(email_posts(result)) == 1
     assert "Check your inbox" in html
     assert "builder@example.com" in html
-    assert "expires in 15 minutes" in html
+    assert "expires in 24 hours" in html
     assert "can only be used once" in html
     assert "Check your spam or promotions folder." in html
     assert "Resend in" in html
@@ -835,7 +835,7 @@ def test_expired_or_used_link_explains_what_happened(tmp_path):
     )
     banner = result["ids"].get("auth-error-banner", "")
     assert "That email sign-in link is no longer valid." in banner
-    assert "expire after 15 minutes" in banner
+    assert "expire after 24 hours" in banner
     assert "can only be used once" in banner
     assert "Request a new link" in result["html"]
     assert result["flags"]["auth-error-banner"]["display"] == "block"

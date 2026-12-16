@@ -45,7 +45,7 @@ button.
 ## Email Magic Links (optional)
 
 Passwordless login: the user requests a link, and the email contains a
-one-time URL valid for **15 minutes**. Emails are sent through
+one-time URL valid for **24 hours**. Emails are sent through
 [Resend](https://resend.com).
 
 ### Step 1: Create a Resend Account

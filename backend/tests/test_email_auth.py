@@ -379,11 +379,42 @@ def _insert_token(email, minutes_valid=15, return_to=None, used=False):
     return raw
 
 
+def _csrf_from_page(page_response):
+    """CSRF value set by a confirmation-page response (jar may hold duplicates)."""
+    from http.cookies import SimpleCookie
+
+    cookie = SimpleCookie()
+    for header in page_response.headers.get_list("set-cookie"):
+        cookie.load(header)
+    return cookie[CSRF_COOKIE_NAME].value
+
+
+def _confirm(client, raw):
+    """Open the confirmation page (no consumption), then POST to consume.
+
+    Returns the GET response directly when the link is already invalid
+    (redirect), otherwise returns the POST response.
+    """
+    page = client.get(f"/auth/email/verify?token={raw}")
+    if page.status_code != 200:
+        return page
+    csrf = _csrf_from_page(page)
+    # Re-set without Secure/domain restrictions so httpx sends it over the
+    # http test transport even when SESSION_COOKIE_SECURE is enabled; the
+    # value is identical to the server-issued cookie either way.
+    client.cookies.set(CSRF_COOKIE_NAME, csrf)
+    return client.post(
+        "/auth/email/verify",
+        data={"token": raw, "csrf_token": csrf},
+        follow_redirects=False,
+    )
+
+
 def test_verify_valid_token_creates_user_and_session(client):
     email = _unique_email()
     raw = _insert_token(email)
     try:
-        r = client.get(f"/auth/email/verify?token={raw}")
+        r = _confirm(client, raw)
         assert r.status_code in (302, 303, 307)
         # Session cookie set
         assert any(c.startswith("critique_session") or "critique_session" in c for c in r.headers.get_list("set-cookie"))
@@ -410,7 +441,7 @@ def test_verify_token_is_single_use(client):
     email = _unique_email()
     raw = _insert_token(email)
     try:
-        r1 = client.get(f"/auth/email/verify?token={raw}")
+        r1 = _confirm(client, raw)
         assert r1.status_code in (302, 303, 307)
 
         r2 = client.get(f"/auth/email/verify?token={raw}")
@@ -462,7 +493,7 @@ def test_verify_same_email_returns_same_user(client):
     email = _unique_email()
     raw1 = _insert_token(email)
     try:
-        r1 = client.get(f"/auth/email/verify?token={raw1}")
+        r1 = _confirm(client, raw1)
         assert r1.status_code in (302, 303, 307)
 
         db = SessionLocal()
@@ -476,7 +507,7 @@ def test_verify_same_email_returns_same_user(client):
         # Second verification with a different raw token for the same email
         raw2 = _insert_token(email)
         c2 = TestClient(app, follow_redirects=False)
-        r2 = c2.get(f"/auth/email/verify?token={raw2}")
+        r2 = _confirm(c2, raw2)
         assert r2.status_code in (302, 303, 307)
 
         db = SessionLocal()
@@ -498,7 +529,7 @@ def test_verify_respects_safe_return_to(client):
     email = _unique_email()
     raw = _insert_token(email, return_to="/project/42?resume=feedback")
     try:
-        r = client.get(f"/auth/email/verify?token={raw}")
+        r = _confirm(client, raw)
         assert r.status_code in (302, 303, 307)
         assert r.headers["location"] == "/project/42?resume=feedback"
     finally:
@@ -514,7 +545,7 @@ def test_verify_drops_unsafe_return_to_at_insert(client, return_to):
     email = _unique_email()
     raw = _insert_token(email, return_to=return_to)
     try:
-        r = client.get(f"/auth/email/verify?token={raw}")
+        r = _confirm(client, raw)
         assert r.status_code in (302, 303, 307)
         assert r.headers["location"] == "/"
     finally:
@@ -528,7 +559,7 @@ def test_email_signup_username_is_keyed_not_unsalted_oracle(client):
     email = _unique_email()
     raw = _insert_token(email)
     try:
-        r = client.get(f"/auth/email/verify?token={raw}")
+        r = _confirm(client, raw)
         assert r.status_code in (302, 303, 307)
 
         # Attacker computes unsalted digest per issue description
@@ -559,7 +590,7 @@ def test_email_verify_session_cookie_attributes(client, monkeypatch, secure):
     email = _unique_email()
     raw = _insert_token(email)
     try:
-        r = client.get(f"/auth/email/verify?token={raw}")
+        r = _confirm(client, raw)
         assert r.status_code in (302, 303, 307)
         cookie = SimpleCookie()
         for header in r.headers.get_list("set-cookie"):
@@ -585,7 +616,7 @@ def test_verify_failure_before_commit_preserves_token(client, monkeypatch):
 
         monkeypatch.setattr("app.auth.create_session_token", fail_session)
         with pytest.raises(RuntimeError, match="Simulated failure"):
-            client.get(f"/auth/email/verify?token={raw}")
+            _confirm(client, raw)
 
         # Invariant: token's used_at was rolled back and is STILL NULL
         db = SessionLocal()
@@ -598,7 +629,7 @@ def test_verify_failure_before_commit_preserves_token(client, monkeypatch):
 
         # Retrying with the same token now succeeds cleanly
         monkeypatch.undo()
-        r = client.get(f"/auth/email/verify?token={raw}")
+        r = _confirm(client, raw)
         assert r.status_code in (302, 303, 307)
         set_cookie = "; ".join(r.headers.get_list("set-cookie"))
         assert "critique_session" in set_cookie

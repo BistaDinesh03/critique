@@ -29,7 +29,7 @@ def seeded():
     def make_user(email=None):
         email = email or f"pref-{uuid.uuid4().hex[:12]}@example.com"
         suffix = uuid.uuid4().hex[:10]
-        user = User(username=f"pref_{suffix}", email=email)
+        user = User(username=f"pref_{suffix}", email=email, email_verified_at=datetime.now(timezone.utc))
         db.add(user)
         db.commit()
         db.refresh(user)
@@ -117,6 +117,7 @@ def test_default_preferences_are_enabled_only_with_usable_email(auth_client, see
     _make_user, _make_project, db = seeded
     user = _fixture_user(db)
     user.email = _unique_email()
+    user.email_verified_at = datetime.now(timezone.utc)
     db.commit()
 
     body = auth_client.get("/api/notifications/preferences").json()
@@ -124,12 +125,16 @@ def test_default_preferences_are_enabled_only_with_usable_email(auth_client, see
         "feedback_emails_enabled": True,
         "digest_enabled": True,
         "has_usable_email": True,
+        "has_email": True,
+        "email_verified": True,
     }
 
     user.email = None
     db.commit()
     body = auth_client.get("/api/notifications/preferences").json()
     assert body["has_usable_email"] is False
+    assert body["has_email"] is False
+    assert body["email_verified"] is False
     assert body["feedback_emails_enabled"] is True
 
 
@@ -137,6 +142,7 @@ def test_session_update_requires_csrf_and_rotates_token(auth_client, seeded):
     _make_user, _make_project, db = seeded
     user = _fixture_user(db)
     user.email = _unique_email()
+    user.email_verified_at = datetime.now(timezone.utc)
     db.commit()
     with SessionLocal() as write_db:
         old_token = notify.current_preference_token(write_db, user.id)
@@ -174,6 +180,7 @@ def test_disabling_preferences_immediately_cancels_pending_outbox(auth_client, s
     make_user, make_project, db = seeded
     user = _fixture_user(db)
     user.email = _unique_email()
+    user.email_verified_at = datetime.now(timezone.utc)
     db.commit()
     project, question = make_project(user)
     event = _event(db, project, question)
@@ -252,6 +259,7 @@ def test_unread_counts_and_mark_read_enforce_ownership(auth_client, seeded):
     make_user, make_project, db = seeded
     owner = _fixture_user(db)
     owner.email = "owner@example.com"
+    owner.email_verified_at = datetime.now(timezone.utc)
     db.commit()
     project, question = make_project(owner)
     first = _event(db, project, question)
