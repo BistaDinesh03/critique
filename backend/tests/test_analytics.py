@@ -249,7 +249,7 @@ DASHBOARD_TOTALS_KEYS = {
     "feedback_notification_queued",
     "feedback_notification_sent",
     "feedback_notification_failed",
-    "unique_visitors",
+    "distinct_visitor_ids",
     "login_prompts_shown",
     "login_started",
     "login_success",
@@ -370,17 +370,23 @@ def test_dashboard_response_contract_with_zero_denominators():
         # The complete top-level contract. A key added, removed or renamed in
         # either branch fails here.
         assert set(data.keys()) == {"totals", "event_ratios", "range", "labels"}
-        assert data["range"] == {"start": None, "end": None}
+        assert data["range"] == {
+            "start": None,
+            "end": None,
+            "label": "All time",
+            "is_all_time": True,
+            "timezone": "UTC",
+        }
         assert set(data["totals"].keys()) == DASHBOARD_TOTALS_KEYS
         assert set(data["event_ratios"].keys()) == DASHBOARD_RATIO_KEYS
         assert "not unique-user conversion rates" in data["labels"]["event_ratios"]
 
         # With no events every denominator is zero. No ZeroDivisionError, and
-        # every ratio is the explicit "0%" fallback rather than None or NaN.
+        # every ratio is unavailable (None) rather than a misleading "0%".
         nullable_totals = {"avg_seconds_to_first_feedback", "median_seconds_to_first_feedback"}
         assert all(value is None for k, value in data["totals"].items() if k in nullable_totals)
         assert all(value == 0 for k, value in data["totals"].items() if k not in nullable_totals)
-        assert all(value == "0%" for value in data["event_ratios"].values())
+        assert all(value is None for value in data["event_ratios"].values())
     finally:
         app.dependency_overrides.pop(override, None)
         db.close()
@@ -432,7 +438,7 @@ def test_dashboard_ratios_from_a_controlled_fixture():
 
     db = SessionLocal()
     try:
-        # Two extra visitors on page_view, so unique_visitors is exactly 3.
+        # Two extra visitors on page_view, so distinct_visitor_ids is exactly 3.
         for index in range(counts["page_view"]):
             visitor = "v1" if index < counts["page_view"] - 2 else "v%d" % (index - counts["page_view"] + 4)
             db.add(AnalyticsEvent(event_name="page_view", visitor_id=visitor))
@@ -459,7 +465,7 @@ def test_dashboard_ratios_from_a_controlled_fixture():
             "feedback_starts": 2,
             "feedback_submits": 1,
             "project_submits": 2,
-            "unique_visitors": 3,
+            "distinct_visitor_ids": 3,
             "login_prompts_shown": 5,
             "login_started": 4,
             "login_success": 3,
@@ -518,53 +524,53 @@ def test_dashboard_ratios_from_a_controlled_fixture():
 
         assert data["totals"] == expected_totals
 
-        # 10 -> 5 = 50.0%, 5 -> 2 = 40.0%, 2 -> 1 = 50.0%, 1 -> 2 = 200.0%,
-        # 2 -> 2 = 100.0%, 2 -> 1 = 50.0%, 2 -> 1 = 50.0%,
-        # auth 3/4 = 75.0%, 1/4 = 25.0%, email 3/4 = 75.0%.
+        # Compatible event-count ratios still compute. Unavailable or empty
+        # denominators are None rather than a misleading "0%" or >100%
+        # funnel placeholder.
         assert data["event_ratios"] == {
-            "project_views_per_page_view": "50.0%",
+            "project_views_per_page_view": None,
             "feedback_starts_per_project_view": "40.0%",
             "feedback_submits_per_feedback_start": "50.0%",
-            "project_submits_per_feedback_submit": "200.0%",
-            "feedback_submit_attempts_per_feedback_start": "150.0%",
-            "feedback_submits_per_feedback_submit_attempt": "33.3%",
+            "project_submits_per_feedback_submit": None,
+            "feedback_submit_attempts_per_feedback_start": None,
+            "feedback_submits_per_feedback_submit_attempt": None,
             "feedback_submit_errors_per_feedback_submit_attempt": "33.3%",
-            "feedback_already_responded_per_feedback_submit_attempt": "33.3%",
-            "feedback_attempts_with_recorded_outcome_per_feedback_submit_attempt": "100.0%",
-            "feedback_rate_limited_per_feedback_submit_attempt": "33.3%",
-            "feedback_validation_failed_per_feedback_submit_attempt": "0.0%",
-            "feedback_unauthorized_per_feedback_submit_attempt": "0.0%",
-            "feedback_forbidden_per_feedback_submit_attempt": "0.0%",
-            "feedback_project_missing_per_feedback_submit_attempt": "0.0%",
-            "feedback_server_error_per_feedback_submit_attempt": "0.0%",
-            "feedback_network_error_per_feedback_submit_attempt": "0.0%",
-            "feedback_application_defects_per_feedback_submit_attempt": "0.0%",
-            "feedback_rate_limited_per_feedback_submit_error": "100.0%",
+            "feedback_already_responded_per_feedback_submit_attempt": None,
+            "feedback_attempts_with_recorded_outcome_per_feedback_submit_attempt": None,
+            "feedback_rate_limited_per_feedback_submit_attempt": None,
+            "feedback_validation_failed_per_feedback_submit_attempt": None,
+            "feedback_unauthorized_per_feedback_submit_attempt": None,
+            "feedback_forbidden_per_feedback_submit_attempt": None,
+            "feedback_project_missing_per_feedback_submit_attempt": None,
+            "feedback_server_error_per_feedback_submit_attempt": None,
+            "feedback_network_error_per_feedback_submit_attempt": None,
+            "feedback_application_defects_per_feedback_submit_attempt": None,
+            "feedback_rate_limited_per_feedback_submit_error": None,
             "github_auth_method_share": "75.0%",
             "email_auth_method_share": "25.0%",
-            "email_verification_success_per_email_verification_sent": "75.0%",
-            "login_success_legacy_per_login_started": "75.0%",
-            "login_succeeded_per_login_started": "75.0%",
+            "email_verification_success_per_email_verification_sent": None,
+            "login_success_legacy_per_login_started": None,
+            "login_succeeded_per_login_started": None,
             "account_created_per_login_succeeded": "33.3%",
-            "email_link_opened_per_email_verification_sent": "75.0%",
-            "email_link_expired_per_email_verification_sent": "25.0%",
-            "email_link_invalid_per_email_verification_sent": "0.0%",
-            "email_link_failed_per_email_verification_sent": "0.0%",
-            "project_published_per_project_create_attempt": "0%",
-            "project_create_failures_per_project_create_attempt": "0%",
-            "project_create_validation_failed_per_project_create_attempt": "0%",
-            "project_create_rate_limited_per_project_create_attempt": "0%",
-            "project_create_unauthorized_per_project_create_attempt": "0%",
-            "project_create_forbidden_per_project_create_attempt": "0%",
-            "project_create_server_error_per_project_create_attempt": "0%",
-            "project_create_network_error_per_project_create_attempt": "0%",
-            "first_feedback_received_per_project_published": "0%",
-            "maker_feedback_viewed_per_first_feedback_received": "0%",
-            "maker_returned_to_feedback_per_maker_feedback_viewed": "0%",
-            "feedback_notification_sent_per_feedback_notification_queued": "0%",
-            "feedback_notification_failed_per_feedback_notification_queued": "0%",
-            "published_projects_with_any_share_per_project_published": "0%",
-            "published_projects_with_first_feedback_per_project_published": "0%",
+            "email_link_opened_per_email_verification_sent": None,
+            "email_link_expired_per_email_verification_sent": None,
+            "email_link_invalid_per_email_verification_sent": None,
+            "email_link_failed_per_email_verification_sent": None,
+            "project_published_per_project_create_attempt": None,
+            "project_create_failures_per_project_create_attempt": None,
+            "project_create_validation_failed_per_project_create_attempt": None,
+            "project_create_rate_limited_per_project_create_attempt": None,
+            "project_create_unauthorized_per_project_create_attempt": None,
+            "project_create_forbidden_per_project_create_attempt": None,
+            "project_create_server_error_per_project_create_attempt": None,
+            "project_create_network_error_per_project_create_attempt": None,
+            "first_feedback_received_per_project_published": None,
+            "maker_feedback_viewed_per_first_feedback_received": None,
+            "maker_returned_to_feedback_per_maker_feedback_viewed": None,
+            "feedback_notification_sent_per_feedback_notification_queued": None,
+            "feedback_notification_failed_per_feedback_notification_queued": None,
+            "published_projects_with_any_share_per_project_published": None,
+            "published_projects_with_first_feedback_per_project_published": None,
         }
     finally:
         app.dependency_overrides.pop(override, None)

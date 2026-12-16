@@ -101,16 +101,16 @@ def _run_detail(tmp_path, calls, project=PROJECT):
 
 
 def test_project_context_precedes_question_and_form(tmp_path):
-    """#900: reviewers see the full project image before being asked to judge it."""
+    """The question comes before the screenshot; context stays before the form."""
     result = _run_detail(tmp_path, [{"fn": "renderProject", "args": [PROJECT, []]}])
     html = result["html"]
 
+    question_pos = html.index("The Maker")
     context_pos = html.index('class="eyebrow">About this project')
     image_pos = html.index('class="project-screenshot"')
     link_pos = html.index("View full image")
-    question_pos = html.index("The Maker")
     form_pos = html.index('id="response-form"')
-    assert context_pos < image_pos < link_pos < question_pos < form_pos
+    assert question_pos < context_pos < image_pos < link_pos < form_pos
     assert 'target="_blank" rel="noopener noreferrer">View full image' in html
     assert 'alt="Screenshot of Invoice Radar"' in html
 

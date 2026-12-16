@@ -63,11 +63,17 @@ def test_analytics_dashboard_date_range_filtering():
     try:
         client = TestClient(app)
 
-        # 1. Unfiltered (all-time) returns ok and has range=None
+        # 1. Unfiltered returns explicit All time metadata, never weekly/monthly.
         res_all = client.get("/api/analytics/dashboard")
         assert res_all.status_code == 200
         data_all = res_all.json()
-        assert data_all["range"] == {"start": None, "end": None}
+        assert data_all["range"] == {
+            "start": None,
+            "end": None,
+            "label": "All time",
+            "is_all_time": True,
+            "timezone": "UTC",
+        }
 
         # 2. Filtered range: start to end [t_start, t_end)
         start_str = t_start.isoformat() + "Z"
@@ -77,11 +83,13 @@ def test_analytics_dashboard_date_range_filtering():
         data_range = res_range.json()
         assert data_range["range"]["start"] is not None
         assert data_range["range"]["end"] is not None
+        assert data_range["range"]["is_all_time"] is False
+        assert "start inclusive, end exclusive" in data_range["range"]["label"]
         # Inclusive of t_start (e2), mid (e3), exclusive of t_end (e6) -> 2 page_views
         assert data_range["totals"]["page_views"] == 2
         assert data_range["totals"]["feedback_starts"] == 1
         assert data_range["totals"]["feedback_already_responded"] == 1
-        assert data_range["totals"]["unique_visitors"] == 2  # v_iso_2, v_iso_3
+        assert data_range["totals"]["distinct_visitor_ids"] == 2  # v_iso_2, v_iso_3
 
         # 3. Start only: >= t_mid
         mid_str = t_mid.isoformat() + "Z"

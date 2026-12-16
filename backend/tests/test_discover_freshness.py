@@ -302,9 +302,12 @@ def test_discover_header_describes_what_the_backend_actually_returns():
     source = (FRONTEND_DIR / "discover.html").read_text(encoding="utf-8")
 
     # The page states the real thing on offer: projects a builder shared,
-    # each with one question waiting.
+    # each with one question waiting, and guest feedback with two ratings.
     assert "Real projects looking for feedback." in source
-    assert "a single question waiting for an honest answer" in source
+    assert (
+        "Each project asks one question from its builder. Give two quick ratings "
+        "and an optional private suggestion &mdash; no account needed."
+    ) in source
     # Freshness is shown as data (the age on every card) -- never as a claim
     # about live or trending activity this product does not track.
     lowered = source.lower()
