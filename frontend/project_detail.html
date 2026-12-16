@@ -222,6 +222,12 @@
             margin-top: var(--space-5);
         }
 
+        .feedback-effort-note {
+            margin: 0 0 var(--space-3) 0;
+            font-size: var(--text-sm);
+            color: var(--text-secondary);
+        }
+
         /* A finished feedback area states what happened; it never borrows the
            red error treatment, because nothing went wrong. */
         .response-done {
@@ -737,12 +743,18 @@
             if (shareLib) {
                 html += '<div class="project-share-panel no-print" id="project-share-panel" hidden></div>';
             }
-            // What is being reviewed is stated before anything is asked of the
-            // visitor, so the answer is given with the context in view.
+            // The maker's question comes right after the project summary, so
+            // a visitor sees what is being asked without scrolling past the
+            // screenshot. The screenshot still precedes the form so the
+            // project stays in view while answering.
             if (p.description) { html += '<p class="project-summary">' + escapeHtml(p.description) + '</p>'; }
             if (p.url) { html += '<p class="project-link"><a href="' + escapeHtml(p.url) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary visit-project-btn">Visit project \u2192</a></p>'; }
-            // Show what is being reviewed before asking for a judgment. The
-            // image is shown in full, with a link to the original for detail.
+            if (q) {
+                html += '<div class="question-block"><div class="question-label">The Maker\'s Question</div><div class="question-text">' + escapeHtml(q.text) + '</div></div>';
+            }
+            // Show the project itself after the question and before the
+            // feedback form. The image is shown in full, with a link to the
+            // original for detail.
             html += '<div class="project-context"><div class="eyebrow">About this project</div>';
             if (p.image_url) {
                 const projectTitle = p.title || 'project';
@@ -755,7 +767,6 @@
             }
             html += '</div>';
             if (q) {
-                html += '<div class="question-block"><div class="question-label">The Maker\'s Question</div><div class="question-text">' + escapeHtml(q.text) + '</div></div>';
                 if (data.is_owner) {
                     // Owners cannot self-review: no "Your feedback" section at all.
                     var ownerCount = (Array.isArray(responses) && responses.length > 0) ? responses.length : (p.response_count || 0);
@@ -784,7 +795,7 @@
                     } else {
                         // Three short, numbered steps: the form reads as a task
                         // with an end rather than an open-ended questionnaire.
-                        html += '<div class="response-form-card"><form id="response-form">';
+                        html += '<div class="response-form-card"><p class="feedback-effort-note">No account needed \u2014 two quick ratings and an optional private suggestion for the maker.</p><form id="response-form">';
                         html += '<div class="feedback-progress-indicator" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="2" aria-valuetext="0 of 2 required questions answered" aria-describedby="progress-label" aria-label="Feedback progress"><div class="progress-track" style="height:4px;background:var(--border);border-radius:2px;overflow:hidden;margin-bottom:var(--space-2);"><div class="progress-fill" id="progress-fill" style="width:0%;height:100%;background:var(--accent);transition:width 0.2s ease;"></div></div><div class="progress-label" id="progress-label" style="font-size:var(--text-xs);color:var(--text-secondary);margin-bottom:var(--space-4);">0 of 2 required questions answered</div></div>';
                         html += '<fieldset class="form-section"><legend>1. How clear is it?</legend><div class="radio-cards">';
                         html += '<label class="radio-card"><input type="radio" id="c1" name="clarity" value="very_clear" required><span class="radio-card-label"><span class="radio-card-title">Very clear</span><span class="radio-card-desc">I understood the project quickly.</span></span></label>';
@@ -1197,15 +1208,6 @@
             link.style.marginTop = 'var(--space-2)';
             container.appendChild(link);
             attachNextProjectLink(link, 'Help');
-
-            var badgeLink = document.createElement('a');
-            badgeLink.id = 'project-badge-link';
-            badgeLink.href = '/badge/' + projectId + '.svg';
-            badgeLink.className = 'badge-share-link';
-            badgeLink.textContent = 'Get a live feedback badge for your README';
-            badgeLink.style.display = 'block';
-            badgeLink.style.marginTop = 'var(--space-2)';
-            container.appendChild(badgeLink);
         }
 
         // The server already holds a response from this person (a second

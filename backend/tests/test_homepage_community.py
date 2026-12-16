@@ -111,7 +111,8 @@ def test_no_hardcoded_count_in_source():
 def test_new_wording_present_in_source():
     src = source()
     assert "members on Critique." in src
-    assert "Discover real projects. Share thoughtful feedback. Build better together." in src
+    assert "Real projects, one focused question each." in src
+    assert "Give two quick ratings and an optional private suggestion." in src
 
 
 def test_original_avatar_sizes_are_preserved():

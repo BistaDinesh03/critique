@@ -83,8 +83,9 @@ You can also give feedback to other builders without submitting a project.
 - [Give feedback](https://critique.page/discover) — open a project and answer
   its question.
 
-Browsing is public. Sign in with GitHub or a passwordless email link when you
-want to submit a project, give feedback, or manage your own projects.
+Browsing and giving feedback work without an account. Sign in with GitHub or a
+passwordless email link when you want to submit a project or manage your own
+projects.
 
 ## Feedback model
 

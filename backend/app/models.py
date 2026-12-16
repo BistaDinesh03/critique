@@ -17,6 +17,13 @@ class User(Base):
     username = Column(String(100), unique=True, nullable=False)
     avatar_url = Column(String(500), nullable=True)
     email = Column(String(320), unique=True, nullable=True, index=True)
+    # Set only when control of ``email`` has been proven: a GitHub-verified
+    # address captured at sign-in, a consumed magic link for that address, or
+    # a completed notification-email verification. Notification delivery
+    # requires this; a stored-but-unverified address is never treated as
+    # verified. Existing rows stay NULL (fail-safe) until one of those
+    # proofs happens again -- no historical address is retroactively blessed.
+    email_verified_at = Column(DateTime(timezone=True), nullable=True)
     # Digest delivery state. ``digest_last_response_id`` is a high-water mark
     # for observability and the pre-ledger upgrade path; the authoritative
     # record of what has been emailed is ``DigestDeliveredResponse``.
@@ -152,6 +159,12 @@ class EmailLoginToken(Base):
     used_at = Column(DateTime, nullable=True)
     requester_ip_hash = Column(String(64), nullable=False)
     return_to = Column(String(500), nullable=True)
+    # One token table, two purposes, never interchangeable: "login" tokens
+    # sign the address's account in; "notification" tokens (bound to
+    # ``user_id``) only prove control of the address for email delivery and
+    # never create or sign into an account.
+    purpose = Column(String(20), default="login", nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
 
 
 class MakerNotificationPreference(Base):

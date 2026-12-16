@@ -27,15 +27,37 @@ older links, and links expire after
 ## Eligibility and defaults
 
 - Feedback emails are **on by default** for project owners who already have a
-  usable email address on file.
+  *verified* email address on file. "Usable" now means verified: an address
+  counts only once its control is proven — a GitHub-verified address captured
+  at sign-in (Phase 2, scope `user:email`, endpoint `/user/emails`), a
+  consumed magic sign-in link for that address, or the notification-email
+  verification flow on `/email-preferences`. A stored-but-unverified address
+  never enables delivery.
 - A signed-in maker sees a clear disclosure on `/my-projects` with a link to
   `/email-preferences`. The disclosure is hidden for signed-out visitors.
 - Opting out is immediate: pending work is cancelled the next time it is
-  claimed, and a disabled type is never sent.
-- **GitHub-only makers with no usable email receive no notification emails.**
-  Phase 1 deliberately adds no account-linking or email-capture flow for
-  existing GitHub accounts; these makers can still use the in-app unread
-  badges and results page. This is a known limitation, not a failure state.
+  claimed, and a disabled type is never sent. Eligibility is also re-checked
+  immediately before any provider call.
+- **GitHub-only makers participate via verified-email capture or manual
+  verification.** At GitHub sign-in a *verified* GitHub address (primary
+  preferred) is attached for notifications — never a public-profile or
+  unverified address, never an address owned by another account, and never
+  overwriting an existing verified address. Makers without a suitable
+  GitHub address can add and verify one on `/email-preferences`; the
+  verification token is purpose-bound, hashed, single-use, and cannot sign
+  anyone in or create/link accounts. Until an address is verified, such
+  makers receive no notification emails (unread badges/results still work);
+  that is a safe state, not a failure. Existing addresses stored before
+  Phase 2 fail safe (no delivery) until a proof happens again — a magic-link
+  sign-in or a one-click re-verification restores delivery; nothing is
+  retroactively marked verified.
+- Lifecycle counting: **queued** = outbox row accepted (once, at creation);
+  **sent** = provider accepted the request (once per notification, terminal)
+  — acceptance is not proof of recipient receipt or reading, and nothing is
+  counted as recipient-delivered; **failed** = attempts exhausted
+  (dead-lettered, once per notification), with individual retryable attempts
+  kept on the outbox attempt ledger; cancelled notifications end as skipped
+  and are never counted as sends.
 - Feedback that existed before this feature shipped is not backfilled: it is
   treated as already read and never triggers email. Only responses submitted
   after deployment create `maker_feedback_events` rows.

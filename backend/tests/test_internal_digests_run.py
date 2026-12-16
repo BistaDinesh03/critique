@@ -57,6 +57,9 @@ def digest_env(monkeypatch):
         user = User(
             username=f"digest_owner_{uid}",
             email=resolved_email,
+            # Digest delivery requires a verified address (Phase 2); the
+            # explicit email=None case stays unverified by construction.
+            email_verified_at=datetime.now(timezone.utc) if resolved_email else None,
             digest_last_response_id=digest_last_response_id,
             digest_week=digest_week,
         )

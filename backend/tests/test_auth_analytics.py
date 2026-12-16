@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.analytics import VISITOR_COOKIE_NAME
+from app.csrf import CSRF_COOKIE_NAME
 from app.config import settings
 from app.database import SessionLocal
 from app.main import app
@@ -91,10 +92,30 @@ def _events_for(visitor):
         db.close()
 
 
+def _csrf_from_page(page_response):
+    """CSRF value set by a confirmation-page response (jar may hold duplicates)."""
+    from http.cookies import SimpleCookie
+
+    cookie = SimpleCookie()
+    for header in page_response.headers.get_list("set-cookie"):
+        cookie.load(header)
+    return cookie[CSRF_COOKIE_NAME].value
+
+
 def _verify(raw, visitor):
+    """Full confirmation flow: GET renders the page, POST consumes + signs in."""
     client = TestClient(app, follow_redirects=False)
     client.cookies.set(VISITOR_COOKIE_NAME, visitor)
-    return client.get(f"/auth/email/verify?token={raw}")
+    page = client.get(f"/auth/email/verify?token={raw}")
+    if page.status_code != 200:
+        return page
+    csrf = _csrf_from_page(page)
+    client.cookies.set(CSRF_COOKIE_NAME, csrf)
+    return client.post(
+        "/auth/email/verify",
+        data={"token": raw, "csrf_token": csrf},
+        follow_redirects=False,
+    )
 
 
 def test_email_verify_records_opened_login_and_account_created_without_pii():

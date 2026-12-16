@@ -82,7 +82,7 @@ def test_build_login_url_with_empty_app_url(monkeypatch):
 
 
 def test_render_email_html_cta_fallback_and_expiry_promises():
-    """_render_email_html includes the login URL in CTA and fallback, and promises 15-minute expiry."""
+    """_render_email_html includes the login URL in CTA and fallback, and promises 24-hour expiry."""
     test_url = "https://app.example.com/auth/email/verify?token=custom-test-token"
     html_output = _render_email_html(test_url)
 
@@ -95,7 +95,7 @@ def test_render_email_html_cta_fallback_and_expiry_promises():
     assert f'>{test_url}</a>' in html_output
 
     # Expiry promises to user
-    assert "15 minutes" in html_output
+    assert "24 hours" in html_output
     assert "can only be used once" in html_output
 
 
@@ -108,6 +108,6 @@ def test_render_email_text_contains_url_and_expiry_promises():
     assert test_url in text_output
 
     # Expiry and single-use promises to user
-    assert "expires in 15 minutes" in text_output
+    assert "expires in 24 hours" in text_output
     assert "can only be used once" in text_output
 

@@ -281,7 +281,7 @@ def test_screenshot_helper_text_is_short_and_never_repeats_itself():
     assert group.count("form-helper") == 2, "helper text must not pile up"
     assert "Help others see what you've built." in group
     assert (
-        "Paste a direct link to an image. Leave blank if you don't have one."
+        "Paste a direct https:// image link. Leave blank if you don't have one."
         in group
     )
     assert 'placeholder="https://example.com/screenshot.png"' in group

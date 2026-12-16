@@ -34,7 +34,7 @@ def data():
 
     def seed(email="maker@example.com", title="Demo project"):
         suffix = uuid.uuid4().hex[:10]
-        user = User(username=f"maker_{suffix}", email=email)
+        user = User(username=f"maker_{suffix}", email=email, email_verified_at=datetime.now(timezone.utc))
         project = Project(title=title, description="A test project", owner_id=0, feedback_count=0)
         db.add(user)
         db.flush()
