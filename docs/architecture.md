@@ -61,7 +61,7 @@ Critique is built as a lightweight, zero-build web application designed to be si
 
 ### Authentication & Security (`auth.py`, `csrf.py`, `email.py`)
 - **GitHub OAuth:** Users can authenticate via standard OAuth authorization code flow.
-- **Passwordless Magic Links:** Users can sign in with an email address. Tokens are hashed with SHA-256 before storage in SQLite and expire after 15 minutes.
+- **Passwordless Magic Links:** Users can sign in with an email address. Tokens are hashed with SHA-256 before storage in SQLite and expire after 24 hours.
 - **CSRF Defense:** Double-submit cookie verification (`critique_csrf` cookie matched with `X-CSRF-Token` header) protects all mutating endpoints (`POST`, `DELETE`, `PUT`).
 
 ---

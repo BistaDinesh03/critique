@@ -88,6 +88,10 @@ def _migrate_postgresql():
         if "email" not in user_cols:
             conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(320)"))
             conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
+        if "email_verified_at" not in user_cols:
+            conn.execute(text(
+                "ALTER TABLE users ADD COLUMN email_verified_at TIMESTAMP WITH TIME ZONE"
+            ))
         if "digest_last_response_id" not in user_cols:
             conn.execute(text("ALTER TABLE users ADD COLUMN digest_last_response_id INTEGER"))
         if "digest_week" not in user_cols:
@@ -160,6 +164,22 @@ def _migrate_postgresql():
             conn.execute(text("ALTER TABLE projects ADD COLUMN last_served_at TIMESTAMP"))
         if "discover_impressions" not in project_cols:
             conn.execute(text("ALTER TABLE projects ADD COLUMN discover_impressions INTEGER DEFAULT 0 NOT NULL"))
+
+    # Check email_login_tokens table (purpose-bound tokens, Phase 2). Existing
+    # rows are login tokens, hence the 'login' default: nothing historical is
+    # reinterpreted as a notification-verification token.
+    if inspector.has_table("email_login_tokens"):
+        token_cols = {c["name"] for c in inspector.get_columns("email_login_tokens")}
+        with engine.begin() as conn:
+            if "purpose" not in token_cols:
+                conn.execute(text(
+                    "ALTER TABLE email_login_tokens ADD COLUMN purpose "
+                    "VARCHAR(20) DEFAULT 'login' NOT NULL"
+                ))
+            if "user_id" not in token_cols:
+                conn.execute(text(
+                    "ALTER TABLE email_login_tokens ADD COLUMN user_id INTEGER"
+                ))
 
     # Check analytics_events table
     event_cols = {c["name"] for c in inspector.get_columns("analytics_events")}
@@ -310,6 +330,10 @@ def _migrate_sqlite():
                     "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email "
                     "ON users (email)"
                 ))
+            if "email_verified_at" not in user_cols:
+                conn.execute(text(
+                    "ALTER TABLE users ADD COLUMN email_verified_at DATETIME"
+                ))
             if "digest_last_response_id" not in user_cols:
                 conn.execute(text(
                     "ALTER TABLE users ADD COLUMN digest_last_response_id INTEGER"
@@ -379,6 +403,31 @@ def _migrate_sqlite():
         raise RuntimeError(
             "Database migration failed on the projects table (SQLite)."
         ) from exc
+
+    # --- email_login_tokens table -------------------------------------------
+    # A database older than the token table gets it from create_all. Existing
+    # rows are login tokens, hence the 'login' default (mirrors PostgreSQL).
+    if inspector.has_table("email_login_tokens"):
+        try:
+            token_cols = {c["name"] for c in inspector.get_columns("email_login_tokens")}
+            with engine.begin() as conn:
+                if "purpose" not in token_cols:
+                    conn.execute(text(
+                        "ALTER TABLE email_login_tokens ADD COLUMN purpose "
+                        "VARCHAR(20) DEFAULT 'login' NOT NULL"
+                    ))
+                if "user_id" not in token_cols:
+                    conn.execute(text(
+                        "ALTER TABLE email_login_tokens ADD COLUMN user_id INTEGER"
+                    ))
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).error(
+                "FAILED to migrate email_login_tokens table on SQLite: %s", exc
+            )
+            raise RuntimeError(
+                "Database migration failed on the email_login_tokens table (SQLite)."
+            ) from exc
 
     # --- analytics_events table --------------------------------------------
     # A database older than the analytics table gets it from create_all.

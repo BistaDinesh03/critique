@@ -453,10 +453,11 @@ def test_success_offers_the_next_real_project_and_keeps_the_confirmation(tmp_pat
     # When a project title is available, the link text shows it.
     assert links[0]["text"] == "Help Biohome \u2192"
 
-    # Confirms live README badge link is offered for viral project promotion
+    # The confirmation points back to the visitor's next project, not to a
+    # badge for the project they just reviewed.
     badge_links = [m for m in result["createdMeta"] if m.get("id") == "project-badge-link"]
-    assert badge_links, f"no project badge link found in {result['createdMeta']}"
-    assert badge_links[0]["href"] == "/badge/1.svg"
+    assert badge_links == [], f"unexpected visitor badge link: {badge_links}"
+    assert not any("/badge/" in str(m.get("href") or "") for m in result["createdMeta"])
 
     # Confirmation panel features: discover link and accessible dismiss button (fixes #331)
     assert any("Discover more projects" in (m.get("text") or "") for m in result["createdMeta"])
