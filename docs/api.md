@@ -12,7 +12,7 @@ by FastAPI from `frontend/`; everything below returns JSON unless noted.
 - **Authentication** is cookie-based: a session cookie is set when you sign
   in. Endpoints marked *Optional* work signed-out with reduced data; endpoints
   marked *Required* return `401` without a session.
-- **CSRF:** state-changing mutation requests (`POST /api/projects/`, `DELETE /api/projects/{id}`, `POST .../responses`, `POST /auth/email/start`, `POST /auth/email/verification/start`, `PUT /api/notifications/preferences`, `POST /api/projects/{id}/feedback/mark-read`) must include the header `X-CSRF-Token` whose value matches the `critique_csrf` cookie (set with `httponly=False` so JavaScript can read it). Missing or mismatched tokens return `403 {"detail": "Invalid or missing CSRF token"}`. Lightweight analytics telemetry (`POST /api/analytics/track`) is exempt from CSRF tokens to support browser beacons and unauthenticated event tracking; it is guarded by IP rate limiting (`analytics`) and an allowlist of valid event names.
+- **CSRF:** state-changing mutation requests (`POST /api/projects/`, `PATCH /api/projects/{id}`, `DELETE /api/projects/{id}`, `POST .../responses`, `POST /auth/email/start`, `POST /auth/email/verification/start`, `PUT /api/notifications/preferences`, `POST /api/projects/{id}/feedback/mark-read`) must include the header `X-CSRF-Token` whose value matches the `critique_csrf` cookie (set with `httponly=False` so JavaScript can read it). Missing or mismatched tokens return `403 {"detail": "Invalid or missing CSRF token"}`. Lightweight analytics telemetry (`POST /api/analytics/track`) is exempt from CSRF tokens to support browser beacons and unauthenticated event tracking; it is guarded by IP rate limiting (`analytics`) and an allowlist of valid event names.
 - **Rate limiting** is per client IP and endpoint; exceeding a limit returns
   `429 {"detail": "Too many requests. Please slow down."}`.
 - **Validation errors** return `422` (FastAPI/Pydantic) or `400` with a
@@ -107,6 +107,7 @@ else is ignored.
 | GET | `/api/projects/` | — | — | — | Discover feed. Query: `page` (≥1, default 1), `page_size` (1–50, default 10), `hide_answered` (boolean, signed-in only), `search` (optional keyword, max 100 chars, case-insensitive match on title, description, and question). Deterministically ranked. |
 | GET | `/api/projects/my/list` | Required | — | — | All projects owned by the session user. Each item includes `unread_count`, the number of post-deployment responses not yet marked read. |
 | GET | `/api/projects/{project_id}` | — | — | — | One project with its active question; `404` if not found. |
+| PATCH | `/api/projects/{project_id}` | Required | Required | `project_update` | Owner-only. Body: `title` (trimmed, non-empty, max 200 characters) and/or `description` (trimmed, max 5000 characters; whitespace-only is stored as `null`), with at least one field set. Returns `200` with the updated project (`ProjectOut`). Only the display title and/or description change: the id-based URL, question, ownership, and responses are untouched. `401` anonymous; `403` non-owner (`You cannot edit this project`); `403` missing/invalid CSRF token; `404` unknown or out-of-range id (`Project not found`); `422` invalid title or description (empty/whitespace title, over 200 characters, explicit `null` title, wrong type, or no fields). |
 | DELETE | `/api/projects/{project_id}` | Required | Required | `project_delete` | Owner-only. `204` on success; `404` if the project does not exist; `403` if you are signed in but not the owner. |
 
 #### Paginated Project Feed Response
@@ -276,6 +277,7 @@ pointed at the right site.
 | 403 | `{"detail": "Invalid or missing CSRF token"}` | Missing/mismatched `X-CSRF-Token`. |
 | 403 | `{"detail": "Not authorized"}` | Signed in but not allowed (e.g., dashboard). |
 | 403 | `{"detail": "You cannot delete this project"}` | Delete attempted by a non-owner. |
+| 403 | `{"detail": "You cannot edit this project"}` | Update attempted by a non-owner. |
 | 404 | HTML page or `{"detail": "Not Found"}` (resource-specific `detail` where applicable) | Non-`/api/` paths return branded HTML when `Accept` contains `text/html`; JSON clients and default `*/*` get JSON. `/api/*` always gets JSON, including missing resources (for example `{"detail": "Project not found"}`). |
 | 409 | `{"detail": "You have already responded to this question"}` | Second response to the same question. |
 | 422 | `{"detail": [...]}` | Pydantic validation failure. |
