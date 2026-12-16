@@ -1,6 +1,6 @@
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import RedirectResponse, JSONResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -8,19 +8,21 @@ from app.config import settings
 from app.database import get_db
 from app.models import User
 from app.analytics import get_or_create_visitor_id, set_visitor_cookie, track_event
-from app.csrf import generate_csrf_token, set_csrf_cookie, require_csrf
+from app.csrf import CSRF_COOKIE_NAME, generate_csrf_token, set_csrf_cookie, require_csrf
 from app.rate_limit import rate_limit
 from app.ip_hash import hash_ip as _shared_hash_ip
 import hashlib
 import hmac
+import html
 import secrets
+from urllib.parse import parse_qs
 import time
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from pydantic import BaseModel, Field
 from app.models import EmailLoginToken
-from app.email import send_login_link
+from app.email import send_login_link, send_verification_link
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -56,13 +58,18 @@ def _email_link_error_response(
     return response
 
 
-def _consume_email_token(db: Session, token_hash: str, now: datetime):
-    """Atomically mark a magic-link token used and return its row, if valid."""
+def _consume_email_token(db: Session, token_hash: str, now: datetime, purpose: str = "login"):
+    """Atomically mark a token used and return its row, if valid for ``purpose``.
+
+    Purpose is part of the claim: a notification-verification token can never
+    sign anyone in, and a login token can never verify a notification address.
+    """
     from sqlalchemy import update as sa_update
 
     stmt = (
         sa_update(EmailLoginToken)
         .where(EmailLoginToken.token_hash == token_hash)
+        .where(EmailLoginToken.purpose == purpose)
         .where(EmailLoginToken.used_at.is_(None))
         .where(EmailLoginToken.expires_at > now)
         .values(used_at=now)
@@ -70,6 +77,8 @@ def _consume_email_token(db: Session, token_hash: str, now: datetime):
             EmailLoginToken.id,
             EmailLoginToken.email,
             EmailLoginToken.return_to,
+            EmailLoginToken.purpose,
+            EmailLoginToken.user_id,
         )
     )
     return db.execute(stmt).first()
@@ -312,7 +321,7 @@ def github_login(
         "https://github.com/login/oauth/authorize"
         f"?client_id={settings.GITHUB_CLIENT_ID}"
         f"&redirect_uri={settings.GITHUB_REDIRECT_URI}"
-        "&scope=read:user"
+        "&scope=read:user+user:email"
         f"&state={state}"
     )
     response = RedirectResponse(github_auth_url)
@@ -364,6 +373,75 @@ def _oauth_cancelled_response(remaining: list) -> RedirectResponse:
     response.delete_cookie(RETURN_TO_COOKIE_NAME)
     _set_pending_states_cookie(response, remaining)
     return response
+
+
+def _pick_verified_github_email(payload) -> Optional[str]:
+    """Choose a verified address from a GET /user/emails payload, or None.
+
+    GitHub's ``/user`` profile email is only the *public* address and says
+    nothing about verification, so it is never used. The emails endpoint
+    reports a ``verified`` flag per address (and returns placeholders for
+    unverified enterprise addresses); only ``verified is True`` entries are
+    eligible, preferring the primary address. Anything else -- a non-list
+    payload, a dict, malformed entries -- yields None.
+    """
+    if not isinstance(payload, list):
+        return None
+    verified: list[tuple[bool, str]] = []
+    for entry in payload:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("verified") is not True:
+            continue
+        addr = _normalize_email(str(entry.get("email") or ""))
+        if not _is_plausible_email(addr):
+            continue
+        verified.append((bool(entry.get("primary")), addr))
+    if not verified:
+        return None
+    for is_primary, addr in verified:
+        if is_primary:
+            return addr
+    return verified[0][1]
+
+
+def _apply_github_verified_email(db: Session, user: User, verified_email: Optional[str]) -> None:
+    """Attach a GitHub-verified address to ``user`` without account linking.
+
+    Rules: an address owned by a different account is silently skipped (the
+    GitHub identity stays exactly as it was -- no linking, no takeover); an
+    existing *verified* address is never overwritten here; an existing
+    unverified or missing address may be replaced by the verified one.
+    Failures (races on the unique email column) leave the account untouched.
+    """
+    if not verified_email:
+        return
+    current = (user.email or "").strip().lower()
+    if current == verified_email:
+        if user.email_verified_at is None:
+            user.email_verified_at = datetime.now(timezone.utc)
+            try:
+                db.commit()
+            except Exception:
+                # Best-effort only: email capture must never break sign-in.
+                db.rollback()
+        return
+    if user.email_verified_at is not None:
+        return
+    owner = db.query(User).filter(User.email == verified_email, User.id != user.id).first()
+    if owner is not None:
+        return
+    user.email = verified_email
+    user.email_verified_at = datetime.now(timezone.utc)
+    try:
+        db.commit()
+    except Exception:
+        # Best-effort only: email capture must never break sign-in.
+        db.rollback()
+        try:
+            db.refresh(user)
+        except Exception:
+            pass
 
 
 @router.get("/callback")
@@ -436,6 +514,23 @@ async def github_callback(
             github_user = user_response.json()
             if not isinstance(github_user, dict) or "id" not in github_user:
                 return _auth_failed()
+
+            # Best-effort verified-email capture (scope: user:email). Failure
+            # here must never fail sign-in: it is isolated in its own try so
+            # a down or scope-less emails endpoint simply means "no email".
+            verified_github_email = None
+            try:
+                emails_response = await client.get(
+                    "https://api.github.com/user/emails",
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Accept": "application/vnd.github+json",
+                    },
+                )
+                if getattr(emails_response, "status_code", 200) == 200:
+                    verified_github_email = _pick_verified_github_email(emails_response.json())
+            except (httpx.RequestError, ValueError, KeyError):
+                verified_github_email = None
     except (httpx.RequestError, ValueError, KeyError):
         return _auth_failed()
 
@@ -476,6 +571,11 @@ async def github_callback(
                 db.refresh(user)
             except IntegrityError:
                 db.rollback()
+
+    # Attach a GitHub-verified email for notifications when one is available.
+    # Identity is the github_id row above; this never links to or overwrites
+    # another account (see _apply_github_verified_email).
+    _apply_github_verified_email(db, user, verified_github_email)
 
     session_token = create_session_token(user.id)
     csrf_token = generate_csrf_token()
@@ -608,7 +708,7 @@ def email_start(
         raw_token = secrets.token_urlsafe(32)
         token_hash = _hash_token(raw_token)
         now = datetime.now(timezone.utc)
-        expires_at = now + timedelta(minutes=15)
+        expires_at = now + EMAIL_TOKEN_LIFETIME
 
         row = EmailLoginToken(
             email=normalized,
@@ -618,6 +718,8 @@ def email_start(
             used_at=None,
             requester_ip_hash=_hash_ip(_client_ip_for_hash(request)),
             return_to=return_to,
+            purpose="login",
+            user_id=None,
         )
         db.add(row)
         db.commit()
@@ -627,26 +729,170 @@ def email_start(
             dispatched = send_login_link(normalized, raw_token)
             if dispatched:
                 sent = True
-        except Exception as e:
+        except Exception:
             import logging
-            logging.getLogger(__name__).warning("Failed to send login link to %s: %s", normalized, e)
+            # Never log the address or token: only that dispatch failed.
+            logging.getLogger(__name__).warning("Failed to send login link")
             _clear_email_cooldown(normalized)
 
     # Generic response regardless of whether email exists, is valid, or is on cooldown.
     return {"ok": True, "sent": sent}
 
 
+# Phase 0 security decision, applied in Phase 2's confirmation change: email
+# tokens (login and notification verification) live 24 hours from issuance,
+# because link scanners/previews may open the URL well before the human does.
+# This only sets expiry for *newly issued* tokens; already-issued tokens keep
+# the expiry they were created with -- nothing is extended or backfilled.
+EMAIL_TOKEN_LIFETIME = timedelta(hours=24)
+
+
+def _classify_token(db: Session, token_hash: str, purpose: str, now: datetime) -> str:
+    """Read-only token classification for the GET confirmation page.
+
+    Returns "ok", "invalid" (unknown, wrong purpose, or already used), or
+    "expired". Never marks anything used -- GET must not consume tokens, so
+    scanners and mail previews opening the link cannot burn it.
+    """
+    row = (
+        db.query(EmailLoginToken)
+        .filter(
+            EmailLoginToken.token_hash == token_hash,
+            EmailLoginToken.purpose == purpose,
+        )
+        .first()
+    )
+    if row is None or row.used_at is not None:
+        return "invalid"
+    expires_at = row.expires_at
+    if expires_at is not None:
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= now:
+            return "expired"
+    return "ok"
+
+
+def _token_confirmation_response(
+    *, action: str, token: str, csrf_token: str, title: str, heading: str, intro: str, button_label: str
+) -> HTMLResponse:
+    """Minimal same-origin confirmation page for a token link.
+
+    No external scripts, styles, images, or assets (nothing for a scanner to
+    fetch and nothing to leak the token to third parties); the only request
+    it can make is the explicit form POST back to ``action``. The CSRF token
+    is embedded as a hidden field and must match the cookie set alongside.
+    """
+    esc = lambda v: html.escape(str(v), quote=True)  # noqa: E731
+    body = (
+        "<!DOCTYPE html>\n"
+        '<html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{esc(title)}</title>"
+        "<style>"
+        "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;"
+        "margin:0;background:#f6f6f3;color:#16181a;display:flex;min-height:100vh;"
+        "align-items:center;justify-content:center;padding:24px;box-sizing:border-box}"
+        "main{background:#fff;border:1px solid #ecece8;border-radius:12px;max-width:440px;"
+        "width:100%;padding:32px;box-sizing:border-box}"
+        "h1{font-size:24px;margin:0 0 12px}"
+        "p{color:#555;line-height:1.6;margin:0 0 20px}"
+        "button{background:#2563eb;color:#fff;border:0;border-radius:8px;padding:12px 20px;"
+        "font-size:16px;cursor:pointer;width:100%}"
+        "</style></head><body><main>"
+        f"<h1>{esc(heading)}</h1>"
+        f"<p>{esc(intro)}</p>"
+        f'<form method="post" action="{esc(action)}">'
+        f'<input type="hidden" name="token" value="{esc(token)}">'
+        f'<input type="hidden" name="csrf_token" value="{esc(csrf_token)}">'
+        f'<button type="submit">{esc(button_label)}</button>'
+        "</form>"
+        "<p style=\"margin-top:16px;margin-bottom:0\">This link can only be used once and expires 24 hours after it was sent.</p>"
+        "</main></body></html>"
+    )
+    return HTMLResponse(
+        body,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+async def _read_token_form(request: Request) -> dict:
+    """Parse a small urlencoded form body without extra dependencies."""
+    try:
+        raw = await request.body()
+    except Exception:
+        return {}
+    if len(raw) > 4096:
+        return {}
+    try:
+        parsed = parse_qs(raw.decode("utf-8", "strict"), keep_blank_values=True)
+    except (UnicodeDecodeError, ValueError):
+        return {}
+    return {key: values[0] for key, values in parsed.items() if values}
+
+
+def _form_csrf_valid(request: Request, submitted) -> bool:
+    """CSRF check for token-confirmation POSTs: cookie must match the form field."""
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    if not cookie_token or not submitted:
+        return False
+    if not cookie_token.isascii() or not str(submitted).isascii():
+        return False
+    return hmac.compare_digest(cookie_token, str(submitted))
+
+
 @router.get("/email/verify")
-def email_verify(
+def email_verify_page(
     request: Request,
     token: Optional[str] = None,
     db: Session = Depends(get_db),
     _: None = Depends(rate_limit("email_login_verify")),
 ):
-    """Consume a magic-link token, establish a session, and redirect."""
+    """Show the sign-in confirmation page WITHOUT consuming the token.
+
+    Mail scanners and link previews may open this URL automatically; GET
+    therefore only classifies the token (read-only) and renders a minimal
+    confirmation page. Only the explicit POST consumes it.
+    """
     visitor_id = get_or_create_visitor_id(request)
 
     if not token or len(token) > 200:
+        return _email_link_error_response(db, "email_link_invalid", visitor_id)
+
+    now = datetime.now(timezone.utc)
+    outcome = _classify_token(db, _hash_token(token), "login", now)
+    if outcome == "expired":
+        return _email_link_error_response(db, "email_link_expired", visitor_id)
+    if outcome != "ok":
+        return _email_link_error_response(db, "email_link_invalid", visitor_id)
+
+    csrf_token = generate_csrf_token()
+    response = _token_confirmation_response(
+        action="/auth/email/verify",
+        token=token,
+        csrf_token=csrf_token,
+        title="Continue to Critique",
+        heading="Continue to Critique",
+        intro="This sign-in link was requested for your email address. Press the button to finish signing in.",
+        button_label="Continue to Critique",
+    )
+    set_csrf_cookie(response, csrf_token)
+    set_visitor_cookie(response, visitor_id)
+    return response
+
+
+@router.post("/email/verify")
+async def email_verify(
+    request: Request,
+    db: Session = Depends(get_db),
+    _: None = Depends(rate_limit("email_login_verify")),
+):
+    """Consume a magic-link token on explicit confirmation, then sign in."""
+    visitor_id = get_or_create_visitor_id(request)
+
+    form = await _read_token_form(request)
+    token = form.get("token") or ""
+    if not _form_csrf_valid(request, form.get("csrf_token")) or not token or len(token) > 200:
         return _email_link_error_response(db, "email_link_invalid", visitor_id)
 
     token_hash = _hash_token(token)
@@ -673,7 +919,7 @@ def email_verify(
                 return _email_link_error_response(db, "email_link_expired", visitor_id)
         return _email_link_error_response(db, "email_link_failed", visitor_id)
 
-    token_id, normalized_email, stored_return_to = result
+    token_id, normalized_email, stored_return_to, _purpose, _token_user_id = result
     account_created = False
 
     # Find or create the user within the same atomic transaction so token consumption
@@ -714,6 +960,13 @@ def email_verify(
         if stored_return_to and _is_safe_return_path(stored_return_to):
             redirect_target = stored_return_to
 
+        # Consuming a magic link proves control of this inbox, so the stored
+        # address becomes verified for notification delivery too. This only
+        # stamps the address the token was issued for -- it never merges or
+        # reassigns accounts.
+        if user.email_verified_at is None:
+            user.email_verified_at = now
+
         session_token = create_session_token(user.id)
         csrf_token = generate_csrf_token()
         user_id = user.id
@@ -743,3 +996,154 @@ def email_verify(
     set_csrf_cookie(response, csrf_token)
     set_visitor_cookie(response, visitor_id)
     return response
+
+
+# ============================================================================
+# Notification email verification (purpose-bound tokens, same table/patterns)
+# ============================================================================
+
+class EmailVerificationStartRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=320)
+
+
+@router.post("/email/verification/start")
+def email_verification_start(
+    payload: EmailVerificationStartRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    _: None = Depends(require_csrf),
+    __: None = Depends(rate_limit("email_login_start")),
+):
+    """Ask for a verification link for a notification email on this account.
+
+    Authenticated + CSRF-protected. The response is deliberately generic
+    (``{"ok": True}``) whether or not a link was sent -- an already-verified
+    own address, an address owned by another account, a cooldown, and a
+    malformed address are indistinguishable, so this reveals nothing about
+    which addresses belong to other accounts. Tokens are hashed, single-use,
+    24-hour, and purpose-bound to this user; they never sign anyone in.
+    """
+    normalized = _normalize_email(payload.email)
+
+    if _is_plausible_email(normalized):
+        cooldown_active = _email_cooldown_check_and_set(normalized)
+        already_verified_here = (
+            (user.email or "").strip().lower() == normalized
+            and user.email_verified_at is not None
+        )
+        owned_by_other = (
+            db.query(User.id)
+            .filter(User.email == normalized, User.id != user.id)
+            .first()
+            is not None
+        )
+        if not cooldown_active and not already_verified_here and not owned_by_other:
+            raw_token = secrets.token_urlsafe(32)
+            now = datetime.now(timezone.utc)
+            row = EmailLoginToken(
+                email=normalized,
+                token_hash=_hash_token(raw_token),
+                created_at=now,
+                expires_at=now + EMAIL_TOKEN_LIFETIME,
+                used_at=None,
+                requester_ip_hash=_hash_ip(_client_ip_for_hash(request)),
+                return_to=None,
+                purpose="notification",
+                user_id=user.id,
+            )
+            db.add(row)
+            db.commit()
+            try:
+                dispatched = send_verification_link(normalized, raw_token)
+            except Exception:
+                dispatched = False
+            if not dispatched:
+                _clear_email_cooldown(normalized)
+
+    return {"ok": True}
+
+
+@router.get("/email/verify-notification")
+def email_verify_notification_page(
+    request: Request,
+    token: Optional[str] = None,
+    db: Session = Depends(get_db),
+    _: None = Depends(rate_limit("email_login_verify")),
+):
+    """Show the verification confirmation page WITHOUT consuming the token.
+
+    Like the sign-in page, GET is read-only classification only, so mail
+    scanners/previews can open the link without burning it. Consumption and
+    verification happen exclusively on the explicit POST below.
+    """
+    failure = RedirectResponse("/?error=email_link")
+    if not token or len(token) > 200:
+        return failure
+
+    now = datetime.now(timezone.utc)
+    if _classify_token(db, _hash_token(token), "notification", now) != "ok":
+        return failure
+
+    csrf_token = generate_csrf_token()
+    response = _token_confirmation_response(
+        action="/auth/email/verify-notification",
+        token=token,
+        csrf_token=csrf_token,
+        title="Verify your email address",
+        heading="Verify your email address",
+        intro="This link was requested to connect an email address to your Critique account for feedback notifications. Press the button to confirm it.",
+        button_label="Verify email address",
+    )
+    set_csrf_cookie(response, csrf_token)
+    return response
+
+
+@router.post("/email/verify-notification")
+async def email_verify_notification(
+    request: Request,
+    db: Session = Depends(get_db),
+    _: None = Depends(rate_limit("email_login_verify")),
+):
+    """Consume a notification-verification token and mark the address verified.
+
+    The token is the capability (hashed at rest, single-use, expiring), bound
+    to the requesting user at issuance. No session is issued and no account
+    is created or looked up by address: ownership is rechecked inside the
+    same transaction, so an address claimed by another account in the
+    meantime is refused. Failures reuse the generic email-link error page.
+    """
+    failure = RedirectResponse("/?error=email_link")
+    form = await _read_token_form(request)
+    token = form.get("token") or ""
+    if not _form_csrf_valid(request, form.get("csrf_token")) or not token or len(token) > 200:
+        return failure
+
+    now = datetime.now(timezone.utc)
+    result = _consume_email_token(db, _hash_token(token), now, purpose="notification")
+    if not result:
+        db.rollback()
+        return failure
+
+    _token_id, token_email, _return_to, _purpose, token_user_id = result
+    try:
+        user = db.get(User, token_user_id) if token_user_id else None
+        if user is None:
+            db.rollback()
+            return failure
+        owner = (
+            db.query(User)
+            .filter(User.email == token_email, User.id != user.id)
+            .first()
+        )
+        if owner is not None:
+            db.rollback()
+            return failure
+        user.email = token_email
+        user.email_verified_at = now
+        db.commit()
+    except Exception:
+        db.rollback()
+        return failure
+
+    return RedirectResponse("/email-preferences")

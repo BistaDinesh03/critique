@@ -361,7 +361,7 @@
         <div class="page-title">
             <h1>Discover</h1>
             <p>Real projects looking for feedback.</p>
-            <p class="subtitle">Each one is a project a builder shared, with a single question waiting for an honest answer.</p>
+            <p class="subtitle">Each project asks one question from its builder. Give two quick ratings and an optional private suggestion &mdash; no account needed.</p>
         </div>
         <noscript>
             <div class="alert alert-warning" role="note">
@@ -607,17 +607,17 @@
                 }
             } else if (searchTerm) {
                 list.innerHTML = '<div class="empty-state" role="status">' + iconSvg +
-                    '<h3>No projects match your search</h3>' +
-                    '<p>Nothing matched "' + escapeHtml(searchTerm) + '". Try a different keyword, or clear the search to see all projects.</p>' +
+                    '<h3>' + ((hideAnswered && isAuthenticated) ? 'No unanswered projects match your search' : 'No projects match your search') + '</h3>' +
+                    '<p>Nothing matched "' + escapeHtml(searchTerm) + '".' + ((hideAnswered && isAuthenticated) ? ' The "Hide answered" filter is on, so projects you already answered are hidden too. Try a different keyword, or clear the search and turn off the filter to see all projects.' : ' Try a different keyword, or clear the search to see all projects.') + '</p>' +
                     '<div class="empty-state-actions">' +
-                    '<button type="button" id="clear-search-empty" class="btn btn-secondary">Clear search</button>' +
+                    '<button type="button" id="clear-search-empty" class="btn btn-secondary">' + ((hideAnswered && isAuthenticated) ? 'Clear search and show answered' : 'Clear search') + '</button>' +
                     '<a href="/" class="btn btn-primary">Submit a project</a>' +
                     '</div></div>';
                 const clearBtn = document.getElementById('clear-search-empty');
                 if (clearBtn) {
                     clearBtn.addEventListener('click', function() {
                         const input = document.getElementById('discover-search-input');
-                        if (input) input.value = '';
+                        if (input) input.value = ''; if (hideAnswered && isAuthenticated) setHideAnswered(false);
                         setSearch('');
                     });
                 }

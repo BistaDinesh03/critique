@@ -591,7 +591,7 @@ var CritiqueUI = (function() {
             appendText(
                 el,
                 'login-prompt-note',
-                'The link expires in 15 minutes and can only be used once.'
+                'The link expires in 24 hours and can only be used once.'
             );
             appendText(
                 el,

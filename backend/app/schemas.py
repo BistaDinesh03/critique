@@ -235,6 +235,10 @@ class NotificationPreferencesOut(BaseModel):
     feedback_emails_enabled: bool
     digest_enabled: bool
     has_usable_email: bool
+    # Additive in Phase 2: whether any address is stored, and whether it is
+    # verified. Booleans only -- the address itself is never included.
+    has_email: bool
+    email_verified: bool
 
 
 class NotificationPreferencesUpdate(BaseModel):

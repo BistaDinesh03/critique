@@ -12,7 +12,7 @@ by FastAPI from `frontend/`; everything below returns JSON unless noted.
 - **Authentication** is cookie-based: a session cookie is set when you sign
   in. Endpoints marked *Optional* work signed-out with reduced data; endpoints
   marked *Required* return `401` without a session.
-- **CSRF:** state-changing mutation requests (`POST /api/projects/`, `DELETE /api/projects/{id}`, `POST .../responses`, `POST /auth/email/start`, `PUT /api/notifications/preferences`, `POST /api/projects/{id}/feedback/mark-read`) must include the header `X-CSRF-Token` whose value matches the `critique_csrf` cookie (set with `httponly=False` so JavaScript can read it). Missing or mismatched tokens return `403 {"detail": "Invalid or missing CSRF token"}`. Lightweight analytics telemetry (`POST /api/analytics/track`) is exempt from CSRF tokens to support browser beacons and unauthenticated event tracking; it is guarded by IP rate limiting (`analytics`) and an allowlist of valid event names.
+- **CSRF:** state-changing mutation requests (`POST /api/projects/`, `PATCH /api/projects/{id}`, `DELETE /api/projects/{id}`, `POST .../responses`, `POST /auth/email/start`, `POST /auth/email/verification/start`, `PUT /api/notifications/preferences`, `POST /api/projects/{id}/feedback/mark-read`) must include the header `X-CSRF-Token` whose value matches the `critique_csrf` cookie (set with `httponly=False` so JavaScript can read it). Missing or mismatched tokens return `403 {"detail": "Invalid or missing CSRF token"}`. Lightweight analytics telemetry (`POST /api/analytics/track`) is exempt from CSRF tokens to support browser beacons and unauthenticated event tracking; it is guarded by IP rate limiting (`analytics`) and an allowlist of valid event names.
 - **Rate limiting** is per client IP and endpoint; exceeding a limit returns
   `429 {"detail": "Too many requests. Please slow down."}`.
 - **Validation errors** return `422` (FastAPI/Pydantic) or `400` with a
@@ -84,13 +84,17 @@ Reporting send failures is separately tracked in [#81](https://github.com/BistaD
 
 | Method | Path | Auth | CSRF | Notes |
 |---|---|---|---|---|
-| GET | `/auth/login` | — | — | Starts GitHub OAuth; rate-limited (`auth`). Redirects to GitHub. |
+| GET | `/auth/login` | — | — | Starts GitHub OAuth with scopes `read:user user:email`; rate-limited (`auth`). Redirects to GitHub. The extra `user:email` scope is the minimum needed for `GET /user/emails`; the OAuth app registration itself needs no change, and existing users grant it on their next GitHub sign-in consent. |
 | GET | `/auth/callback` | — | — | OAuth callback; validates single-use state; rate-limited (`auth`). With a valid state and `code`, sets the session and redirects to `return_to` or `/`. When GitHub reports cancellation via `error` (such as `error=access_denied`) or when `code` is omitted, consumes the state, clears `critique_return_to`, and redirects to `/?auth=cancelled` (where the homepage displays a neutral banner). A missing, expired, forged, or replayed state returns `400 {"detail": "Invalid or missing OAuth state"}`. |
 | GET | `/auth/logout` | — | — | Clears session and CSRF cookies; redirects to `/`. |
 | GET | `/auth/check` | Required | — | `{"authenticated": true, "username": "...", "id": <int>}` or `401`. |
 | GET | `/auth/csrf-token` | — | — | `{"csrf_token": "..."}`; also sets the `critique_csrf` cookie if absent. |
-| POST | `/auth/email/start` | — | Required | Body `{"email": "...", "return_to"?: "/path"}`. Requests a magic link (15-minute, single-use). Always returns generic `{"ok": true, "sent": <bool>}` where `sent` indicates whether dispatch succeeded, without revealing account existence. Within the intentional 60-second per-email cooldown, repeat requests return `{"ok": true, "sent": false}`. Separately rate-limited per IP (`email_login_start`). |
-| GET | `/auth/email/verify?token=...` | — | — | Consumes the token atomically, sets the session, redirects. Missing, empty, invalid, expired, or used tokens redirect to `/?error=email_link`. Rate-limited (`email_login_verify`). |
+| POST | `/auth/email/start` | — | Required | Body `{"email": "...", "return_to"?: "/path"}`. Requests a magic link (24-hour, single-use). Always returns generic `{"ok": true, "sent": <bool>}` where `sent` indicates whether dispatch succeeded, without revealing account existence. Within the intentional 60-second per-email cooldown, repeat requests return `{"ok": true, "sent": false}`. Separately rate-limited per IP (`email_login_start`). |
+| GET | `/auth/email/verify?token=...` | — | — | **Read-only confirmation page.** Validates the token without consuming it (mail scanners/previews opening the link cannot burn it) and renders a minimal same-origin form (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`, no third-party assets). Missing, empty, invalid, wrong-purpose, expired, or used tokens redirect to `/?error=email_link`. Rate-limited (`email_login_verify`). |
+| POST | `/auth/email/verify` | — | Form CSRF | Form fields `token` + `csrf_token` (must match the `critique_csrf` cookie set by the GET page). Atomically consumes the token (single-use), sets the session, and redirects as before. Only this POST can establish a session; CSRF failure consumes nothing. Consuming a magic link also marks that address verified for notification delivery on the account it signs into. |
+| POST | `/auth/email/verification/start` | Required | Required | Body `{"email": "..."}`. Requests a notification-email verification link (24-hour, single-use, stored hashed, purpose-bound to the signed-in user; it never signs anyone in, creates an account, or overwrites another account's address). Always returns generic `{"ok": true}` — including when the address belongs to another account, is already verified here, is malformed, or is on the 60-second per-email cooldown — so it reveals nothing about other accounts. Rate-limited per IP (`email_login_start`). |
+| GET | `/auth/email/verify-notification?token=...` | — | — | **Read-only confirmation page** (same properties as the sign-in page). Invalid, expired, reused, or cross-purpose tokens redirect to `/?error=email_link`. Rate-limited (`email_login_verify`). |
+| POST | `/auth/email/verify-notification` | — | Form CSRF | Form fields `token` + `csrf_token` (cookie-matched, as above). Atomically consumes the notification-purpose token, rechecks other-account ownership in the same transaction, marks the address verified on the user it was issued to, and redirects to `/email-preferences`. No session is issued and no account is created. |
 
 `return_to` is validated against an allowlist of safe local paths; anything
 else is ignored.
@@ -103,6 +107,7 @@ else is ignored.
 | GET | `/api/projects/` | — | — | — | Discover feed. Query: `page` (≥1, default 1), `page_size` (1–50, default 10), `hide_answered` (boolean, signed-in only), `search` (optional keyword, max 100 chars, case-insensitive match on title, description, and question). Deterministically ranked. |
 | GET | `/api/projects/my/list` | Required | — | — | All projects owned by the session user. Each item includes `unread_count`, the number of post-deployment responses not yet marked read. |
 | GET | `/api/projects/{project_id}` | — | — | — | One project with its active question; `404` if not found. |
+| PATCH | `/api/projects/{project_id}` | Required | Required | `project_update` | Owner-only. Body: `title` (trimmed, non-empty, max 200 characters) and/or `description` (trimmed, max 5000 characters; whitespace-only is stored as `null`), with at least one field set. Returns `200` with the updated project (`ProjectOut`). Only the display title and/or description change: the id-based URL, question, ownership, and responses are untouched. `401` anonymous; `403` non-owner (`You cannot edit this project`); `403` missing/invalid CSRF token; `404` unknown or out-of-range id (`Project not found`); `422` invalid title or description (empty/whitespace title, over 200 characters, explicit `null` title, wrong type, or no fields). |
 | DELETE | `/api/projects/{project_id}` | Required | Required | `project_delete` | Owner-only. `204` on success; `404` if the project does not exist; `403` if you are signed in but not the owner. |
 
 #### Paginated Project Feed Response
@@ -181,7 +186,7 @@ If the project does not exist, the endpoint returns `404 Not Found`:
 
 | Method | Path | Auth | CSRF | Rate limit | Notes |
 |---|---|---|---|---|---|
-| GET | `/api/notifications/preferences` | Required | — | — | Returns `feedback_emails_enabled`, `digest_enabled`, and `has_usable_email`. Never returns an email address or raw token. |
+| GET | `/api/notifications/preferences` | Required | - | - | Returns `feedback_emails_enabled`, `digest_enabled`, `has_usable_email` (a verified address is connected), `has_email`, and `email_verified` (additive). Never returns an email address or raw token. Email delivery requires a verified address plus the relevant preference and the global notifications switch. |
 | PUT | `/api/notifications/preferences` | Required | Required | `notification_preferences` | Body: `feedback_emails_enabled` (bool), `digest_enabled` (bool, default `true`). Saves preferences, immediately cancels pending disallowed work, rotates the preference link, and returns the new opaque `token`. |
 | GET | `/api/notifications/preferences/token?token=...` | Opaque token | — | `notification_token` | Reads preference state from the emailed capability link. `404` for invalid links and `410` for expired links. A GET never changes preferences. |
 | POST | `/api/notifications/preferences/token` | Opaque token | — | `notification_token` | Body: `token`, `feedback_emails_enabled`, `digest_enabled`. Explicitly saves preferences from the emailed link, cancels pending disallowed work, and returns a fresh rotated `token`. |
@@ -208,15 +213,32 @@ privacy guarantees, configuration, and the GitHub-only-no-email limitation.
 | POST | `/api/analytics/track?event_name=...&project_id=...&event_key=...` | Optional | `analytics` | Parameters are passed in the query string (no request body). `event_name` must be on the server-side allowlist or the request is rejected with `400 {"detail": "Invalid event name"}`. Returns `{"ok": bool}` and sets/refreshes the visitor cookie: `200 {"ok": true}` when the event is stored, `200 {"ok": false}` for a `project_id` that doesn't exist, and `503 {"ok": false}` when the write failed, which the client may retry. The optional `event_key` (32 to 36 lowercase hex digits and hyphens, such as a `crypto.randomUUID()`; `400 {"detail": "Invalid event key"}` otherwise) makes retries safe: a second request with a key that is already stored returns `200 {"ok": true}` without adding a row. Only a SHA-256 digest of the key is stored. `static/analytics.js` sends a new key with each event and retries a 503 or an unanswered request at most twice, after 1 s and 4 s. Stores only the
   event name, an anonymous visitor ID, optional user/project IDs, and a
   timestamp — no IP addresses, free-form text, or third-party scripts. |
-| GET | `/api/analytics/dashboard` | Required (owner allowlist) | — | Aggregated totals for the site owner; `403` for other signed-in users. Supports optional `start` and `end` ISO 8601 query parameters for date-range filtering. |
+| GET | `/api/analytics/dashboard` | Required (owner allowlist) | — | Aggregated totals for the site owner; `403` for other signed-in users. Supports optional `start` (inclusive) and `end` (exclusive) ISO 8601 UTC query parameters. With neither parameter the response is labeled **All time**, never silently weekly or monthly. `start >= end` or an invalid date returns `400`. Read-only: dashboard requests never create, change, or delete analytics rows. |
 
 ### Dashboard response
 
-Returns `totals`, `event_ratios`, `range`, and `labels`. `event_ratios` are **event-count ratios**, not unique-user conversion rates; `labels` explains this and the legacy/authoritative event pairs.
+Returns `totals`, `event_ratios`, `range`, and `labels`. Counts are raw event totals in the selected window; `labels` explains legacy versus authoritative instrumentation and each ratio.
+
+`range` is `{"start": <ISO UTC string or null>, "end": <ISO UTC string or null>, "label": <string>, "is_all_time": <bool>, "timezone": "UTC"}`. Null/omitted bounds produce `label: "All time"` and `is_all_time: true`; explicit bounds produce a UTC label noting start-inclusive, end-exclusive semantics.
+
+**Correction to the `unique_visitors` total:** that key was renamed to `distinct_visitor_ids`. It counts distinct raw visitor IDs on events in range, including random server-generated IDs and cookie resets; it is **not a count of verified unique people**. Existing response top-level keys (`totals`, `event_ratios`, `range`, `labels`) and all 43 `event_ratios` keys are preserved.
+
+`event_ratios` are **event-count ratios within the same window**, not unique-user conversion rates. A value is a percentage string only when the denominator is non-empty and both events are comparable. Otherwise it is `null` (unavailable), including zero denominators and these deliberately unsupported pairs:
+
+- unrelated actions (`project_submits_per_feedback_submit`);
+- mixes of legacy client instrumentation and authoritative server instrumentation (`project_published_per_project_create_attempt`, `login_success_legacy_per_login_started`, `login_succeeded_per_login_started`, `email_verification_success_per_email_verification_sent`, `email_link_*_per_email_verification_sent`);
+- reason-specific feedback failure events over older submit-attempt history (`feedback_*_per_feedback_submit_attempt`, `feedback_rate_limited_per_feedback_submit_error`);
+- attempt-era mixes: `feedback_submit_attempt`/`feedback_submit_error` began 2026-09-23, after `feedback_start`/`feedback_submit` (2026-09-08), so `feedback_submit_attempts_per_feedback_start`, `feedback_submits_per_feedback_submit_attempt`, and `feedback_attempts_with_recorded_outcome_per_feedback_submit_attempt` are unavailable (reconciliation totals remain in `totals`); `feedback_submit_errors_per_feedback_submit_attempt` is retained because both events began together;
+- non-share page classes: `page_view`, `discover_view`, and `project_view` are mutually exclusive classes from `trackPageView`, so `project_views_per_page_view` is unavailable;
+- non-paired lifecycle/transition counts (`maker_*`, `feedback_notification_*`).
+
+Notification lifecycle counts use these exact meanings (Phase 2): **queued** = an outbox row was accepted for delivery, counted once at creation — never a send; **sent** = the email provider accepted the delivery request, counted once per notification at its terminal transition — provider acceptance is *not* proof the recipient received or read the email, and nothing counts recipient-delivered mail; **failed** = a notification whose attempts were exhausted (dead-lettered), counted once — individual retryable attempt failures live on the outbox attempt ledger and never inflate these counts; **cancelled** notifications end as skipped and are never counted as sends. Retries reuse the notification's provider idempotency key, and the atomic claim plus terminal-state guards prevent duplicate success counting.
+
+Project cohort metrics restrict both numerator and denominator to published projects in range: `first_feedback_received_per_project_published`, `published_projects_with_any_share_per_project_published`, and `published_projects_with_first_feedback_per_project_published`. The share denominator/cohort uses recorded share UI/action events and does not prove a completed share. Time-to-first-feedback values are `null` when no published-in-range project has both timestamps.
 
 Feedback totals include legacy `feedback_submit_errors` and reason-specific counts (`feedback_submit_validation_failed`, `feedback_submit_rate_limited`, `feedback_submit_unauthorized`, `feedback_submit_forbidden`, `feedback_submit_project_missing`, `feedback_submit_server_error`, `feedback_submit_network_error`). Reconciliation: `feedback_recorded_outcomes = feedback_submit + feedback_already_responded + feedback_submit_unauthorized + max(feedback_submit_errors, sum(reason error events))`.
 
-Authentication totals include authoritative server-side `login_succeeded` and `account_created`, plus `email_link_opened/expired/invalid/failed`. Legacy client events `login_success` and `email_verification_success` remain for historical continuity and are not authoritative.
+Authentication totals include authoritative server-side `login_succeeded` and `account_created`, plus `email_link_opened/expired/invalid/failed`. Legacy client events `login_success` and `email_verification_success` remain for historical continuity and are not authoritative. Legacy `project_submit` (September 2026) is never combined with authoritative `project_published` (December 2026) or treated as equivalent; earlier and later instrumentation counts are not comparable without that caveat.
 
 ## SEO — `/`
 
@@ -255,6 +277,7 @@ pointed at the right site.
 | 403 | `{"detail": "Invalid or missing CSRF token"}` | Missing/mismatched `X-CSRF-Token`. |
 | 403 | `{"detail": "Not authorized"}` | Signed in but not allowed (e.g., dashboard). |
 | 403 | `{"detail": "You cannot delete this project"}` | Delete attempted by a non-owner. |
+| 403 | `{"detail": "You cannot edit this project"}` | Update attempted by a non-owner. |
 | 404 | HTML page or `{"detail": "Not Found"}` (resource-specific `detail` where applicable) | Non-`/api/` paths return branded HTML when `Accept` contains `text/html`; JSON clients and default `*/*` get JSON. `/api/*` always gets JSON, including missing resources (for example `{"detail": "Project not found"}`). |
 | 409 | `{"detail": "You have already responded to this question"}` | Second response to the same question. |
 | 422 | `{"detail": [...]}` | Pydantic validation failure. |
