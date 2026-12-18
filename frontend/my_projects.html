@@ -222,6 +222,9 @@
             position: relative;
             display: flex;
             flex: none;
+            /* Keep a wrapped menu trigger right-aligned so its right-anchored
+               popover opens inside the viewport. */
+            margin-left: auto;
         }
 
         .card-menu-toggle {
@@ -383,11 +386,6 @@
         }
 
         @media (max-width: 480px) {
-            .card-menu-toggle {
-                width: 38px;
-                height: 38px;
-            }
-
             .card-menu-list {
                 min-width: 176px;
             }

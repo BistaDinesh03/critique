@@ -95,6 +95,20 @@ def test_shared_css_supports_manual_theme_override_and_focus_visible():
     assert re.search(r"\.theme-toggle:focus-visible\s*\{[^}]*outline\s*:", css)
 
 
+def test_header_icon_toggles_have_minimum_44px_targets():
+    css = CSS_PATH.read_text(encoding="utf-8")
+
+    theme_toggle = re.search(r"\.theme-toggle\s*\{([^}]*)\}", css)
+    assert theme_toggle is not None
+    assert re.search(r"min-width:\s*44px\s*;", theme_toggle.group(1))
+    assert re.search(r"min-height:\s*44px\s*;", theme_toggle.group(1))
+
+    navbar_toggle = re.search(r"\.navbar-toggle\s*\{([^}]*)\}", css)
+    assert navbar_toggle is not None
+    assert re.search(r"min-width:\s*44px\s*;", navbar_toggle.group(1))
+    assert re.search(r"min-height:\s*44px\s*;", navbar_toggle.group(1))
+
+
 def test_unset_storage_respects_prefers_color_scheme_without_forcing_attribute(tmp_path):
     light_result = _run_harness(
         tmp_path,

@@ -6,6 +6,7 @@ the menu's state changes, and the request the editor sends.
 """
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -456,6 +457,9 @@ def test_floating_menu_layout_never_changes_card_height(tmp_path):
 
     # The card may show the floating menu without clipping it, and is raised
     # above its neighbours while open.
+    card_menu = re.search(r"\.card-menu\s*\{([^}]*)\}", source)
+    assert card_menu is not None
+    assert re.search(r"margin-left:\s*auto\s*;", card_menu.group(1))
     assert ".project-card.menu-open {" in source
     assert "z-index: 10;" in source
     assert "overflow: visible;" in source
@@ -481,8 +485,18 @@ def test_menu_styles_remain_touch_friendly_at_mobile_widths():
 
     assert "@media (max-width: 480px)" in source
     assert "min-height: 44px;" in source
-    assert "width: 44px;" in source
     assert "min-width: 176px;" in source
+
+    toggle = re.search(r"\.card-menu-toggle\s*\{([^}]*)\}", source)
+    assert toggle is not None
+    assert re.search(r"width:\s*44px\s*;", toggle.group(1))
+    assert re.search(r"height:\s*44px\s*;", toggle.group(1))
+    assert not re.search(
+        r"\.card-menu-toggle\s*\{[^}]*width:\s*38px", source, re.S
+    )
+    assert not re.search(
+        r"\.card-menu-toggle\s*\{[^}]*height:\s*38px", source, re.S
+    )
 
 
 def test_editor_prefills_the_current_title_and_cancel_restores_it(tmp_path):
