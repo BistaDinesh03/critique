@@ -152,6 +152,7 @@ class ProjectListItem(BaseModel):
     response_count: int = 0
     has_responded: bool = False
     unread_count: int = 0
+    last_feedback_at: Optional[datetime] = None
 
 
 class QuestionCreate(BaseModel):

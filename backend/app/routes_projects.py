@@ -382,6 +382,7 @@ def list_my_projects(
                 question_text=question_text,
                 response_count=response_count,
                 unread_count=unread_count,
+                last_feedback_at=project.last_feedback_at,
             )
         )
 
