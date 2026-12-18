@@ -804,3 +804,485 @@ def test_project_submit_uses_safe_analytics_wrapper():
     assert "safeTrack('project_submit')" in text
     assert "safeTrack('project_create_network_error')" in text
     assert "safeTrack('project_create_unauthorized')" in text
+
+
+# ---------------------------------------------------------------------------
+# Visible draft save status and Clear draft action (#1028)
+# ---------------------------------------------------------------------------
+
+
+DRAFT_FIELDS = ["title", "description", "url", "image_url", "question"]
+FULL_DRAFT = {
+    "title": "Akiya Scout",
+    "description": "Scans listings for abandoned houses",
+    "url": "https://akiya-scout.example",
+    "image_url": "https://cdn.example/akiya-scout.png",
+    "question": "Is the price shown up front?",
+}
+EMPTY_FIELDS = ["", "", "", "", ""]
+
+
+def field_values_expression():
+    return (
+        "['title','description','url','image_url','question']"
+        ".map(function(id) { return document.getElementById(id).value; })"
+    )
+
+
+def homepage_fetch():
+    return {HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}}}
+
+
+TITLE_FOCUS_SPY = (
+    "var titleField = document.getElementById('title');"
+    "window.__titleFocused = false;"
+    "var originalTitleFocus = titleField.focus;"
+    "titleField.focus = function () {"
+    "window.__titleFocused = true;"
+    "return originalTitleFocus.apply(titleField, arguments);"
+    "};"
+    "true"
+)
+
+
+def test_project_draft_status_controls_are_accessible_and_quiet():
+    form = project_form(page_source("index.html"))
+
+    status = tag_with_id(form, "project-draft-status")
+    assert "draft-status" in status and "hidden" in status
+
+    status_text = tag_with_id(form, "project-draft-status-text")
+    assert 'role="status"' in status_text
+    assert 'aria-live="polite"' in status_text
+    assert 'aria-atomic="true"' in status_text
+
+    clear = tag_with_id(form, "clear-project-draft")
+    assert 'type="button"' in clear
+    assert "hidden" in clear
+    assert re.search(
+        r'<button[^>]*id="clear-project-draft"[^>]*>Clear draft</button>', form
+    )
+
+    announcement = tag_with_id(form, "project-draft-announcement")
+    assert 'class="sr-only"' in announcement
+    assert 'role="status"' in announcement
+    assert 'aria-live="polite"' in announcement
+
+
+def test_empty_project_form_with_no_draft_hides_status_and_clear_action(tmp_path):
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": field_values_expression(), "as": "fields"},
+            {"evaluate": "projectFormDirty", "as": "dirty"},
+        ],
+        fetch=homepage_fetch(),
+    )
+
+    assert result["flags"]["project-draft-status"]["hidden"] is True
+    assert result["flags"]["clear-project-draft"]["hidden"] is True
+    assert result["ids"]["project-draft-status-text"] == ""
+    assert result["values"]["fields"] == EMPTY_FIELDS
+    assert result["values"]["dirty"] is False
+    assert "critique_project_draft" not in result["storage"]["session"]
+    assert posts(result) == []
+
+
+@pytest.mark.parametrize(
+    "field_id,value",
+    [
+        ("title", "Akiya Scout"),
+        ("description", "Scans listings for abandoned houses"),
+        ("url", "https://akiya-scout.example"),
+        ("image_url", "https://cdn.example/akiya-scout.png"),
+        ("question", "Is the price shown up front?"),
+    ],
+)
+def test_changing_each_project_field_shows_saved_status_and_persists_draft(
+    tmp_path, field_id, value
+):
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {
+                "evaluate": (
+                    "document.getElementById(" + json.dumps(field_id) + ").value = "
+                    + json.dumps(value) + "; true"
+                )
+            },
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {
+                "evaluate": "document.getElementById('project-draft-status-text').textContent",
+                "as": "status",
+            },
+            {
+                "evaluate": "document.getElementById('project-draft-status').hidden",
+                "as": "hidden",
+            },
+            {"evaluate": "projectFormDirty", "as": "dirty"},
+        ],
+        fetch=homepage_fetch(),
+    )
+
+    assert result["values"]["status"] == "Draft saved in this tab"
+    assert result["values"]["hidden"] is False
+    assert result["flags"]["clear-project-draft"]["hidden"] is False
+    assert result["values"]["dirty"] is True
+    draft = json.loads(result["storage"]["session"]["critique_project_draft"])
+    assert set(draft) == set(DRAFT_FIELDS)
+    assert draft[field_id] == value
+    for other in DRAFT_FIELDS:
+        if other != field_id:
+            assert draft[other] == ""
+    assert posts(result) == []
+
+
+def test_page_load_restores_every_field_and_shows_restored_status(tmp_path):
+    draft_json = json.dumps(FULL_DRAFT)
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {"fn": "restoreProjectDraft"},
+            {"evaluate": field_values_expression(), "as": "fields"},
+            {
+                "evaluate": "document.getElementById('project-draft-status-text').textContent",
+                "as": "status",
+            },
+            {
+                "evaluate": "document.getElementById('project-draft-status').hidden",
+                "as": "hidden",
+            },
+        ],
+        fetch=homepage_fetch(),
+        session={"critique_project_draft": draft_json},
+    )
+
+    assert result["values"]["fields"] == [FULL_DRAFT[f] for f in DRAFT_FIELDS]
+    assert result["values"]["status"] == "Draft restored"
+    assert result["values"]["hidden"] is False
+    assert result["flags"]["clear-project-draft"]["hidden"] is False
+    # No changes to the draft still leave the stored payload untouched.
+    assert result["storage"]["session"]["critique_project_draft"] == draft_json
+    assert posts(result) == []
+
+
+def test_editing_a_restored_draft_switches_status_to_saved(tmp_path):
+    draft_json = json.dumps(FULL_DRAFT)
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {
+                "evaluate": (
+                    "document.getElementById('title').value = 'Akiya Scout revised'; true"
+                )
+            },
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {
+                "evaluate": "document.getElementById('project-draft-status-text').textContent",
+                "as": "status",
+            },
+        ],
+        fetch=homepage_fetch(),
+        session={"critique_project_draft": draft_json},
+    )
+
+    assert result["values"]["status"] == "Draft saved in this tab"
+    draft = json.loads(result["storage"]["session"]["critique_project_draft"])
+    assert draft["title"] == "Akiya Scout revised"
+    assert draft["image_url"] == FULL_DRAFT["image_url"]
+    assert draft["description"] == FULL_DRAFT["description"]
+
+
+def test_draft_status_stays_stable_across_keystrokes(tmp_path):
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": "document.getElementById('title').value = 'A'; true"},
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {
+                "evaluate": "document.getElementById('project-draft-status-text').textContent",
+                "as": "first",
+            },
+            {"evaluate": "document.getElementById('title').value = 'Ak'; true"},
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {
+                "evaluate": "document.getElementById('project-draft-status-text').textContent",
+                "as": "second",
+            },
+            {
+                "evaluate": "document.getElementById('project-draft-announcement').textContent",
+                "as": "announcement",
+            },
+        ],
+        fetch=homepage_fetch(),
+    )
+
+    assert result["values"]["first"] == "Draft saved in this tab"
+    assert result["values"]["second"] == result["values"]["first"]
+    assert result["values"]["announcement"] == ""
+
+
+def test_changes_reverted_to_empty_original_values_remove_draft_and_hide_status(tmp_path):
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {
+                "evaluate": (
+                    "document.getElementById('title').value = 'Akiya Scout'; "
+                    "document.getElementById('description').value = 'Scans listings'; "
+                    "document.getElementById('image_url').value = 'https://cdn.example/shot.png'; "
+                    "true"
+                )
+            },
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {
+                "evaluate": "document.getElementById('project-draft-status-text').textContent",
+                "as": "saved_status",
+            },
+            {"evaluate": "projectFormDirty", "as": "saved_dirty"},
+            {
+                "evaluate": (
+                    "document.getElementById('title').value = ''; "
+                    "document.getElementById('description').value = ''; "
+                    "document.getElementById('image_url').value = ''; "
+                    "true"
+                )
+            },
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {
+                "evaluate": "document.getElementById('project-draft-status-text').textContent",
+                "as": "reverted_status",
+            },
+            {
+                "evaluate": "document.getElementById('project-draft-status').hidden",
+                "as": "reverted_hidden",
+            },
+            {"evaluate": "projectFormDirty", "as": "reverted_dirty"},
+        ],
+        fetch=homepage_fetch(),
+    )
+
+    assert result["values"]["saved_status"] == "Draft saved in this tab"
+    assert result["values"]["saved_dirty"] is True
+    assert result["values"]["reverted_status"] == ""
+    assert result["values"]["reverted_hidden"] is True
+    assert result["values"]["reverted_dirty"] is False
+    assert "critique_project_draft" not in result["storage"]["session"]
+
+
+def test_reverting_edits_to_restored_values_keeps_the_saved_draft(tmp_path):
+    draft_json = json.dumps(FULL_DRAFT)
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {
+                "evaluate": (
+                    "document.getElementById('title').value = 'Temporary title'; "
+                    "document.getElementById('image_url').value = 'https://cdn.example/temp.png'; "
+                    "true"
+                )
+            },
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {
+                "evaluate": (
+                    "document.getElementById('title').value = 'Akiya Scout'; "
+                    "document.getElementById('image_url').value = 'https://cdn.example/akiya-scout.png'; "
+                    "true"
+                )
+            },
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {
+                "evaluate": "document.getElementById('project-draft-status-text').textContent",
+                "as": "status",
+            },
+            {
+                "evaluate": "document.getElementById('project-draft-status').hidden",
+                "as": "hidden",
+            },
+        ],
+        fetch=homepage_fetch(),
+        session={"critique_project_draft": draft_json},
+    )
+
+    assert result["values"]["status"] == "Draft saved in this tab"
+    assert result["values"]["hidden"] is False
+    assert json.loads(result["storage"]["session"]["critique_project_draft"]) == FULL_DRAFT
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        {"title": "Akiya Scout"},
+        FULL_DRAFT,
+    ],
+)
+def test_clear_draft_button_resets_fields_counters_storage_and_focus(tmp_path, draft):
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {
+                "evaluate": (
+                    "document.getElementById('title').value = 'Akiya Scout revised'; true"
+                )
+            },
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {"evaluate": "projectFormDirty", "as": "dirty_before"},
+            {"evaluate": TITLE_FOCUS_SPY, "as": "spy_ready"},
+            {"clickId": "clear-project-draft"},
+            {"evaluate": "window.__titleFocused", "as": "title_focused"},
+            {"evaluate": field_values_expression(), "as": "fields"},
+            {
+                "evaluate": (
+                    "['title-char-count','question-char-count']"
+                    ".map(function(id) { return document.getElementById(id).textContent; })"
+                ),
+                "as": "counters",
+            },
+            {
+                "evaluate": "document.getElementById('project-draft-status').hidden",
+                "as": "hidden",
+            },
+            {
+                "evaluate": "document.getElementById('project-draft-status-text').textContent",
+                "as": "status",
+            },
+            {
+                "evaluate": "document.getElementById('project-draft-announcement').textContent",
+                "as": "announcement",
+            },
+            {"evaluate": "projectFormDirty", "as": "dirty_after"},
+        ],
+        fetch=homepage_fetch(),
+        session={"critique_project_draft": json.dumps(draft)},
+    )
+
+    assert result["values"]["dirty_before"] is True
+    assert result["values"]["title_focused"] is True
+    assert result["values"]["fields"] == EMPTY_FIELDS
+    assert result["values"]["counters"] == ["0/200", "0/500"]
+    assert result["values"]["hidden"] is True
+    assert result["flags"]["clear-project-draft"]["hidden"] is True
+    assert result["values"]["status"] == ""
+    assert "Draft cleared" in result["values"]["announcement"]
+    assert result["values"]["dirty_after"] is False
+    assert "critique_project_draft" not in result["storage"]["session"]
+    assert result["focused"] is not None
+    assert posts(result) == []
+
+
+def test_reloading_after_clearing_draft_keeps_fields_and_storage_empty(tmp_path):
+    cleared = run(
+        tmp_path,
+        "index.html",
+        [{"clickId": "clear-project-draft"}],
+        fetch=homepage_fetch(),
+        session={"critique_project_draft": json.dumps(FULL_DRAFT)},
+    )
+    assert "critique_project_draft" not in cleared["storage"]["session"]
+
+    reloaded = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": field_values_expression(), "as": "fields"},
+            {
+                "evaluate": "document.getElementById('project-draft-status').hidden",
+                "as": "hidden",
+            },
+            {
+                "evaluate": "document.getElementById('project-draft-status-text').textContent",
+                "as": "status",
+            },
+        ],
+        fetch=homepage_fetch(),
+        session=cleared["storage"]["session"],
+    )
+
+    assert reloaded["values"]["fields"] == EMPTY_FIELDS
+    assert reloaded["values"]["hidden"] is True
+    assert reloaded["values"]["status"] == ""
+    assert "critique_project_draft" not in reloaded["storage"]["session"]
+    assert posts(reloaded) == []
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        json.dumps({field: "" for field in DRAFT_FIELDS}),
+        "{not valid json",
+        json.dumps(["not", "an", "object"]),
+    ],
+)
+def test_empty_or_corrupt_saved_draft_is_cleaned_without_showing_status(tmp_path, raw):
+    result = run(
+        tmp_path,
+        "index.html",
+        [{"evaluate": field_values_expression(), "as": "fields"}],
+        fetch=homepage_fetch(),
+        session={"critique_project_draft": raw},
+    )
+
+    assert result["values"]["fields"] == EMPTY_FIELDS
+    assert result["flags"]["project-draft-status"]["hidden"] is True
+    assert result["ids"]["project-draft-status-text"] == ""
+    assert "critique_project_draft" not in result["storage"]["session"]
+    assert posts(result) == []
+
+
+def test_storage_write_failure_shows_unsaved_state_and_clear_still_resets(tmp_path):
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {
+                "evaluate": (
+                    "sessionStorage.setItem = function () { throw new Error('quota'); }; true"
+                )
+            },
+            {
+                "evaluate": (
+                    "document.getElementById('image_url').value = "
+                    "'https://cdn.example/shot.png'; true"
+                )
+            },
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {
+                "evaluate": "document.getElementById('project-draft-status-text').textContent",
+                "as": "status",
+            },
+            {
+                "evaluate": "document.getElementById('project-draft-status').hidden",
+                "as": "hidden",
+            },
+            {"evaluate": "projectFormDirty", "as": "dirty"},
+            {"evaluate": TITLE_FOCUS_SPY, "as": "spy_ready"},
+            {"clickId": "clear-project-draft"},
+            {"evaluate": "window.__titleFocused", "as": "title_focused"},
+            {"evaluate": field_values_expression(), "as": "fields"},
+            {
+                "evaluate": "document.getElementById('project-draft-status').hidden",
+                "as": "hidden_after",
+            },
+            {"evaluate": "projectFormDirty", "as": "dirty_after"},
+        ],
+        fetch=homepage_fetch(),
+    )
+
+    assert result["values"]["status"] == "Draft couldn't be saved in this tab."
+    assert result["values"]["hidden"] is False
+    assert result["values"]["dirty"] is True
+    assert result["values"]["title_focused"] is True
+    assert result["values"]["fields"] == EMPTY_FIELDS
+    assert result["values"]["hidden_after"] is True
+    assert result["values"]["dirty_after"] is False
+    assert "critique_project_draft" not in result["storage"]["session"]
+    assert result["focused"] is not None
+    assert posts(result) == []
