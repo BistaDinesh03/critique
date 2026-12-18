@@ -148,6 +148,23 @@
             color: #1d4ed8;
         }
 
+        .feedback-meta {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: var(--space-2);
+            min-width: 0;
+        }
+
+        .last-feedback {
+            display: inline-block;
+            min-width: 0;
+            font-size: var(--text-xs);
+            line-height: 1.4;
+            color: var(--text-secondary);
+            overflow-wrap: anywhere;
+        }
+
         .activity-state {
             margin-top: var(--space-2);
             font-size: var(--text-xs);
@@ -482,6 +499,70 @@
                 .replace(/'/g, '&#39;');
         }
 
+        // Parse an API timestamp strictly. The backend serializes UTC
+        // datetimes without a zone, so a bare value is read as UTC (matching
+        // formatAge in ui.js). Reject impossible calendar dates instead of
+        // letting Date roll them into a different, misleading day.
+        function parseTimestamp(value) {
+            if (typeof value !== 'string') return null;
+            var match = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?([Zz]|[+-]\d{2}:?\d{2})?$/.exec(value);
+            if (!match) return null;
+            var year = parseInt(match[1], 10);
+            var month = parseInt(match[2], 10);
+            var day = parseInt(match[3], 10);
+            var hour = parseInt(match[4], 10);
+            var minute = parseInt(match[5], 10);
+            var second = parseInt(match[6], 10);
+            if (year < 1 || month < 1 || month > 12 || day < 1 ||
+                    hour > 23 || minute > 59 || second > 59) {
+                return null;
+            }
+            var leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+            var monthLengths = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+            if (day > monthLengths[month - 1]) return null;
+
+            var zone = match[8] ? match[8].toUpperCase() : 'Z';
+            if (zone !== 'Z') {
+                var digits = zone.slice(1).replace(':', '');
+                var zoneHours = parseInt(digits.slice(0, 2), 10);
+                var zoneMinutes = parseInt(digits.slice(2, 4), 10);
+                if (zoneHours > 23 || zoneMinutes > 59) return null;
+                zone = zone.charAt(0) + digits.slice(0, 2) + ':' + digits.slice(2, 4);
+            }
+            var fraction = match[7] || '';
+            var millis = parseInt((fraction + '000').slice(0, 3), 10);
+            var iso = match[1] + '-' + match[2] + '-' + match[3] + 'T' +
+                match[4] + ':' + match[5] + ':' + match[6] + '.' +
+                ('000' + millis).slice(-3) + zone;
+            var parsed = new Date(iso);
+            return isNaN(parsed.getTime()) ? null : parsed;
+        }
+
+        function formatFullTimestamp(value) {
+            var months = ['January', 'February', 'March', 'April', 'May', 'June',
+                'July', 'August', 'September', 'October', 'November', 'December'];
+            function pad(n) { return n < 10 ? '0' + n : String(n); }
+            return months[value.getUTCMonth()] + ' ' + value.getUTCDate() + ', ' +
+                value.getUTCFullYear() + ' at ' + pad(value.getUTCHours()) + ':' +
+                pad(value.getUTCMinutes()) + ' UTC';
+        }
+
+        function formatLastFeedbackHtml(value, responseCount) {
+            var count = responseCount || 0;
+            var unavailable = count > 0
+                ? '<span class="last-feedback">Feedback received \u00b7 Date unavailable</span>'
+                : '<span class="last-feedback">No feedback yet</span>';
+            var parsed = parseTimestamp(value);
+            if (!parsed) return unavailable;
+            var age = formatAge(value);
+            if (!age) return unavailable;
+            var relative = age.charAt(0).toLowerCase() + age.slice(1);
+            var fullLabel = 'Last feedback: ' + formatFullTimestamp(parsed);
+            return '<time class="last-feedback" datetime="' + escapeHtml(value) +
+                '" title="' + escapeHtml(fullLabel) + '" aria-label="' + escapeHtml(fullLabel) +
+                '">Last feedback ' + escapeHtml(relative) + '</time>';
+        }
+
         function getCsrfToken() {
             var cookies = document.cookie.split(';');
             for (var i = 0; i < cookies.length; i++) {
@@ -591,10 +672,11 @@
                     if (p.description) {
                         html += '<div class="project-desc">' + escapeHtml(p.description) + '</div>';
                     }
-                    html += '<div><span class="' + pillClass + '">' + pillText + '</span>';
+                    html += '<div class="feedback-meta"><span class="' + pillClass + '">' + pillText + '</span>';
                     if (unread > 0) {
                         html += ' <span class="unread-pill" aria-label="' + unread + ' unread response' + (unread !== 1 ? 's' : '') + '">' + unread + ' new</span>';
                     }
+                    html += formatLastFeedbackHtml(p.last_feedback_at, count);
                     html += '</div>';
                     if (count > 0) {
                         var activity = unread > 0
