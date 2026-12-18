@@ -1163,6 +1163,39 @@
             margin-top: var(--space-3);
         }
 
+        .draft-status {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: var(--space-2) var(--space-3);
+            margin-bottom: var(--space-4);
+            padding: var(--space-2) var(--space-3);
+            background: var(--surface-muted);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+        }
+
+        .draft-status[hidden] {
+            display: none;
+        }
+
+        .draft-status-text {
+            margin: 0;
+            font-size: var(--text-xs);
+            color: var(--text-secondary);
+        }
+
+        .draft-status .btn {
+            padding: var(--space-2) var(--space-3);
+            font-size: var(--text-xs);
+            min-height: 36px;
+        }
+
+        .draft-status .btn[hidden] {
+            display: none;
+        }
+
         @media (max-width: 600px) {
             .form-header {
                 margin-bottom: var(--space-4);
@@ -1666,6 +1699,12 @@
                     <p class="form-subtitle">Tell us what you're building and what you want to learn.</p>
                 </div>
 
+                <div id="project-draft-status" class="draft-status" hidden>
+                    <p id="project-draft-status-text" class="draft-status-text" role="status" aria-live="polite" aria-atomic="true"></p>
+                    <button type="button" id="clear-project-draft" class="btn btn-secondary" hidden>Clear draft</button>
+                </div>
+                <p id="project-draft-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+
                 <div class="form-section">
                     <h3 class="section-heading">Project</h3>
 
@@ -2068,7 +2107,7 @@
                     var question = document.getElementById('question');
                     question.value = text;
                     question.focus();
-                    saveProjectDraft();
+                    handleProjectFormChange();
                 });
                 container.appendChild(button);
             });
@@ -2079,33 +2118,134 @@
             return 'critique_project_draft';
         }
 
-        function saveProjectDraft() {
+        var projectDraftFieldIds = ['title', 'description', 'url', 'image_url', 'question'];
+        var projectDraftState = '';
+
+        function collectProjectDraft() {
+            var draft = {};
+            for (var i = 0; i < projectDraftFieldIds.length; i++) {
+                var field = document.getElementById(projectDraftFieldIds[i]);
+                draft[projectDraftFieldIds[i]] = field && typeof field.value === 'string' ? field.value : '';
+            }
+            return draft;
+        }
+
+        function projectDraftHasContent(draft) {
+            if (!draft || typeof draft !== 'object') return false;
+            for (var i = 0; i < projectDraftFieldIds.length; i++) {
+                var value = draft[projectDraftFieldIds[i]];
+                if (typeof value === 'string' && value.trim() !== '') return true;
+            }
+            return false;
+        }
+
+        function readStoredProjectDraft() {
             try {
-                var draft = {
-                    title: document.getElementById('title').value,
-                    description: document.getElementById('description').value,
-                    url: document.getElementById('url').value,
-                    image_url: document.getElementById('image_url').value,
-                    question: document.getElementById('question').value
-                };
+                var raw = sessionStorage.getItem(projectStorageKey());
+                if (!raw) return null;
+                var draft = JSON.parse(raw);
+                return draft && typeof draft === 'object' ? draft : null;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function projectFormHasContent() {
+            return projectDraftHasContent(collectProjectDraft());
+        }
+
+        function clearProjectDraftFields() {
+            for (var i = 0; i < projectDraftFieldIds.length; i++) {
+                var field = document.getElementById(projectDraftFieldIds[i]);
+                if (field) field.value = '';
+            }
+        }
+
+        function renderProjectDraftStatus() {
+            var row = document.getElementById('project-draft-status');
+            var text = document.getElementById('project-draft-status-text');
+            var clearButton = document.getElementById('clear-project-draft');
+            if (!row || !text) return;
+            var formHasContent = projectFormHasContent();
+            var storedHasContent = projectDraftHasContent(readStoredProjectDraft());
+            var hasDraft = formHasContent || storedHasContent;
+            if (!hasDraft) {
+                if (!row.hidden) row.hidden = true;
+                if (clearButton && !clearButton.hidden) clearButton.hidden = true;
+                if (text.textContent !== '') text.textContent = '';
+                return;
+            }
+            var message;
+            if (projectDraftState === 'restored') {
+                message = 'Draft restored';
+            } else if (projectDraftState === 'unsaved' || (formHasContent && !storedHasContent)) {
+                message = "Draft couldn't be saved in this tab.";
+            } else {
+                message = 'Draft saved in this tab';
+            }
+            if (row.hidden) row.hidden = false;
+            if (clearButton && clearButton.hidden) clearButton.hidden = false;
+            if (text.textContent !== message) text.textContent = message;
+            var announcement = document.getElementById('project-draft-announcement');
+            if (announcement && announcement.textContent) announcement.textContent = '';
+        }
+
+        function saveProjectDraft(keepEmpty) {
+            var draft = collectProjectDraft();
+            var hasContent = projectDraftHasContent(draft);
+            if (!hasContent && keepEmpty !== true) {
+                var cleared = clearProjectDraft();
+                projectDraftState = cleared ? '' : 'unsaved';
+                renderProjectDraftStatus();
+                return false;
+            }
+            try {
                 sessionStorage.setItem(projectStorageKey(), JSON.stringify(draft));
-            } catch (e) {}
+                projectDraftState = hasContent ? 'saved' : '';
+                renderProjectDraftStatus();
+                return true;
+            } catch (e) {
+                projectDraftState = hasContent ? 'unsaved' : '';
+                renderProjectDraftStatus();
+                return false;
+            }
         }
 
         function restoreProjectDraft() {
             try {
                 var raw = sessionStorage.getItem(projectStorageKey());
-                if (!raw) return false;
-                var draft = JSON.parse(raw);
-                if (!draft || typeof draft !== 'object') return false;
-                if (typeof draft.title === 'string') document.getElementById('title').value = draft.title;
-                if (typeof draft.description === 'string') document.getElementById('description').value = draft.description;
-                if (typeof draft.url === 'string') document.getElementById('url').value = draft.url;
-                if (typeof draft.image_url === 'string') document.getElementById('image_url').value = draft.image_url;
-                if (typeof draft.question === 'string') document.getElementById('question').value = draft.question;
+                if (!raw) {
+                    projectDraftState = '';
+                    renderProjectDraftStatus();
+                    return false;
+                }
+                var draft = null;
+                try {
+                    draft = JSON.parse(raw);
+                } catch (e) {
+                    draft = null;
+                }
+                if (!draft || typeof draft !== 'object' || !projectDraftHasContent(draft)) {
+                    // A corrupt or empty draft has nothing worth restoring.
+                    try { sessionStorage.removeItem(projectStorageKey()); } catch (e) {}
+                    projectDraftState = '';
+                    renderProjectDraftStatus();
+                    return false;
+                }
+                for (var i = 0; i < projectDraftFieldIds.length; i++) {
+                    var keyName = projectDraftFieldIds[i];
+                    if (typeof draft[keyName] === 'string') {
+                        var field = document.getElementById(keyName);
+                        if (field) field.value = draft[keyName];
+                    }
+                }
                 syncProjectFormCharCounts();
+                projectDraftState = 'restored';
+                renderProjectDraftStatus();
                 return true;
             } catch (e) {
+                projectDraftState = '';
+                renderProjectDraftStatus();
                 return false;
             }
         }
@@ -2113,7 +2253,32 @@
         function clearProjectDraft() {
             try {
                 sessionStorage.removeItem(projectStorageKey());
-            } catch (e) {}
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function handleClearProjectDraft() {
+            var cleared = clearProjectDraft();
+            clearProjectDraftFields();
+            projectFormDirty = false;
+            projectDraftState = '';
+            syncProjectFormCharCounts();
+            renderProjectDraftStatus();
+            if (previewArea && !previewArea.hidden && typeof updatePreview === 'function') {
+                updatePreview();
+            }
+            var announcement = document.getElementById('project-draft-announcement');
+            if (announcement) {
+                announcement.textContent = cleared
+                    ? 'Draft cleared. Form is ready for a new project.'
+                    : "Draft couldn't be cleared in this tab.";
+            }
+            var titleInput = document.getElementById('title');
+            if (titleInput && typeof titleInput.focus === 'function') {
+                titleInput.focus();
+            }
         }
 
         // Server errors are translated into one actionable sentence. The raw
@@ -2200,7 +2365,10 @@
                 notes: ['No password required.', 'Your draft is saved.'],
                 emailSentHint: 'Click the link in the email to finish submitting your project.',
                 onStart: function() {
-                    saveProjectDraft();
+                    // Preserve the historical empty draft record when a method
+                    // is chosen before typing, so the sign-in handoff always
+                    // has a draft key to resume.
+                    saveProjectDraft(true);
                 }
             });
         }
@@ -2231,15 +2399,7 @@
 
         var projectFormDirty = false;
         function updateProjectFormDirty() {
-            var titleEl = document.getElementById('title');
-            var descEl = document.getElementById('description');
-            var urlEl = document.getElementById('url');
-            var qEl = document.getElementById('question');
-            var title = (titleEl && titleEl.value) ? titleEl.value.trim() : '';
-            var desc = (descEl && descEl.value) ? descEl.value.trim() : '';
-            var url = (urlEl && urlEl.value) ? urlEl.value.trim() : '';
-            var question = (qEl && qEl.value) ? qEl.value.trim() : '';
-            projectFormDirty = Boolean(title || desc || url || question);
+            projectFormDirty = projectFormHasContent();
         }
 
         function handleProjectFormChange() {
@@ -2255,6 +2415,10 @@
             pForm.addEventListener('reset', function() {
                 setTimeout(syncProjectFormCharCounts, 0);
             });
+        }
+        var clearProjectDraftButton = document.getElementById('clear-project-draft');
+        if (clearProjectDraftButton) {
+            clearProjectDraftButton.addEventListener('click', handleClearProjectDraft);
         }
 
         window.addEventListener('beforeunload', function(e) {
@@ -2519,8 +2683,11 @@
                     CritiqueUI.showToast('Project submitted', 'success');
                     clearProjectDraft();
                     projectFormDirty = false;
+                    projectDraftState = '';
                     document.getElementById('project-form').reset();
+                    clearProjectDraftFields();
                     syncProjectFormCharCounts();
+                    renderProjectDraftStatus();
                     showProjectLive(data);
                 } else if (response.status === 401) {
                     safeTrack('project_create_unauthorized');
