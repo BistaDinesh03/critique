@@ -80,6 +80,13 @@ FILL_FORM = [
     {"checkInput": {"name": "would_use", "value": "yes"}},
 ]
 
+PUBLIC_RATINGS_COPY = (
+    "Your ratings are recorded and included in the project's public results."
+)
+SUGGESTION_PRIVACY_COPY = (
+    "If you added a written suggestion, only the project maker can see it."
+)
+
 
 def run(tmp_path, page, calls, fetch=None, location="/", read=None):
     """Execute the page's scripts and return the harness result."""
@@ -132,6 +139,21 @@ def help_links(result):
         for m in result["createdMeta"]
         if m.get("id") == "help-another-builder"
     ]
+
+
+def assert_success_privacy_copy(message):
+    """The confirmation explains public ratings and private optional notes.
+
+    The suggestion wording stays conditional because a restored session only
+    knows the project was answered, not whether a written note was included.
+    """
+    assert "Feedback submitted successfully!" in message
+    assert message.count("Feedback submitted successfully!") == 1
+    assert PUBLIC_RATINGS_COPY in message
+    assert SUGGESTION_PRIVACY_COPY in message
+    assert "Your written suggestion" not in message
+    assert "email" not in message.lower()
+    assert "Thank you for helping this builder improve their project." in message
 
 
 # ---------------------------------------------------------------------------
@@ -250,6 +272,9 @@ def test_server_error_is_still_a_submit_error(tmp_path):
     # The raw server detail is an internal and is never rendered.
     assert "Boom on the server" not in result["ids"]["message"]
     assert "Something went wrong on our side" in result["ids"]["message"]
+    assert "Feedback submitted successfully!" not in result["ids"]["message"]
+    assert PUBLIC_RATINGS_COPY not in result["ids"]["message"]
+    assert SUGGESTION_PRIVACY_COPY not in result["ids"]["message"]
     # The answers survive so a retry does not start from scratch.
     draft = json.loads(result["storage"]["session"]["critique_feedback_1"])
     assert draft["clarity"] == "very_clear"
@@ -468,6 +493,155 @@ def test_success_offers_the_next_real_project_and_keeps_the_confirmation(tmp_pat
     assert not any(r["url"] == "/api/projects/1" for r in result["requests"])
 
 
+def test_success_confirmation_without_a_suggestion_explains_privacy(tmp_path):
+    """A guest submit with no suggestion never claims a written note was sent."""
+    fetch = {
+        "/api/projects/1/responses": {"status": 201, "body": {}},
+        "/api/projects/1": {"status": 200, "body": PROJECT},
+    }
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        submit(
+            [
+                {
+                    "evaluate": "document.getElementById('message').getAttribute('aria-live')",
+                    "as": "message_live",
+                }
+            ]
+        ),
+        fetch=fetch,
+        location="/project/1",
+    )
+
+    posts = [
+        r
+        for r in result["requests"]
+        if r["method"] == "POST" and r["url"].endswith("/responses")
+    ]
+    assert len(posts) == 1
+    assert json.loads(posts[0]["body"]) == {
+        "clarity": "very_clear",
+        "would_use": "yes",
+        "suggestion": None,
+    }
+
+    message = result["ids"]["message"]
+    assert_success_privacy_copy(message)
+    # "If you added" keeps the explanation accurate when no note was sent.
+    assert "Your suggestion" not in message
+    assert "was submitted" not in message
+
+    # One successful attempt, one success event, no duplicate announcements.
+    assert len(events(result, "feedback_submit_attempt")) == 1
+    assert len(events(result, "feedback_submit")) == 1
+    assert events(result, "feedback_submit_error") == []
+    assert result["values"]["message_live"] == "polite"
+    assert result["flags"]["message"]["role"] == "status"
+    assert result["flags"]["message"]["className"] == "alert alert-success"
+
+    # The existing onward actions and accessible dismiss stay in place.
+    assert any(
+        m.get("id") == "discover-more-projects"
+        and m.get("text") == "Discover more projects"
+        for m in result["createdMeta"]
+    )
+    assert any(
+        m.get("ariaLabel") == "Dismiss confirmation"
+        for m in result["createdMeta"]
+    )
+    assert help_links(result)
+
+
+def test_success_confirmation_with_a_suggestion_keeps_it_private(tmp_path):
+    """A signed-in submit with a suggestion gets the same privacy copy."""
+    suggestion_text = "StarterPricingExample"
+    fetch = {
+        "/api/projects/1/responses": {"status": 201, "body": {}},
+        "/api/projects/1": {"status": 200, "body": PROJECT},
+    }
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        [
+            {"fn": "setCurrentUserId", "args": ["42"]},
+            {
+                "evaluate": (
+                    "document.getElementById('suggestion').value = "
+                    + json.dumps(suggestion_text)
+                    + "; true"
+                )
+            },
+            *FILL_FORM,
+            {"submitId": "response-form"},
+            {
+                "evaluate": "document.getElementById('message').getAttribute('aria-live')",
+                "as": "message_live",
+            },
+        ],
+        fetch=fetch,
+        location="/project/1",
+    )
+
+    posts = [
+        r
+        for r in result["requests"]
+        if r["method"] == "POST" and r["url"].endswith("/responses")
+    ]
+    assert len(posts) == 1
+    assert json.loads(posts[0]["body"]) == {
+        "clarity": "very_clear",
+        "would_use": "yes",
+        "suggestion": suggestion_text,
+    }
+
+    message = result["ids"]["message"]
+    assert_success_privacy_copy(message)
+    assert suggestion_text not in message
+    assert result["values"]["message_live"] == "polite"
+    assert result["flags"]["message"]["role"] == "status"
+    assert "critique_responded_42_1" in result["storage"]["session"]
+    assert "critique_feedback_42_1" not in result["storage"]["session"]
+
+    # The private note is sent only in the submission body, never in URLs,
+    # analytics, rendered confirmation, or retained draft state.
+    for request in result["requests"]:
+        assert suggestion_text not in str(request.get("url") or "")
+        if request is posts[0]:
+            continue
+        assert suggestion_text not in str(request.get("body") or "")
+    for html in result["ids"].values():
+        assert suggestion_text not in str(html)
+    for store in result["storage"].values():
+        for value in store.values():
+            assert suggestion_text not in str(value)
+
+    assert len(events(result, "feedback_submit_attempt")) == 1
+    assert len(events(result, "feedback_submit")) == 1
+    assert events(result, "feedback_submit_error") == []
+
+
+def test_success_privacy_copy_is_not_shown_on_initial_load(tmp_path):
+    """The form page alone never shows the post-submit explanation."""
+    fetch = {
+        "/api/projects/1/responses": {"status": 200, "body": []},
+        "/api/projects/1": {"status": 200, "body": PROJECT},
+    }
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        [{"fn": "renderProject", "args": [PROJECT, []]}],
+        fetch=fetch,
+        location="/project/1",
+        read={"byId": "content"},
+    )
+
+    html = result["html"]
+    assert "Feedback submitted successfully!" not in html
+    assert PUBLIC_RATINGS_COPY not in html
+    assert SUGGESTION_PRIVACY_COPY not in html
+
+
 def test_next_step_falls_back_to_the_real_project_list(tmp_path):
     """If the feed does not answer, the action still lands on real projects."""
     fetch = {
@@ -505,18 +679,26 @@ def test_reload_after_success_shows_recorded_state_not_the_form(tmp_path):
         [
             {"fn": "markFeedbackSubmitted", "args": []},
             {"fn": "renderProject", "args": [PROJECT, []]},
+            {
+                "evaluate": "document.getElementById('feedback-thanks').getAttribute('aria-live')",
+                "as": "thanks_live",
+            },
         ],
         fetch=fetch,
         location="/project/1",
     )
 
     thanks = result["ids"].get("feedback-thanks", "")
-    assert "Feedback submitted successfully!" in thanks
+    assert_success_privacy_copy(thanks)
+    assert result["values"]["thanks_live"] == "polite"
+    assert result["flags"]["feedback-thanks"]["role"] == "status"
     links = help_links(result)
     assert links, f"no next-step link built: {result['createdMeta']}"
     assert links[0]["href"] == "/project/2"
     # No submit was attempted on this render.
     assert events(result, "feedback_submit_attempt") == []
+    assert events(result, "feedback_submit") == []
+    assert events(result, "feedback_submit_error") == []
 
 
 # ---------------------------------------------------------------------------
@@ -696,7 +878,7 @@ def test_returning_from_github_continues_the_submission(tmp_path):
     assert events(result, "feedback_submit_error") == []
     assert len(events(result, "feedback_resume")) == 1
     assert len(events(result, "login_success")) == 1
-    assert "Feedback submitted successfully!" in result["ids"]["message"]
+    assert_success_privacy_copy(result["ids"]["message"])
     assert "critique_responded_1" in result["storage"]["session"]
 
 
@@ -726,7 +908,7 @@ def test_returning_from_the_email_link_continues_the_submission(tmp_path):
     assert len(events(result, "feedback_resume")) == 1
     assert len(events(result, "feedback_submit")) == 1
     assert events(result, "feedback_submit_error") == []
-    assert "Feedback submitted successfully!" in result["ids"]["message"]
+    assert_success_privacy_copy(result["ids"]["message"])
 
 
 def test_an_incomplete_draft_is_not_sent_automatically(tmp_path):
@@ -789,6 +971,9 @@ def test_duplicate_response_is_a_completed_state_not_a_red_error(tmp_path):
     assert lines.get("response-done-note", "") == "Thanks for helping this builder."
     # The server's wording for the duplicate is never shown to the visitor.
     assert "You have already responded" not in " ".join(result["created"])
+    assert "Feedback submitted successfully!" not in result["ids"]["message"]
+    assert PUBLIC_RATINGS_COPY not in result["ids"]["message"]
+    assert SUGGESTION_PRIVACY_COPY not in result["ids"]["message"]
     # Finished-state styling, never the red error treatment.
     assert result["flags"]["message"]["className"] == "response-done"
     assert "alert-error" not in result["flags"]["message"]["className"]
@@ -894,6 +1079,9 @@ def test_missing_required_selection_shows_validation_message(tmp_path):
     )
 
     assert "Please answer both required questions before submitting." in result["ids"]["message"]
+    assert "Feedback submitted successfully!" not in result["ids"]["message"]
+    assert PUBLIC_RATINGS_COPY not in result["ids"]["message"]
+    assert SUGGESTION_PRIVACY_COPY not in result["ids"]["message"]
     # No attempt event and no request were produced.
     assert events(result, "feedback_submit_attempt") == []
     posts = [r for r in result["requests"] if r["method"] == "POST" and r["url"].endswith("/responses")]
