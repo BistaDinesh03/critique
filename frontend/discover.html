@@ -275,6 +275,44 @@
             gap: var(--space-3);
         }
 
+        .card-footer-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            flex-wrap: wrap;
+            gap: var(--space-2);
+            margin-left: auto;
+            min-width: 0;
+        }
+
+        .card-footer-actions .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 44px;
+            white-space: nowrap;
+        }
+
+        .card-share-host {
+            margin-top: var(--space-3);
+            max-width: 100%;
+            min-width: 0;
+        }
+
+        .card-share-host .share-panel-actions {
+            max-width: 100%;
+            min-width: 0;
+        }
+
+        .card-share-host .card-share {
+            margin-top: 0;
+        }
+
+        .card-share-host .share-native {
+            margin-top: 0;
+            margin-bottom: var(--space-2);
+        }
+
         .response-count {
             font-size: var(--text-sm);
             color: var(--text-muted);
@@ -328,6 +366,14 @@
                 flex-direction: column;
                 align-items: stretch;
                 text-align: center;
+            }
+
+            .card-footer-actions {
+                flex-direction: column;
+                align-items: stretch;
+                justify-content: center;
+                margin-left: 0;
+                width: 100%;
             }
 
             .card-footer .btn {
@@ -392,6 +438,7 @@
     </main>
 
     <script src="/static/ui.js"></script>
+    <script src="/static/share.js"></script>
     <script>
         function readSearchParams(search) {
             const origin = (window.location && window.location.origin) || 'http://localhost';
@@ -510,6 +557,99 @@
                 .replace(/'/g, '&#39;');
         }
 
+        // Discover card sharing reuses the existing CritiqueShare module. The
+        // Share trigger is only rendered when that module is usable, so a
+        // missing or failed module leaves each card with its Give feedback
+        // link and never adds a dead button.
+        var activeCardShare = null;
+
+        function shareFeatureAvailable() {
+            try {
+                var lib = window.CritiqueShare;
+                return !!(lib &&
+                    typeof lib.renderCardShareRow === 'function' &&
+                    typeof lib.projectUrl === 'function');
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function closestClass(node, className) {
+            while (node) {
+                if (node.classList && node.classList.contains(className)) return node;
+                node = node.parentNode;
+            }
+            return null;
+        }
+
+        function closeCardShare(state) {
+            if (!state) return;
+            if (state.host && state.host.parentNode) {
+                state.host.parentNode.removeChild(state.host);
+            } else if (state.row && state.row.parentNode) {
+                state.row.parentNode.removeChild(state.row);
+            }
+            if (state.btn) {
+                state.btn.setAttribute('aria-expanded', 'false');
+            }
+        }
+
+        function resetCardShare() {
+            if (activeCardShare) {
+                closeCardShare(activeCardShare);
+                activeCardShare = null;
+            }
+        }
+
+        function toggleShare(btn) {
+            if (!btn) return;
+            if (activeCardShare && activeCardShare.btn === btn) {
+                closeCardShare(activeCardShare);
+                activeCardShare = null;
+                return;
+            }
+            if (activeCardShare) {
+                closeCardShare(activeCardShare);
+                activeCardShare = null;
+            }
+
+            var projectId = btn.getAttribute('data-project');
+            var numericId = parseInt(projectId, 10);
+            var title = btn.getAttribute('data-title') || '';
+            var question = btn.getAttribute('data-question') || '';
+            var body = closestClass(btn, 'project-card-body');
+            var lib = window.CritiqueShare;
+            if (!projectId || isNaN(numericId) || !body || !lib ||
+                    typeof lib.renderCardShareRow !== 'function' ||
+                    typeof lib.projectUrl !== 'function') {
+                return;
+            }
+
+            var host = document.createElement('div');
+            host.className = 'card-share-host';
+            var row = null;
+            try {
+                row = lib.renderCardShareRow(host, {
+                    projectId: numericId,
+                    title: title,
+                    question: question,
+                    url: lib.projectUrl(numericId)
+                });
+                if (!row || !host.children || host.children.length === 0) {
+                    throw new Error('Share UI unavailable');
+                }
+                row.id = 'share-row-' + numericId;
+                body.appendChild(host);
+            } catch (e) {
+                if (host && host.parentNode) host.parentNode.removeChild(host);
+                btn.setAttribute('aria-expanded', 'false');
+                activeCardShare = null;
+                return;
+            }
+            btn.setAttribute('aria-expanded', 'true');
+            activeCardShare = { row: row, host: host, btn: btn };
+        }
+
         // "Needs feedback · 3 days ago": the two facts a visitor needs before
         // deciding to help, built only from what the API actually returned.
         function cardMeta(project, responseCount) {
@@ -559,6 +699,7 @@
         }
 
         function showLoading() {
+            resetCardShare();
             lastLoadedEmpty = false;
             const count = document.getElementById('project-count');
             count.textContent = '';
@@ -580,6 +721,7 @@
         }
 
         function showEmpty() {
+            resetCardShare();
             lastLoadedEmpty = true;
             updateProjectCount();
             const list = document.getElementById('project-list');
@@ -643,6 +785,7 @@
         }
 
         function showError() {
+            resetCardShare();
             lastLoadedEmpty = false;
             const count = document.getElementById('project-count');
             count.textContent = '';
@@ -656,6 +799,7 @@
         }
 
         function showProjects(items) {
+            resetCardShare();
             lastLoadedEmpty = false;
             updateProjectCount();
             const listContainer = document.getElementById('project-list');
@@ -663,6 +807,7 @@
             listContainer.setAttribute('aria-label', 'Projects asking for feedback');
             listContainer.innerHTML = '';
             setListBusy(false, '');
+            const canShare = shareFeatureAvailable();
             items.forEach(function(project) {
                 const card = document.createElement('div');
                 card.className = 'project-card';
@@ -670,6 +815,18 @@
                 const description = project.description || 'No description provided.';
                 const questionText = project.question_text || 'No question';
                 const responseCount = project.response_count || 0;
+                let shareButtonHtml = '';
+                if (canShare) {
+                    shareButtonHtml = '<button type="button" id="share-toggle-' +
+                        escapeHtml(project.id) +
+                        '" data-project="' + escapeHtml(project.id) +
+                        '" data-title="' + escapeHtml(project.title || '') +
+                        '" data-question="' + escapeHtml(project.question_text || '') +
+                        '" aria-expanded="false" aria-controls="share-row-' +
+                        escapeHtml(project.id) +
+                        '" class="btn btn-secondary share-trigger" aria-label="Share: ' +
+                        escapeHtml(project.title || '') + '">Share</button>';
+                }
                 const screenshotHtml = project.image_url
                     ? '<a href="/project/' + escapeHtml(project.id) + '" tabindex="-1" aria-hidden="true">' +
                       '<img class="project-screenshot" src="' + escapeHtml(project.image_url) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'"></a>'
@@ -685,9 +842,18 @@
                     '<p class="project-description">' + escapeHtml(description) + '</p>' +
                     '<div class="question-box"><div class="question-label">The Question</div><div class="question-text">' + escapeHtml(questionText) + '</div></div>' +
                     '<div class="card-footer"><span class="response-count">' + cardMeta(project, responseCount) + '</span>' +
-                    '<a href="/project/' + project.id + '" class="btn btn-primary" aria-label="Give feedback on ' + escapeHtml(project.title) + '">Give feedback &rarr;</a></div>' +
+                    '<div class="card-footer-actions">' + shareButtonHtml +
+                    '<a href="/project/' + project.id + '" class="btn btn-primary" aria-label="Give feedback on ' + escapeHtml(project.title) + '">Give feedback &rarr;</a></div></div>' +
                     '</div>';
                 listContainer.appendChild(card);
+                if (canShare) {
+                    const shareBtn = card.querySelector('.share-trigger');
+                    if (shareBtn) {
+                        shareBtn.addEventListener('click', function() {
+                            toggleShare(shareBtn);
+                        });
+                    }
+                }
             });
             if (totalPages > 1) {
                 const prevBtn = document.getElementById('prev-btn');
