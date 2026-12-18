@@ -4,6 +4,7 @@ These tests render real pages in Chromium and compare screenshots against
 committed baselines. They are skipped when Playwright or Chromium is unavailable.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -164,6 +165,159 @@ def test_myprojects_no_horizontal_overflow():
                 page.wait_for_load_state("networkidle")
                 overflow = page.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth")
                 assert not overflow, f"horizontal overflow at {w}px on my-projects"
+                ctx.close()
+            browser.close()
+    finally:
+        if proc:
+            proc.terminate()
+
+
+TAP_TARGET_VIEWPORTS = [320, 360, 375, 390, 430, 480, 1280]
+
+
+def test_header_controls_meet_tap_targets_and_stay_compact_at_mobile_widths():
+    if not _browser_available():
+        pytest.skip("chromium not available")
+    proc = _start_server()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            for w in TAP_TARGET_VIEWPORTS:
+                ctx = browser.new_context(viewport={"width": w, "height": 900})
+                page = ctx.new_page()
+                page.goto(BASE_URL + "/", wait_until="networkidle")
+
+                overflow = page.evaluate(
+                    "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+                )
+                assert not overflow, f"horizontal overflow at {w}px"
+
+                header_box = page.locator(".navbar").bounding_box()
+                assert header_box is not None
+                assert header_box["x"] >= 0
+                assert header_box["x"] + header_box["width"] <= w + 0.01
+
+                navbar_toggle = page.locator("#navbar-toggle")
+                theme_toggle = page.locator("#theme-toggle")
+                if w <= 768:
+                    assert navbar_toggle.is_visible(), f"navbar-toggle hidden at {w}px"
+                    toggle_box = navbar_toggle.bounding_box()
+                    assert toggle_box["width"] >= 44
+                    assert toggle_box["height"] >= 44
+                    brand_box = page.locator(".navbar-brand").bounding_box()
+                    assert brand_box["x"] + brand_box["width"] <= toggle_box["x"]
+                    icon_box = navbar_toggle.locator("svg").bounding_box()
+                    assert icon_box["width"] == pytest.approx(22, abs=0.1)
+                    assert icon_box["height"] == pytest.approx(22, abs=0.1)
+
+                    navbar_toggle.click()
+                    assert page.locator("#navbar-nav").is_visible()
+                    assert theme_toggle.is_visible()
+                    overflow_open = page.evaluate(
+                        "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+                    )
+                    assert not overflow_open, f"horizontal overflow with nav open at {w}px"
+                    nav_box = page.locator("#navbar-nav").bounding_box()
+                    assert nav_box is not None
+                    assert nav_box["x"] >= 0
+                    assert nav_box["x"] + nav_box["width"] <= w + 0.01
+                else:
+                    assert not navbar_toggle.is_visible()
+                    assert theme_toggle.is_visible()
+
+                theme_box = theme_toggle.bounding_box()
+                assert theme_box["width"] >= 44
+                assert theme_box["height"] >= 44
+                theme_icon_box = page.locator("#theme-toggle svg:visible").bounding_box()
+                assert theme_icon_box["width"] == pytest.approx(16, abs=0.1)
+                assert theme_icon_box["height"] == pytest.approx(16, abs=0.1)
+                ctx.close()
+            browser.close()
+    finally:
+        if proc:
+            proc.terminate()
+
+
+def test_card_menu_toggle_meets_44px_target_at_mobile_widths():
+    if not _browser_available():
+        pytest.skip("chromium not available")
+    projects = [
+        {
+            "id": 1,
+            "title": "Weather App",
+            "description": "A tiny forecast app",
+            "response_count": 0,
+            "unread_count": 0,
+            "image_url": None,
+        },
+        {
+            "id": 2,
+            "title": "Notes CLI",
+            "description": "A tiny notes app",
+            "response_count": 1,
+            "unread_count": 1,
+            "image_url": None,
+        },
+    ]
+    proc = _start_server()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            for w in TAP_TARGET_VIEWPORTS:
+                ctx = browser.new_context(viewport={"width": w, "height": 900})
+                page = ctx.new_page()
+                page.route(
+                    "**/auth/check",
+                    lambda route: route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body='{"authenticated":true}',
+                    ),
+                )
+                page.route(
+                    "**/api/projects/my/list",
+                    lambda route: route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps(projects),
+                    ),
+                )
+                page.goto(BASE_URL + "/my-projects", wait_until="networkidle")
+                menu_toggles = page.locator(".card-menu-toggle")
+                menu_toggles.first.wait_for(state="visible")
+                assert menu_toggles.count() == len(projects)
+
+                overflow = page.evaluate(
+                    "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+                )
+                assert not overflow, f"horizontal overflow at {w}px on my-projects"
+
+                for index in range(len(projects)):
+                    menu_toggle = menu_toggles.nth(index)
+                    box = menu_toggle.bounding_box()
+                    assert box["width"] >= 44
+                    assert box["height"] >= 44
+                    icon_box = menu_toggle.locator("svg").bounding_box()
+                    assert icon_box["width"] == pytest.approx(18, abs=0.1)
+                    assert icon_box["height"] == pytest.approx(18, abs=0.1)
+
+                    menu_toggle.click()
+                    menu = page.locator(".card-menu-list").nth(index)
+                    assert menu.is_visible()
+                    assert menu_toggle.get_attribute("aria-expanded") == "true"
+                    menu_box = menu.bounding_box()
+                    assert menu_box["x"] >= 0, (
+                        f"card {index} menu clipped on the left at {w}px"
+                    )
+                    assert menu_box["x"] + menu_box["width"] <= w + 0.01, (
+                        f"card {index} menu clipped on the right at {w}px"
+                    )
+                    overflow_open = page.evaluate(
+                        "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+                    )
+                    assert not overflow_open, (
+                        f"horizontal overflow with card {index} menu open at {w}px"
+                    )
                 ctx.close()
             browser.close()
     finally:
