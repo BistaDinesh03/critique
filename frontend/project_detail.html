@@ -172,6 +172,43 @@
             min-width: 44px;
         }
 
+        .feedback-share-toggle {
+            margin: 0 var(--space-2);
+            min-height: 44px;
+            min-width: 44px;
+            padding: var(--space-1) var(--space-3);
+            font-size: var(--text-sm);
+        }
+
+        .feedback-share-toggle:focus-visible {
+            outline: 2px solid var(--focus);
+            outline-offset: 2px;
+        }
+
+        .feedback-share-panel {
+            margin-top: var(--space-3);
+            max-width: 100%;
+        }
+
+        .feedback-share-panel[hidden] {
+            display: none;
+        }
+
+        .feedback-share-panel .share-native {
+            min-height: 44px;
+            min-width: 44px;
+        }
+
+        .feedback-share-panel .share-grid {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            margin-top: var(--space-2);
+        }
+
+        .feedback-share-panel .share-action {
+            min-height: 44px;
+            min-width: 44px;
+        }
+
         .project-summary {
             color: var(--text-secondary);
             font-size: var(--text-base);
@@ -365,7 +402,8 @@
                 flex: 1 1 auto;
             }
 
-            .project-share-panel .share-grid {
+            .project-share-panel .share-grid,
+            .feedback-share-panel .share-grid {
                 grid-template-columns: repeat(2, minmax(0, 1fr));
             }
 
@@ -588,6 +626,8 @@
         let submitInFlight = false;
         let serverHasResponded = false;
         let currentProjectId = projectId;
+        let currentProjectTitle = '';
+        let currentProjectQuestion = '';
 
         function canonicalProjectUrl(id) {
             var targetId = (id !== undefined && id !== null && id !== '') ? id : (currentProjectId || projectId);
@@ -689,6 +729,8 @@
             serverHasResponded = serverResponded;
             const resolvedProjectId = (p && p.id !== undefined && p.id !== null) ? p.id : projectId;
             currentProjectId = resolvedProjectId;
+            currentProjectTitle = (p && typeof p.title === 'string') ? p.title : '';
+            currentProjectQuestion = (q && typeof q.text === 'string') ? q.text : '';
             const shareLib = (window.CritiqueShare && typeof window.CritiqueShare.renderCardShareRow === 'function')
                 ? window.CritiqueShare
                 : null;
@@ -1200,6 +1242,89 @@
             discoverLink.textContent = 'Discover more projects';
             discoverLink.style.cssText = 'margin: 0 var(--space-2); display: inline-block; font-size: 0.875rem; padding: 4px 10px;';
             container.appendChild(discoverLink);
+
+            // Optional share action: rendered lazily from the same
+            // CritiqueShare module as the rest of the page, only when a
+            // successful submission produced this confirmation.
+            var shareLib = window.CritiqueShare;
+            var canShare = !!(shareLib && (
+                typeof shareLib.renderSharePanel === 'function' ||
+                typeof shareLib.renderCardShareRow === 'function'
+            ));
+            if (canShare) {
+                var shareToggle = document.createElement('button');
+                shareToggle.type = 'button';
+                shareToggle.id = 'feedback-share-toggle';
+                shareToggle.className = 'btn btn-secondary feedback-share-toggle';
+                shareToggle.setAttribute('aria-expanded', 'false');
+                shareToggle.setAttribute('aria-controls', 'feedback-share-panel');
+                shareToggle.textContent = 'Share this project';
+                container.appendChild(shareToggle);
+
+                var sharePanel = document.createElement('div');
+                sharePanel.id = 'feedback-share-panel';
+                sharePanel.className = 'feedback-share-panel no-print';
+                sharePanel.hidden = true;
+                container.appendChild(sharePanel);
+
+                var sharePanelRendered = false;
+                var discardFeedbackShare = function() {
+                    sharePanel.textContent = '';
+                    sharePanel.hidden = true;
+                    if (shareToggle.remove) shareToggle.remove();
+                    else if (shareToggle.parentNode) shareToggle.parentNode.removeChild(shareToggle);
+                    if (sharePanel.remove) sharePanel.remove();
+                    else if (sharePanel.parentNode) sharePanel.parentNode.removeChild(sharePanel);
+                };
+
+                shareToggle.addEventListener('click', function() {
+                    var opening = sharePanel.hidden;
+                    var trackShown = false;
+                    if (opening && !sharePanelRendered) {
+                        try {
+                            var lib = window.CritiqueShare;
+                            var usePanel = !!(lib && typeof lib.renderSharePanel === 'function');
+                            var useRow = !!(lib && typeof lib.renderCardShareRow === 'function');
+                            if (!usePanel && !useRow) throw new Error('Share UI unavailable');
+                            var targetId = currentProjectId || projectId;
+                            var shareData = {
+                                projectId: targetId,
+                                title: currentProjectTitle,
+                                question: currentProjectQuestion,
+                                url: canonicalProjectUrl(targetId)
+                            };
+                            sharePanel.textContent = '';
+                            if (usePanel) {
+                                lib.renderSharePanel(sharePanel, shareData);
+                                if (!sharePanel.children || sharePanel.children.length === 0) {
+                                    throw new Error('Share UI rendered nothing');
+                                }
+                                // renderSharePanel leaves the shown event to
+                                // the caller; renderCardShareRow tracks it.
+                                trackShown = true;
+                            } else {
+                                lib.renderCardShareRow(sharePanel, shareData);
+                                if (!sharePanel.children || sharePanel.children.length === 0) {
+                                    throw new Error('Share UI rendered nothing');
+                                }
+                            }
+                            sharePanelRendered = true;
+                        } catch (e) {
+                            discardFeedbackShare();
+                            return;
+                        }
+                    }
+                    sharePanel.hidden = !opening;
+                    shareToggle.setAttribute('aria-expanded', opening ? 'true' : 'false');
+                    if (trackShown) {
+                        try {
+                            if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
+                                window.CritiqueAnalytics.trackEvent('share_ui_shown', currentProjectId || projectId);
+                            }
+                        } catch (e) {}
+                    }
+                });
+            }
 
             var link = document.createElement('a');
             link.id = 'help-another-builder';

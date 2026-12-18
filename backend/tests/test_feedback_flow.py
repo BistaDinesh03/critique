@@ -36,6 +36,7 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -1275,3 +1276,505 @@ def test_an_invalid_request_id_is_not_forwarded(tmp_path):
     for event in events(result, "feedback_submit_error"):
         assert "request_id=" not in event["url"]
     assert "bad id" not in result["ids"]["message"]
+
+
+# ---------------------------------------------------------------------------
+# Share this project after a successful feedback submission (#1034)
+# ---------------------------------------------------------------------------
+
+SHARE_PROJECT_URL = "http://testserver/project/1"
+SHARE_POST = (
+    "I just shared my project, Sentry bot, on Critique and would love some "
+    "honest feedback.\n\nMy question: Is the alerting clear enough?\n\n"
+    + SHARE_PROJECT_URL
+)
+
+
+def _share_fetch(status=201, body=None):
+    return {
+        "/api/projects/1/responses": {"status": status, "body": body or {}},
+        "/api/projects/1": {"status": 200, "body": PROJECT},
+    }
+
+
+def _success_share_controls(result):
+    """The feedback success state's Share toggle and dedicated panel."""
+    created = result["createdMeta"]
+    toggle = next(
+        (m for m in created if m.get("id") == "feedback-share-toggle"), None
+    )
+    panel = next(
+        (m for m in created if m.get("id") == "feedback-share-panel"), None
+    )
+    return toggle, panel
+
+
+def test_success_shows_an_accessible_lazy_share_action_and_renders_existing_panel(
+    tmp_path,
+):
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        submit([{"clickCreatedContaining": "Share this project"}]),
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+
+    toggle, panel = _success_share_controls(result)
+    assert toggle is not None, result["createdMeta"]
+    assert toggle["tag"].lower() == "button"
+    assert toggle["type"] == "button"
+    assert toggle["text"] == "Share this project"
+    assert "btn btn-secondary" in (toggle["className"] or "")
+    assert panel is not None
+    assert result["flags"]["feedback-share-toggle"]["ariaExpanded"] == "true"
+    assert result["flags"]["feedback-share-panel"]["hidden"] is False
+
+    # The existing shared implementation rendered the actions inside the
+    # dedicated panel, with the live project's data.
+    group = next(
+        m for m in result["createdMeta"] if m.get("className") == "share-panel-actions"
+    )
+    assert group["role"] == "group"
+    assert group["ariaLabel"] == "Share Sentry bot"
+    assert any(
+        m.get("className") == "share-grid" for m in result["createdMeta"]
+    )
+    anchors = [m for m in result["createdMeta"] if (m.get("tag") or "").lower() == "a"]
+    x = next(a for a in anchors if a.get("text") == "X")
+    reddit = next(a for a in anchors if a.get("text") == "Reddit")
+    assert x["href"].startswith("https://twitter.com/intent/tweet?text=")
+    assert unquote(x["href"].split("text=", 1)[1]) == SHARE_POST
+    assert x["ariaLabel"] == "Share this project on X"
+    assert reddit["href"].startswith("https://www.reddit.com/submit?url=")
+    params = reddit["href"].split("?", 1)[1].split("&")
+    assert unquote(params[0].split("=", 1)[1]) == SHARE_PROJECT_URL
+    assert unquote(params[1].split("title=", 1)[1]) == "Sentry bot"
+    for label in ("Copy link", "Copy post"):
+        assert any(m.get("text") == label for m in result["createdMeta"])
+
+    # Success copy and the existing onward actions remain intact.
+    assert_success_privacy_copy(result["ids"]["message"])
+    assert any(
+        m.get("id") == "discover-more-projects"
+        and m.get("href") == "/discover"
+        for m in result["createdMeta"]
+    )
+    assert any(
+        m.get("ariaLabel") == "Dismiss confirmation"
+        for m in result["createdMeta"]
+    )
+    assert help_links(result)
+
+    assert len(events(result, "share_ui_shown")) == 1
+    assert events(result, "share_option_clicked") == []
+    assert len(events(result, "feedback_submit")) == 1
+    assert events(result, "feedback_submit_error") == []
+
+
+def test_success_share_action_is_lazy_and_tracks_shown_only_once(tmp_path):
+    before = run(
+        tmp_path,
+        "project_detail.html",
+        submit(),
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+    toggle, panel = _success_share_controls(before)
+    assert toggle is not None and panel is not None
+    assert before["flags"]["feedback-share-toggle"]["ariaExpanded"] == "false"
+    assert before["flags"]["feedback-share-panel"]["hidden"] is True
+    assert events(before, "share_ui_shown") == []
+    assert not any(
+        m.get("className") == "share-panel-actions"
+        for m in before["createdMeta"]
+    )
+    assert not any(m.get("text") == "X" for m in before["createdMeta"])
+
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        submit(
+            [
+                {"clickCreatedContaining": "Share this project"},
+                {"clickCreatedContaining": "Share this project"},
+                {"clickCreatedContaining": "Share this project"},
+            ]
+        ),
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+    assert result["flags"]["feedback-share-panel"]["hidden"] is False
+    assert result["flags"]["feedback-share-toggle"]["ariaExpanded"] == "true"
+    assert len(events(result, "share_ui_shown")) == 1
+    assert (
+        sum(
+            1
+            for m in result["createdMeta"]
+            if m.get("className") == "share-panel-actions"
+        )
+        == 1
+    )
+    assert (
+        sum(
+            1
+            for m in result["createdMeta"]
+            if (m.get("tag") or "").lower() == "a" and m.get("text") == "X"
+        )
+        == 1
+    )
+
+
+def test_success_share_actions_use_the_shared_copy_and_platform_behavior(tmp_path):
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        submit(
+            [
+                {"clickCreatedContaining": "Share this project"},
+                {"clickCreatedContaining": "Copy link"},
+                {"clickCreatedContaining": "Copy post"},
+                {"clickCreatedContaining": "X"},
+            ]
+        ),
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+
+    assert result["clipboard"] == [SHARE_PROJECT_URL, SHARE_POST]
+    assert len(result["opened"]) == 1
+    opened = result["opened"][0]
+    assert opened["url"].startswith("https://twitter.com/intent/tweet?text=")
+    assert unquote(opened["url"].split("text=", 1)[1]) == SHARE_POST
+    assert "noopener" in (opened["features"] or "")
+    assert len(events(result, "share_ui_shown")) == 1
+    assert len(events(result, "share_copy_link")) == 1
+    assert len(events(result, "share_copy_post")) == 1
+    assert len(events(result, "share_option_clicked")) == 1
+
+
+def test_success_share_uses_native_device_share_when_supported(tmp_path):
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        [
+            {
+                "evaluate": (
+                    "navigator.share = function(payload) { "
+                    "window.__sharedPayload = payload; return Promise.resolve(); }; "
+                    "navigator.canShare = function() { return true; }; true"
+                )
+            },
+            *FILL_FORM,
+            {"submitId": "response-form"},
+            {"clickCreatedContaining": "Share this project"},
+            {"clickCreatedContaining": "Share via device"},
+            {"evaluate": "window.__sharedPayload", "as": "sharedPayload"},
+        ],
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+
+    payload = result["values"]["sharedPayload"]
+    assert payload["title"] == "Sentry bot"
+    assert payload["url"] == SHARE_PROJECT_URL
+    assert payload["text"] == SHARE_POST
+    assert len(events(result, "share_ui_shown")) == 1
+    assert len(events(result, "share_option_clicked")) == 1
+
+
+def test_success_share_falls_back_to_card_row_without_duplicate_tracking(tmp_path):
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        [
+            {
+                "evaluate": (
+                    "delete window.CritiqueShare.renderSharePanel; "
+                    "typeof window.CritiqueShare.renderCardShareRow"
+                ),
+                "as": "fallback",
+            },
+            *FILL_FORM,
+            {"submitId": "response-form"},
+            {"clickCreatedContaining": "Share this project"},
+        ],
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+
+    assert result["values"]["fallback"] == "function"
+    assert result["flags"]["feedback-share-panel"]["hidden"] is False
+    assert any(
+        m.get("className") == "share-grid card-share"
+        for m in result["createdMeta"]
+    )
+    assert len(events(result, "share_ui_shown")) == 1
+    assert events(result, "share_option_clicked") == []
+
+
+def test_share_action_is_absent_before_submission_and_after_validation_errors(
+    tmp_path,
+):
+    initial = run(
+        tmp_path,
+        "project_detail.html",
+        [{"fn": "renderProject", "args": [PROJECT, []]}],
+        fetch=_share_fetch(),
+        location="/project/1",
+        read={"byId": "content"},
+    )
+    assert "feedback-share-toggle" not in initial["html"]
+    assert "Share this project" not in initial["html"]
+    assert events(initial, "share_ui_shown") == []
+
+    client_validation = run(
+        tmp_path,
+        "project_detail.html",
+        [{"submitId": "response-form"}],
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+    toggle, panel = _success_share_controls(client_validation)
+    assert toggle is None and panel is None
+    assert (
+        "Please answer both required questions before submitting."
+        in client_validation["ids"]["message"]
+    )
+    assert events(client_validation, "share_ui_shown") == []
+    assert events(client_validation, "feedback_submit_attempt") == []
+
+    server_validation = run(
+        tmp_path,
+        "project_detail.html",
+        submit(),
+        fetch=_share_fetch(
+            422,
+            {"detail": "Validation failed"},
+        ),
+        location="/project/1",
+    )
+    toggle, panel = _success_share_controls(server_validation)
+    assert toggle is None and panel is None
+    assert "Feedback submitted successfully!" not in server_validation["ids"]["message"]
+    assert events(server_validation, "share_ui_shown") == []
+    assert len(events(server_validation, "feedback_submit_error")) == 1
+
+
+def test_share_action_is_absent_after_server_errors(tmp_path):
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        submit(),
+        fetch=_share_fetch(500, {"detail": "Boom on the server"}),
+        location="/project/1",
+    )
+
+    toggle, panel = _success_share_controls(result)
+    assert toggle is None and panel is None
+    assert "Feedback submitted successfully!" not in result["ids"]["message"]
+    assert "Something went wrong on our side" in result["ids"]["message"]
+    assert events(result, "share_ui_shown") == []
+    assert len(events(result, "feedback_submit_error")) == 1
+
+
+def test_share_action_is_absent_in_409_and_already_responded_states(tmp_path):
+    duplicate = run(
+        tmp_path,
+        "project_detail.html",
+        submit(),
+        fetch={
+            "/api/projects/1/responses": {
+                "status": 409,
+                "body": {"detail": "You have already responded to this question"},
+            },
+            "/api/projects/1": {"status": 200, "body": PROJECT},
+        },
+        location="/project/1",
+    )
+    toggle, panel = _success_share_controls(duplicate)
+    assert toggle is None and panel is None
+    assert duplicate["flags"]["message"]["className"] == "response-done"
+    assert "Feedback submitted successfully!" not in duplicate["ids"]["message"]
+    assert events(duplicate, "share_ui_shown") == []
+
+    responded_project = dict(PROJECT, has_responded=True)
+    server_responded = run(
+        tmp_path,
+        "project_detail.html",
+        [{"fn": "renderProject", "args": [responded_project, []]}],
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+    toggle, panel = _success_share_controls(server_responded)
+    assert toggle is None and panel is None
+    assert (
+        "Feedback submitted successfully!" not in server_responded["ids"]["message"]
+    )
+    assert events(server_responded, "share_ui_shown") == []
+
+
+def test_missing_or_failing_critique_share_does_not_break_the_success_state(
+    tmp_path,
+):
+    missing = run(
+        tmp_path,
+        "project_detail.html",
+        [
+            {"evaluate": "delete window.CritiqueShare; typeof window.CritiqueShare", "as": "missing"},
+            *FILL_FORM,
+            {"submitId": "response-form"},
+        ],
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+    assert missing["values"]["missing"] == "undefined"
+    toggle, panel = _success_share_controls(missing)
+    assert toggle is None and panel is None
+    assert_success_privacy_copy(missing["ids"]["message"])
+    assert any(
+        m.get("id") == "discover-more-projects" and m.get("href") == "/discover"
+        for m in missing["createdMeta"]
+    )
+    assert any(
+        m.get("ariaLabel") == "Dismiss confirmation"
+        for m in missing["createdMeta"]
+    )
+    assert help_links(missing)
+
+    failing = run(
+        tmp_path,
+        "project_detail.html",
+        [
+            *FILL_FORM,
+            {"submitId": "response-form"},
+            {
+                "evaluate": (
+                    "window.CritiqueShare.renderSharePanel = function() { "
+                    "throw new Error('broken share'); }; true"
+                )
+            },
+            {"clickCreatedContaining": "Share this project"},
+        ],
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+    toggle, panel = _success_share_controls(failing)
+    assert toggle is None and panel is None
+    assert_success_privacy_copy(failing["ids"]["message"])
+    assert any(
+        m.get("id") == "discover-more-projects" and m.get("href") == "/discover"
+        for m in failing["createdMeta"]
+    )
+    assert help_links(failing)
+    assert events(failing, "share_ui_shown") == []
+
+
+def test_success_share_interaction_keeps_written_suggestions_private(tmp_path):
+    suggestion_text = "PrivateSuggestionOnlyMakerSees"
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        [
+            {"fn": "setCurrentUserId", "args": ["42"]},
+            {
+                "evaluate": (
+                    "document.getElementById('suggestion').value = "
+                    + json.dumps(suggestion_text)
+                    + "; true"
+                )
+            },
+            *FILL_FORM,
+            {"submitId": "response-form"},
+            {"clickCreatedContaining": "Share this project"},
+            {"clickCreatedContaining": "Copy post"},
+            {"clickCreatedContaining": "X"},
+        ],
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+
+    assert_success_privacy_copy(result["ids"]["message"])
+    assert result["clipboard"] == [SHARE_POST]
+    assert len(result["opened"]) == 1
+    assert (
+        unquote(result["opened"][0]["url"].split("text=", 1)[1]) == SHARE_POST
+    )
+    for request in result["requests"]:
+        if (
+            request["method"] == "POST"
+            and request["url"].endswith("/api/projects/1/responses")
+        ):
+            continue
+        assert suggestion_text not in str(request.get("url") or "")
+        assert suggestion_text not in str(request.get("body") or "")
+    for html in result["ids"].values():
+        assert suggestion_text not in str(html)
+    for html in result["created"]:
+        assert suggestion_text not in str(html)
+    for store in result["storage"].values():
+        for value in store.values():
+            assert suggestion_text not in str(value)
+    assert len(events(result, "share_ui_shown")) == 1
+    assert len(events(result, "share_copy_post")) == 1
+    assert len(events(result, "share_option_clicked")) == 1
+
+
+def test_success_share_action_preserves_links_accessibility_focus_and_dismissal(
+    tmp_path,
+):
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        submit(
+            [
+                {
+                    "evaluate": (
+                        "document.querySelector('.confirmation-dismiss-btn').focus(); true"
+                    ),
+                    "as": "focused",
+                },
+                {"clickCreatedContaining": "Share this project"},
+                {
+                    "evaluate": (
+                        "document.getElementById('message').getAttribute('aria-live')"
+                    ),
+                    "as": "message_live",
+                },
+                {
+                    "evaluate": (
+                        "var btn = document.querySelector('.confirmation-dismiss-btn'); "
+                        "btn.onclick(); document.getElementById('message').style.display"
+                    ),
+                    "as": "dismissed_display",
+                },
+            ]
+        ),
+        fetch=_share_fetch(),
+        location="/project/1",
+    )
+
+    toggle, panel = _success_share_controls(result)
+    assert toggle is not None and panel is not None
+    assert toggle["tag"].lower() == "button"
+    assert toggle["type"] == "button"
+    assert toggle["text"] == "Share this project"
+    # Opening the panel must not move keyboard focus away from the control
+    # the visitor was already on.
+    assert result["focused"]["className"] == "confirmation-dismiss-btn"
+    assert result["flags"]["feedback-share-panel"]["hidden"] is False
+    assert result["values"]["dismissed_display"] == "none"
+    assert result["flags"]["message"]["role"] == "status"
+    assert result["values"]["message_live"] == "polite"
+    assert_success_privacy_copy(result["ids"]["message"])
+    assert any(
+        m.get("id") == "discover-more-projects"
+        and m.get("href") == "/discover"
+        and m.get("text") == "Discover more projects"
+        for m in result["createdMeta"]
+    )
+    assert any(
+        m.get("ariaLabel") == "Dismiss confirmation"
+        for m in result["createdMeta"]
+    )
+    assert help_links(result)
