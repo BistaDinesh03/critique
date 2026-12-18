@@ -265,6 +265,22 @@
             color: var(--text-secondary);
         }
 
+        /* Autosave state for the feedback draft: one quiet line, announced
+           politely instead of on every keystroke. An empty line takes no
+           space, so the form does not shift before there is anything to say. */
+        .feedback-draft-status {
+            margin: var(--space-1) 0;
+            min-height: 1.25em;
+            font-size: var(--text-xs);
+            color: var(--text-muted);
+            overflow-wrap: anywhere;
+        }
+
+        .feedback-draft-status:empty {
+            min-height: 0;
+            margin: 0;
+        }
+
         /* A finished feedback area states what happened; it never borrows the
            red error treatment, because nothing went wrong. */
         .response-done {
@@ -850,6 +866,7 @@
                         html += '<label class="radio-card"><input type="radio" id="u3" name="would_use" value="no"><span class="radio-card-label"><span class="radio-card-title">No</span><span class="radio-card-desc">I would not use this.</span></span></label>';
                         html += '</div></fieldset>';
                         html += '<div class="form-section"><h3 id="suggestion-heading"><span id="suggestion-heading-text">3. What would you change?</span> <span style="font-weight:400;color:var(--text-muted);">(optional)</span></h3><p id="suggestion-privacy-note" class="form-helper" style="margin-top:0;margin-bottom:var(--space-2);">Your written feedback is shared privately with the maker. Other visitors see your ratings only, not your name or written feedback.</p><p id="suggestion-followup-hint" class="form-helper" aria-live="polite" hidden style="margin-top:0;margin-bottom:var(--space-2);white-space:pre-line;"></p><textarea class="form-textarea" id="suggestion" maxlength="2000" placeholder="Your honest feedback..." aria-labelledby="suggestion-heading" aria-describedby="suggestion-privacy-note suggestion-followup-hint" aria-keyshortcuts="Control+Enter Meta+Enter"></textarea><p class="form-helper" style="font-size:var(--text-xs);color:var(--text-muted);margin-top:var(--space-1);">Press <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to submit</p><div id="suggestion-char-count" style="font-size:12px;color:var(--text-muted);text-align:right;margin-top:4px;">0 / 2000</div></div>';
+                        html += '<p id="feedback-draft-status" class="feedback-draft-status" role="status" aria-live="polite" aria-atomic="true"></p>';
                         html += '<button type="submit" class="btn btn-primary" id="submit-btn" style="width:100%;" aria-keyshortcuts="Control+Enter Meta+Enter">Submit feedback</button>';
                         html += '<div class="message" id="message" role="alert" aria-live="polite"></div></form></div>';
                     }
@@ -949,6 +966,18 @@
                     if (e.target && (e.target.name === 'clarity' || e.target.name === 'would_use')) {
                         trackFeedbackStart();
                         updateStep3Prompt();
+                    }
+                    // Any committed change (a rating, or text on blur) is a
+                    // deliberate choice: keep it without waiting for debounce.
+                    saveFeedbackDraft();
+                });
+                // Ordinary edits autosave the draft: suggestion text after the
+                // debounce, everything else (the ratings) immediately.
+                form.addEventListener('input', function(e) {
+                    if (e.target && (e.target.name === 'suggestion' || e.target.id === 'suggestion')) {
+                        scheduleFeedbackDraftSave();
+                    } else {
+                        saveFeedbackDraft();
                     }
                 });
                 const feedbackSuggestion = form.querySelector('textarea[name="suggestion"]') || document.getElementById('suggestion');
@@ -1056,18 +1085,63 @@
             return uid ? ('critique_feedback_' + uid + '_' + projectId) : ('critique_feedback_' + projectId);
         }
 
+        // A draft is written after ordinary edits, so a reload or an
+        // accidental navigation never loses a half-finished answer. Text is
+        // debounced; ratings save immediately. Storage stays session-only and
+        // tab-scoped -- the key already carries project and account scope.
+        var FEEDBACK_DRAFT_DEBOUNCE_MS = 400;
+        var feedbackDraftSaveTimer = null;
+        var feedbackDraftStatusText = '';
+
+        function setFeedbackDraftStatus(message) {
+            var status = document.getElementById('feedback-draft-status');
+            if (!status) return;
+            var text = message || '';
+            // Re-setting the same sentence would make some screen readers
+            // announce the unchanged live region again.
+            if (text === feedbackDraftStatusText && status.textContent === text) return;
+            feedbackDraftStatusText = text;
+            status.textContent = text;
+        }
+
+        function cancelScheduledFeedbackDraftSave() {
+            if (feedbackDraftSaveTimer !== null) {
+                clearTimeout(feedbackDraftSaveTimer);
+                feedbackDraftSaveTimer = null;
+            }
+        }
+
+        function scheduleFeedbackDraftSave() {
+            cancelScheduledFeedbackDraftSave();
+            feedbackDraftSaveTimer = setTimeout(function() {
+                feedbackDraftSaveTimer = null;
+                saveFeedbackDraft();
+            }, FEEDBACK_DRAFT_DEBOUNCE_MS);
+        }
+
+        function readFeedbackDraftFields() {
+            var clarityEl = document.querySelector('input[name="clarity"]:checked');
+            var wouldEl = document.querySelector('input[name="would_use"]:checked');
+            var suggestionEl = document.getElementById('suggestion');
+            return {
+                clarity: clarityEl ? clarityEl.value : null,
+                would_use: wouldEl ? wouldEl.value : null,
+                suggestion: suggestionEl ? suggestionEl.value : ''
+            };
+        }
+
         function saveFeedbackDraft() {
+            // An explicit save supersedes any pending debounced one.
+            cancelScheduledFeedbackDraftSave();
+            var draft = readFeedbackDraftFields();
             try {
-                var clarityEl = document.querySelector('input[name="clarity"]:checked');
-                var wouldEl = document.querySelector('input[name="would_use"]:checked');
-                var suggestionEl = document.getElementById('suggestion');
-                var draft = {
-                    clarity: clarityEl ? clarityEl.value : null,
-                    would_use: wouldEl ? wouldEl.value : null,
-                    suggestion: suggestionEl ? suggestionEl.value : ''
-                };
                 sessionStorage.setItem(feedbackStorageKey(), JSON.stringify(draft));
-            } catch (e) {}
+            } catch (e) {
+                setFeedbackDraftStatus('Draft saving is unavailable in this tab');
+                return false;
+            }
+            setFeedbackDraftStatus('Draft saved in this tab');
+            return true;
         }
 
         function restoreFeedbackDraft() {
@@ -1080,20 +1154,31 @@
                 if (!raw) return false;
                 var draft = JSON.parse(raw);
                 if (!draft || typeof draft !== 'object') return false;
+                var restored = false;
                 if (draft.clarity) {
                     var c = document.querySelector('input[name="clarity"][value="' + draft.clarity + '"]');
-                    if (c) c.checked = true;
+                    if (c) {
+                        c.checked = true;
+                        restored = true;
+                    }
                 }
                 if (draft.would_use) {
                     var w = document.querySelector('input[name="would_use"][value="' + draft.would_use + '"]');
-                    if (w) w.checked = true;
+                    if (w) {
+                        w.checked = true;
+                        restored = true;
+                    }
                 }
                 if (draft.suggestion) {
                     var s = document.getElementById('suggestion');
-                    if (s) s.value = draft.suggestion;
+                    if (s) {
+                        s.value = draft.suggestion;
+                        restored = true;
+                    }
                 }
                 updateStep3Prompt();
-                return true;
+                if (restored) setFeedbackDraftStatus('Draft restored');
+                return restored;
             } catch (e) {
                 return false;
             }
@@ -1144,9 +1229,11 @@
             } catch (e) {}
         }
         function clearFeedbackDraft() {
+            cancelScheduledFeedbackDraftSave();
             try {
                 sessionStorage.removeItem(feedbackStorageKey());
             } catch (e) {}
+            setFeedbackDraftStatus('');
         }
 
         // ===== After a successful submit =====
@@ -1679,6 +1766,10 @@
                     // (another device, a cleared session). Emit feedback_already_responded
                     // rather than feedback_submit_error to avoid polluting error metrics (#270).
                     trackSubmitEvent('feedback_already_responded', response);
+                    // The answer exists on the server: a stale draft must not
+                    // come back on the next reload.
+                    clearFeedbackDraft();
+                    clearEmailFallbackDraft();
                     finished = true;
                     markFeedbackSubmitted();
                     disableResponseForm();
