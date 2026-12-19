@@ -434,7 +434,7 @@ def test_copy_project_link_copies_the_public_url(tmp_path):
     assert result["clipboard"] == [PUBLIC_URL]
     assert len(events(result, "share_copy_link")) == 1
     # A small, temporary confirmation.
-    assert any(t == "Link copied" for t in texts(result))
+    assert {"message": "Link copied", "type": "success"} in result["toasts"]
 
 
 def test_failed_clipboard_write_does_not_track_share_copy_event(tmp_path):
@@ -481,7 +481,7 @@ def test_clipboard_fallback_success_tracks_share_copy_event(tmp_path):
     )
     assert result["clipboard"] == []
     assert len(events(result, "share_copy_link")) == 1
-    assert any(t == "Link copied" for t in texts(result))
+    assert {"message": "Link copied", "type": "success"} in result["toasts"]
 
 
 def test_clipboard_fallback_failure_does_not_track_share_copy_event(tmp_path):
@@ -500,7 +500,7 @@ def test_clipboard_fallback_failure_does_not_track_share_copy_event(tmp_path):
     )
     assert result["clipboard"] == []
     assert events(result, "share_copy_link") == []
-    assert any(t == "Could not copy. Try again." for t in texts(result))
+    assert {"message": "Could not copy. Try again.", "type": "error"} in result["toasts"]
 
 
 def test_clipboard_api_rejection_falls_back_to_exec_command(tmp_path):
@@ -518,7 +518,7 @@ def test_clipboard_api_rejection_falls_back_to_exec_command(tmp_path):
         extra_calls=[{"clickCreatedContaining": "Copy link"}],
     )
     assert len(events(result, "share_copy_link")) == 1
-    assert any(t == "Link copied" for t in texts(result))
+    assert {"message": "Link copied", "type": "success"} in result["toasts"]
 
 
 
@@ -542,7 +542,7 @@ def test_copy_suggested_post_copies_the_current_edited_text(tmp_path):
     assert result["clipboard"] == ["My edited post text"]
     assert len(events(result, "share_copy_post")) == 1
     # A small, temporary confirmation.
-    assert any(t == "Post copied" for t in texts(result))
+    assert {"message": "Post copied", "type": "success"} in result["toasts"]
 
 
 def test_sharing_is_entirely_optional(tmp_path):
@@ -1028,11 +1028,7 @@ READ_SHARES = {"evaluate": "window.__shares", "as": "shares"}
 
 def error_toasts(result):
     """Toasts shown with the error style. A dismissed sheet shows none."""
-    return [
-        m
-        for m in result["createdMeta"]
-        if (m.get("className") or "").startswith("toast toast-error")
-    ]
+    return [t for t in result["toasts"] if t.get("type") == "error"]
 
 
 def share_action_texts(result):
@@ -1125,7 +1121,7 @@ def test_dismissing_the_share_sheet_reports_nothing(tmp_path):
     # The sheet was opened and dismissed -- a decision, not a failure.
     assert len(result["values"]["shares"]) == 1
     assert error_toasts(result) == []
-    assert not any("Could not share" in t for t in texts(result))
+    assert not any("Could not share" in (t.get("message") or "") for t in result["toasts"])
     # And nothing lands on the clipboard behind the person's back.
     assert result["clipboard"] == []
     assert len(events(result, "share_copy_link")) == 0
@@ -1147,7 +1143,7 @@ def test_dismissing_the_share_sheet_the_safari_way_reports_nothing(tmp_path):
 
     assert len(result["values"]["shares"]) == 1
     assert error_toasts(result) == []
-    assert not any("Could not share" in t for t in texts(result))
+    assert not any("Could not share" in (t.get("message") or "") for t in result["toasts"])
     # The fallback is not triggered by a dismissal either.
     assert result["clipboard"] == []
     assert len(events(result, "share_copy_link")) == 0
@@ -1167,7 +1163,7 @@ def test_a_share_failure_points_at_the_copy_fallback(tmp_path):
     # A genuine failure is reported once, and points at what still works...
     assert len(result["values"]["shares"]) == 1
     assert len(error_toasts(result)) == 1
-    assert any("Copy the link instead" in t for t in texts(result))
+    assert {"message": "Could not share. Copy the link instead.", "type": "error"} in result["toasts"]
     # ...but nothing is copied without the person asking.
     assert result["clipboard"] == []
 
@@ -1195,7 +1191,7 @@ def test_when_can_share_refuses_the_control_copies_the_link(tmp_path):
 
     assert result["values"]["shares"] == []
     assert result["clipboard"] == [PUBLIC_URL]
-    assert any(t == "Link copied" for t in texts(result))
+    assert {"message": "Link copied", "type": "success"} in result["toasts"]
     assert len(events(result, "share_copy_link")) == 1
     assert error_toasts(result) == []
 
@@ -1224,7 +1220,7 @@ def test_a_can_share_that_throws_still_copies(tmp_path):
 
     assert result["values"]["shares"] == []
     assert result["clipboard"] == [PUBLIC_URL]
-    assert any(t == "Link copied" for t in texts(result))
+    assert {"message": "Link copied", "type": "success"} in result["toasts"]
     assert error_toasts(result) == []
 
 

@@ -47,13 +47,26 @@ SHARED_CSS = Path(__file__).resolve().parent.parent.parent / "static" / "shared.
 
 @pytest.fixture(scope="module", autouse=True)
 def existing_project_for_page_checks():
-    """These 200/auth-state checks require a real project, not a missing shell."""
+    """These 200/auth-state checks require a real project, not a missing shell.
+
+    Remove any rows created for this module once it finishes so the shared
+    session database is not left with a stray Project id=1 for later tests.
+    A project that already existed is left untouched.
+    """
+    created_owner_id = None
     with SessionLocal() as db:
         if db.get(Project, 1) is None:
             owner = User(username=f"synthetic-auth-page-{uuid.uuid4().hex[:12]}")
             db.add(owner)
             db.flush()
+            created_owner_id = owner.id
             db.add(Project(id=1, title="Synthetic auth page", owner_id=owner.id))
+            db.commit()
+    yield
+    if created_owner_id is not None:
+        with SessionLocal() as db:
+            db.query(Project).filter(Project.id == 1).delete()
+            db.query(User).filter(User.id == created_owner_id).delete()
             db.commit()
 
 

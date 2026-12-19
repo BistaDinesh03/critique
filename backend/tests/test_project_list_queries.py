@@ -20,7 +20,7 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import event, func
 
 from app.database import SessionLocal, engine, init_db
 from app.main import app
@@ -112,6 +112,16 @@ def impression_writes(statements):
         for s in statements
         if s["sql"].upper().startswith("UPDATE") and "discover_impressions" in s["sql"]
     ]
+
+
+def _question_id_distinct_from(db, project_id):
+    """Next Question id, skipping a collision with ``project_id``.
+
+    SQLite reuses max(id)+1 rather than keeping a separate sequence, so rows
+    left behind by another test can align the next Project and Question ids.
+    """
+    next_id = (db.query(func.max(Question.id)).scalar() or 0) + 1
+    return next_id + 1 if next_id == project_id else next_id
 
 
 def test_project_list_reads_the_database_once(sql, seed_projects):
@@ -252,7 +262,12 @@ def test_project_list_response_count_with_drifted_question_id():
     )
     db.add(p2)
     db.commit()
-    q2 = Question(text="Q2 text", project_id=p2.id, is_active=True)
+    q2 = Question(
+        id=_question_id_distinct_from(db, p2.id),
+        text="Q2 text",
+        project_id=p2.id,
+        is_active=True,
+    )
     db.add(q2)
     db.commit()
 
@@ -328,7 +343,12 @@ def test_my_projects_response_count_with_drifted_question_id():
     )
     db.add(p2)
     db.commit()
-    q2 = Question(text="Q2 text", project_id=p2.id, is_active=True)
+    q2 = Question(
+        id=_question_id_distinct_from(db, p2.id),
+        text="Q2 text",
+        project_id=p2.id,
+        is_active=True,
+    )
     db.add(q2)
     db.commit()
 
@@ -361,6 +381,33 @@ def test_my_projects_response_count_with_drifted_question_id():
         db.query(Question).filter(Question.id.in_([q1.id, q_dummy.id, q2.id])).delete(synchronize_session=False)
         db.query(Project).filter(Project.id.in_([p1.id, p2.id])).delete(synchronize_session=False)
         db.query(User).filter(User.id == user.id).delete(synchronize_session=False)
+        db.commit()
+        db.close()
+
+
+def test_drifted_question_id_counts_survive_leftover_project_rows():
+    """Regression: rows left by another module must not align project/question ids."""
+    init_db()
+    db = SessionLocal()
+    owner = User(username="leftover_" + uuid.uuid4().hex[:8])
+    db.add(owner)
+    db.commit()
+    leftover = Project(
+        title="Synthetic auth page",
+        description="Leftover project from another test module",
+        owner_id=owner.id,
+        feedback_count=0,
+    )
+    db.add(leftover)
+    db.commit()
+    try:
+        # Mirrors the combined run: a lingering Project id=1 with an empty
+        # Questions table previously made p2 and q2 both try id 3.
+        test_project_list_response_count_with_drifted_question_id()
+        test_my_projects_response_count_with_drifted_question_id()
+    finally:
+        db.query(Project).filter(Project.id == leftover.id).delete(synchronize_session=False)
+        db.query(User).filter(User.id == owner.id).delete(synchronize_session=False)
         db.commit()
         db.close()
 
