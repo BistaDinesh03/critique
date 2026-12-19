@@ -1251,20 +1251,37 @@
             }
         }
 
+        let latestLoadId = 0;
+
+        function fetchWithTimeout(url, options, timeoutMs) {
+            if (window.CritiqueUI && typeof window.CritiqueUI.fetchWithTimeout === 'function') {
+                return window.CritiqueUI.fetchWithTimeout(url, options, timeoutMs);
+            }
+            return fetch(url, options);
+        }
+
         async function loadResults() {
+            const requestId = ++latestLoadId;
             const content = document.getElementById('content');
             try {
-                const response = await fetch('/api/projects/' + encodeURIComponent(String(projectId)) + '/results');
+                const response = await fetchWithTimeout('/api/projects/' + encodeURIComponent(String(projectId)) + '/results');
+                if (requestId !== latestLoadId) return;
                 if (!response.ok) {
                     throw new Error('Failed to load results');
                 }
                 const data = await response.json();
+                if (requestId !== latestLoadId) return;
                 countResponses(data);
                 renderPage(data);
                 trackOwnerResultsPageView(data);
                 await markFeedbackAsRead(data);
             } catch (error) {
-                content.innerHTML = '<div class="error-state" role="alert"><p>Something went wrong. Please try again.</p><button type="button" class="btn btn-secondary" onclick="loadResults()" style="margin-top:var(--space-3);">Try again</button></div>';
+                if (requestId !== latestLoadId) return;
+                const isTimeout = Boolean(error && (error.isTimeout || error.name === 'AbortError'));
+                const msg = isTimeout
+                    ? 'This is taking too long. Check your connection and try again.'
+                    : 'Something went wrong. Please try again.';
+                content.innerHTML = '<div class="error-state" role="alert"><p>' + msg + '</p><button type="button" class="btn btn-secondary" onclick="loadResults()" style="margin-top:var(--space-3);">Try again</button></div>';
             } finally {
                 // This page defers the shared nav read until the mark-read
                 // attempt settles, so one fetch reflects the committed state.

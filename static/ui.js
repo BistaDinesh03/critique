@@ -1263,6 +1263,33 @@ var CritiqueUI = (function() {
         return /ResizeObserver loop/.test(String(message || ''));
     }
 
+    function fetchWithTimeout(url, options, timeoutMs) {
+        var ms = (typeof timeoutMs === 'number' && timeoutMs > 0) ? timeoutMs : 10000;
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var timedOut = false;
+        var timer = controller ? setTimeout(function() {
+            timedOut = true;
+            controller.abort();
+        }, ms) : null;
+        var fetchOpts = Object.assign({}, options || {});
+        if (controller) fetchOpts.signal = controller.signal;
+        return fetch(url, fetchOpts).catch(function(err) {
+            if (timedOut) {
+                if (err && typeof err === 'object') {
+                    err.isTimeout = true;
+                    throw err;
+                }
+                var timeoutErr = new Error('Request timed out');
+                timeoutErr.name = 'AbortError';
+                timeoutErr.isTimeout = true;
+                throw timeoutErr;
+            }
+            throw err;
+        }).finally(function() {
+            if (timer) clearTimeout(timer);
+        });
+    }
+
     function handleGlobalError(message, err) {
         if (isBenignError(message, err)) return;
         console.error('Unhandled error:', err || message);
@@ -1295,7 +1322,8 @@ var CritiqueUI = (function() {
         initThemeToggle: initThemeToggle,
         toggleTheme: toggleTheme,
         getEffectiveTheme: getEffectiveTheme,
-        formatAge: formatAge
+        formatAge: formatAge,
+        fetchWithTimeout: fetchWithTimeout
     };
 })();
 

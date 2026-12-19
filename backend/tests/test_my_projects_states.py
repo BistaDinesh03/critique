@@ -345,3 +345,54 @@ def test_my_projects_delete_with_expired_session_shows_sign_in_prompt(tmp_path):
         fetch={MY_PROJECTS_ENDPOINT: {"status": 401, "body": {}}},
     )
     assert content == json.loads(load_result["values"]["content"])
+
+
+def test_my_projects_timeout_shows_retry_and_recovers(tmp_path):
+    """A timed-out load shows an actionable timeout state and recovers on retry."""
+    setup_timeout_stub = """
+    window.__timeoutAttempts = 0;
+    window.CritiqueUI.fetchWithTimeout = function(url) {
+        window.__timeoutAttempts += 1;
+        if (window.__timeoutAttempts === 1) {
+            var err = new Error('Request timed out');
+            err.name = 'AbortError';
+            err.isTimeout = true;
+            return Promise.reject(err);
+        }
+        return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: function() { return Promise.resolve([]); }
+        });
+    };
+    """
+    result = run_harness(
+        tmp_path,
+        [
+            {"evaluate": setup_timeout_stub},
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('content').innerHTML",
+                "as": "timeout_html",
+            },
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "timeout_status",
+            },
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('content').innerHTML",
+                "as": "retry_html",
+            },
+            {
+                "evaluate": "window.__timeoutAttempts",
+                "as": "attempts",
+            },
+        ],
+    )
+    assert "Taking too long" in result["values"]["timeout_html"]
+    assert "Try again" in result["values"]["timeout_html"]
+    assert result["values"]["timeout_status"] == "Taking too long to load."
+    assert "No projects yet" in result["values"]["retry_html"]
+    assert result["values"]["attempts"] == 2
+
