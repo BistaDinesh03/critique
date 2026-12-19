@@ -817,6 +817,117 @@ var CritiqueUI = (function() {
         });
     }
 
+    // ============ MY PROJECTS NAV UNREAD BADGE ============
+    // Aggregate unread feedback across the maker's projects. Reuses the
+    // existing /api/projects/my/list payload (each item already carries
+    // unread_count), so there is no parallel notification state or endpoint.
+    var navUnreadCount = null;
+    var navUnreadRequest = null;
+    var navUnreadRequestSeq = 0;
+    var navUnreadLatestSeq = 0;
+
+    function navUnreadIsEnabled() {
+        var root = document.documentElement;
+        return !!(root && typeof root.getAttribute === 'function' &&
+            root.getAttribute('data-auth') === 'in');
+    }
+
+    function normalizeNavUnreadCount(value) {
+        var count = Number(value);
+        if (!isFinite(count) || count <= 0) return 0;
+        return Math.floor(count);
+    }
+
+    function renderNavUnread() {
+        var link = document.getElementById('nav-my-projects');
+        if (!link) return;
+        var badge = link.querySelector ? link.querySelector('.nav-unread-badge') : null;
+        var count = navUnreadCount;
+        if (count === null || count <= 0) {
+            if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
+            if (link.removeAttribute) link.removeAttribute('aria-label');
+            return;
+        }
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.id = 'nav-unread-badge';
+            badge.className = 'nav-unread-badge';
+            badge.setAttribute('aria-hidden', 'true');
+            link.appendChild(badge);
+        }
+        badge.textContent = count > 99 ? '99+' : String(count);
+        // The badge is visual only; the link's accessible name carries the
+        // full count so assistive tech reads "My Projects, 3 unread responses".
+        link.setAttribute(
+            'aria-label',
+            'My Projects, ' + count + ' unread response' + (count === 1 ? '' : 's')
+        );
+    }
+
+    function setNavUnreadCount(value) {
+        navUnreadCount = normalizeNavUnreadCount(value);
+        renderNavUnread();
+        return navUnreadCount;
+    }
+
+    function refreshNavUnread(force) {
+        if (navUnreadRequest && !force) return navUnreadRequest;
+        var seq = ++navUnreadRequestSeq;
+        navUnreadLatestSeq = seq;
+        if (typeof fetch !== 'function') {
+            navUnreadRequest = null;
+            navUnreadCount = null;
+            renderNavUnread();
+            return Promise.resolve(0);
+        }
+        var request = fetch('/api/projects/my/list', { credentials: 'same-origin' })
+            .then(function(response) {
+                if (!response.ok) return null;
+                return response.json();
+            })
+            .then(function(projects) {
+                // A forced refresh supersedes an earlier in-flight read; never
+                // let the older response overwrite the newer aggregate.
+                if (seq !== navUnreadLatestSeq) return 0;
+                if (!Array.isArray(projects)) {
+                    navUnreadCount = null;
+                    renderNavUnread();
+                    return 0;
+                }
+                var total = 0;
+                for (var i = 0; i < projects.length; i++) {
+                    var item = projects[i] || {};
+                    var count = Number(item.unread_count);
+                    if (isFinite(count) && count > 0) total += Math.floor(count);
+                }
+                setNavUnreadCount(total);
+                return total;
+            })
+            .catch(function() {
+                if (seq !== navUnreadLatestSeq) return 0;
+                navUnreadCount = null;
+                renderNavUnread();
+                return 0;
+            })
+            .then(function(total) {
+                if (navUnreadRequest === request) navUnreadRequest = null;
+                return total;
+            });
+        navUnreadRequest = request;
+        return request;
+    }
+
+    function initNavUnread() {
+        var path = (window.location && window.location.pathname) || '';
+        // My Projects feeds the aggregate from the list response it already
+        // loads. The results page refreshes after its mark-read attempt settles
+        // so its one list request sees the committed read state and cannot race
+        // the mutation. Neither page should fetch the list a second time.
+        if (path === '/my-projects' || /^\/project\/[^/]+\/results\/?$/.test(path)) return;
+        if (!navUnreadIsEnabled()) return;
+        refreshNavUnread();
+    }
+
     // ============ THEME TOGGLE ============
     var THEME_STORAGE_KEY = 'critique-theme';
 
@@ -912,6 +1023,7 @@ var CritiqueUI = (function() {
 
     function initSharedUI() {
         initNavLogin();
+        initNavUnread();
         initThemeToggle();
         initBackToTop();
         initFooterYear();
@@ -1095,6 +1207,9 @@ var CritiqueUI = (function() {
         renderAuthChoice: renderAuthChoice,
         renderEmailForm: renderEmailForm,
         initNavLogin: initNavLogin,
+        initNavUnread: initNavUnread,
+        setNavUnreadCount: setNavUnreadCount,
+        refreshNavUnread: refreshNavUnread,
         initBackToTop: initBackToTop,
         initFooterYear: initFooterYear,
         initThemeToggle: initThemeToggle,
