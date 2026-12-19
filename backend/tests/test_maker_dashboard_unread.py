@@ -92,46 +92,268 @@ def test_dashboard_shows_caught_up_state_when_nothing_is_unread(tmp_path):
     assert "No responses yet" not in html
 
 
-def test_dashboard_discloses_email_notifications(tmp_path):
-    """Signed-in makers see the default-on disclosure with an opt-out link."""
-    result = run(
+NOTIFICATION_TICK = {
+    "evaluate": "new Promise(function(resolve) { setTimeout(resolve, 0); })",
+    "as": "tick",
+}
+
+
+def notification_reads():
+    return [
+        {
+            "evaluate": "document.getElementById('notification-disclosure').hidden",
+            "as": "hidden",
+        },
+        {
+            "evaluate": "document.getElementById('notification-disclosure').getAttribute('data-state')",
+            "as": "state",
+        },
+        {
+            "evaluate": "document.getElementById('notification-status-title').textContent",
+            "as": "title",
+        },
+        {
+            "evaluate": "document.getElementById('notification-status-detail').textContent",
+            "as": "detail",
+        },
+    ]
+
+
+def prefs(**overrides):
+    value = {
+        "feedback_emails_enabled": True,
+        "digest_enabled": True,
+        "has_usable_email": True,
+        "has_email": True,
+        "email_verified": True,
+    }
+    value.update(overrides)
+    return value
+
+
+def load_dashboard_with_preferences(tmp_path, preferences, projects=None):
+    return run(
         tmp_path,
         "my_projects.html",
         [
             {"fn": "loadProjects", "args": []},
-            {
-                "evaluate": "document.getElementById('notification-disclosure').hidden",
-                "as": "disclosure_hidden",
-            },
+            NOTIFICATION_TICK,
+            *notification_reads(),
         ],
-        fetch={"/api/projects/my/list": {"status": 200, "body": []}},
+        fetch={
+            "/api/projects/my/list": {
+                "status": 200,
+                "body": projects if projects is not None else [],
+            },
+            "/api/notifications/preferences": preferences,
+        },
     )
-    assert result["values"]["disclosure_hidden"] is False
+
+
+def test_dashboard_shows_enabled_feedback_email_status_from_preferences(tmp_path):
+    """The banner reflects real saved preferences instead of assuming on."""
+    result = load_dashboard_with_preferences(
+        tmp_path,
+        {"status": 200, "body": prefs()},
+    )
+    values = result["values"]
+
+    assert values["hidden"] is False
+    assert values["state"] == "on"
+    assert values["title"] == "Feedback emails are on"
+    assert "New feedback and periodic digests are emailed to you." in values["detail"]
+    assert "Feedback text is never included." in values["detail"]
+
+    pref_requests = [
+        r for r in result["requests"]
+        if r["method"] == "GET" and r["url"] == "/api/notifications/preferences"
+    ]
+    assert len(pref_requests) == 1
+    assert pref_requests[0]["credentials"] == "same-origin"
 
     source = (FRONTEND_DIR / "my_projects.html").read_text(encoding="utf-8")
-    assert "Feedback emails are on by default" in source
     assert 'href="/email-preferences"' in source
-    assert "never include feedback text" in source
+    assert "Manage preferences" in source
+    assert 'aria-hidden="true">→</span>' in source
+    assert 'id="notification-disclosure"' in source
+    assert 'role="status"' in source
+    assert 'aria-live="polite"' in source
+    assert "Feedback emails are on by default" not in source
+
+
+def test_dashboard_reports_digests_off_accurately(tmp_path):
+    result = load_dashboard_with_preferences(
+        tmp_path,
+        {"status": 200, "body": prefs(digest_enabled=False)},
+    )
+    values = result["values"]
+
+    assert values["hidden"] is False
+    assert values["state"] == "on"
+    assert values["title"] == "Feedback emails are on"
+    assert "digests are off" in values["detail"]
+    assert "First-response emails are on" in values["detail"]
+
+
+def test_dashboard_reports_disabled_feedback_emails(tmp_path):
+    result = load_dashboard_with_preferences(
+        tmp_path,
+        {
+            "status": 200,
+            "body": prefs(feedback_emails_enabled=False),
+        },
+    )
+    values = result["values"]
+
+    assert values["hidden"] is False
+    assert values["state"] == "off"
+    assert values["title"] == "Feedback emails are off"
+    assert "won't receive feedback emails" in values["detail"]
+
+
+@pytest.mark.parametrize(
+    ("flags", "detail"),
+    [
+        (
+            {"has_usable_email": False, "has_email": True, "email_verified": False},
+            "Verify your email address",
+        ),
+        (
+            {"has_usable_email": False, "has_email": False, "email_verified": False},
+            "Add and verify an email address",
+        ),
+    ],
+)
+def test_dashboard_reports_paused_feedback_emails_without_a_usable_address(
+    tmp_path, flags, detail
+):
+    result = load_dashboard_with_preferences(
+        tmp_path,
+        {"status": 200, "body": prefs(**flags)},
+    )
+    values = result["values"]
+
+    assert values["hidden"] is False
+    assert values["state"] == "paused"
+    assert values["title"] == "Feedback emails are paused"
+    assert detail in values["detail"]
+    assert "Feedback text is never included" not in values["detail"]
+
+
+@pytest.mark.parametrize(
+    "preferences",
+    [
+        {"status": 500, "body": {"detail": "boom"}},
+        {"networkError": True, "message": "offline"},
+    ],
+)
+def test_dashboard_reports_unavailable_fallback_when_preferences_fail(
+    tmp_path, preferences
+):
+    result = load_dashboard_with_preferences(tmp_path, preferences)
+    values = result["values"]
+
+    assert values["hidden"] is False
+    assert values["state"] == "unavailable"
+    assert values["title"] == "Email notification status unavailable"
+    assert "Open preferences" in values["detail"]
+
+
+def test_dashboard_hides_notification_status_when_preferences_are_unauthorized(tmp_path):
+    result = load_dashboard_with_preferences(
+        tmp_path,
+        {"status": 401, "body": {"detail": "nope"}},
+    )
+    values = result["values"]
+
+    assert values["hidden"] is True
+    assert values["state"] == "hidden"
+    assert values["title"] == ""
+    assert values["detail"] == ""
+
+
+def test_dashboard_keeps_notification_status_hidden_while_preferences_load(tmp_path):
+    result = load_dashboard_with_preferences(
+        tmp_path,
+        {"pending": True},
+    )
+    values = result["values"]
+
+    assert values["hidden"] is True
+    assert values["title"] == ""
 
 
 def test_dashboard_hides_email_disclosure_when_not_signed_in(tmp_path):
-    """Logged-out visitors get no notification banner or visual churn."""
+    """Logged-out visitors get no notification banner or preference request."""
     result = run(
         tmp_path,
         "my_projects.html",
         [
             {"fn": "loadProjects", "args": []},
-            {
-                "evaluate": "document.getElementById('notification-disclosure').hidden",
-                "as": "disclosure_hidden",
-            },
+            *notification_reads(),
         ],
         fetch={"/api/projects/my/list": {"status": 401, "body": {}}},
     )
-    assert result["values"]["disclosure_hidden"] is True
+    values = result["values"]
+
+    assert values["hidden"] is True
+    assert values["title"] == ""
     assert any(
         r["url"] == "/api/projects/my/list" for r in result["requests"]
     )
+    assert not [
+        r for r in result["requests"]
+        if "/api/notifications/preferences" in r["url"]
+    ]
+
+
+def test_dashboard_hides_previously_visible_status_when_reload_fails(tmp_path):
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [
+            {"fn": "loadProjects", "args": []},
+            *notification_reads(),
+        ],
+        fetch={
+            "/api/projects/my/list": [
+                {"status": 200, "body": []},
+                {"status": 500, "body": {"detail": "boom"}},
+            ],
+            "/api/notifications/preferences": {"status": 200, "body": prefs()},
+        },
+    )
+    values = result["values"]
+
+    assert values["hidden"] is True
+    assert values["state"] == "hidden"
+    assert values["title"] == ""
+    assert not [
+        r for r in result["requests"]
+        if "/api/notifications/preferences" in r["url"]
+    ]
+
+
+def test_dashboard_skips_preferences_when_projects_fail_with_network_error(tmp_path):
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [
+            {"fn": "loadProjects", "args": []},
+            *notification_reads(),
+        ],
+        fetch={
+            "/api/projects/my/list": {"networkError": True, "message": "offline"},
+            "/api/notifications/preferences": {"status": 200, "body": prefs()},
+        },
+    )
+    values = result["values"]
+
+    assert values["hidden"] is True
+    assert not [
+        r for r in result["requests"]
+        if "/api/notifications/preferences" in r["url"]
+    ]
 
 
 def test_results_page_shows_unread_notice_only_for_owner(tmp_path):

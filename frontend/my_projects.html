@@ -171,20 +171,93 @@
             color: var(--text-secondary);
         }
 
-        .notification-disclosure {
-            margin: 0 0 var(--space-4);
-            padding: var(--space-3) var(--space-4);
+        .notification-status {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr) auto;
+            align-items: center;
+            gap: var(--space-2) var(--space-3);
+            margin: calc(var(--space-3) * -1) 0 var(--space-4);
+            padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
             border: 1px solid var(--border);
-            border-radius: 8px;
+            border-radius: var(--radius-md);
             background: var(--surface);
             color: var(--text-secondary);
             font-size: var(--text-sm);
-            line-height: 1.5;
+            line-height: 1.45;
         }
 
-        .notification-disclosure a {
+        .notification-status[hidden] {
+            display: none;
+        }
+
+        .notification-status-dot {
+            align-self: start;
+            width: 8px;
+            height: 8px;
+            margin-top: 6px;
+            border-radius: 50%;
+            background: var(--text-muted);
+        }
+
+        .notification-status[data-state="on"] .notification-status-dot {
+            background: var(--success);
+        }
+
+        .notification-status[data-state="paused"] .notification-status-dot {
+            background: var(--warning);
+        }
+
+        .notification-status-copy {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: baseline;
+            gap: 2px var(--space-2);
+            min-width: 0;
+        }
+
+        .notification-status-title {
+            color: var(--text-primary);
+            font-weight: 600;
+        }
+
+        .notification-status-detail {
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .notification-status-link {
+            justify-self: end;
+            padding: var(--space-1) 2px;
             color: var(--accent);
             font-weight: 600;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+
+        .notification-status-link:hover {
+            color: var(--accent-hover);
+            text-decoration: underline;
+        }
+
+        @media (max-width: 600px) {
+            .notification-status {
+                grid-template-columns: auto minmax(0, 1fr);
+                align-items: start;
+                padding: var(--space-3);
+            }
+
+            .notification-status-dot {
+                margin-top: 6px;
+            }
+
+            .notification-status-link {
+                grid-column: 2;
+                justify-self: start;
+                display: inline-flex;
+                align-items: center;
+                min-height: 44px;
+                padding: 0;
+            }
         }
 
         .card-actions {
@@ -462,10 +535,14 @@
             </div>
             <a href="/#submit" class="btn btn-primary">Submit Project</a>
         </div>
-        <p class="notification-disclosure" id="notification-disclosure" hidden>
-            Feedback emails are on by default for accounts with a usable email address: one when feedback first arrives, then digest summaries for later feedback. These emails never include feedback text or reviewer details.
-            <a href="/email-preferences">Change email preferences</a>.
-        </p>
+        <div class="notification-status" id="notification-disclosure" role="status" aria-live="polite" aria-atomic="true" data-state="hidden" hidden>
+            <span class="notification-status-dot" aria-hidden="true"></span>
+            <span class="notification-status-copy">
+                <span class="notification-status-title" id="notification-status-title"></span>
+                <span class="notification-status-detail" id="notification-status-detail"></span>
+            </span>
+            <a class="notification-status-link" id="notification-status-link" href="/email-preferences">Manage preferences <span aria-hidden="true">→</span></a>
+        </div>
         <noscript>
             <div class="alert alert-warning" role="note">
                 Critique needs JavaScript to show live content.
@@ -590,9 +667,91 @@
             }
         }
 
-        function showNotificationDisclosure() {
-            var disclosure = document.getElementById('notification-disclosure');
-            if (disclosure) disclosure.hidden = false;
+        var notificationStatusRequest = 0;
+
+        function setNotificationStatus(state, title, detail) {
+            var box = document.getElementById('notification-disclosure');
+            if (!box) return;
+            var titleEl = document.getElementById('notification-status-title');
+            var detailEl = document.getElementById('notification-status-detail');
+            if (titleEl) titleEl.textContent = title;
+            if (detailEl) detailEl.textContent = detail;
+            box.setAttribute('data-state', state);
+            box.hidden = false;
+        }
+
+        function hideNotificationStatus() {
+            notificationStatusRequest++;
+            var box = document.getElementById('notification-disclosure');
+            if (!box) return;
+            box.hidden = true;
+            box.setAttribute('data-state', 'hidden');
+            var titleEl = document.getElementById('notification-status-title');
+            var detailEl = document.getElementById('notification-status-detail');
+            if (titleEl) titleEl.textContent = '';
+            if (detailEl) detailEl.textContent = '';
+        }
+
+        function renderNotificationStatus(prefs) {
+            prefs = prefs || {};
+            if (!prefs.feedback_emails_enabled) {
+                setNotificationStatus(
+                    'off',
+                    'Feedback emails are off',
+                    "You won't receive feedback emails from Critique."
+                );
+                return;
+            }
+            if (!prefs.has_usable_email) {
+                setNotificationStatus(
+                    'paused',
+                    'Feedback emails are paused',
+                    prefs.has_email
+                        ? 'Verify your email address to start receiving feedback notifications.'
+                        : 'Add and verify an email address to start receiving feedback notifications.'
+                );
+                return;
+            }
+            if (prefs.digest_enabled) {
+                setNotificationStatus(
+                    'on',
+                    'Feedback emails are on',
+                    'New feedback and periodic digests are emailed to you. Feedback text is never included.'
+                );
+            } else {
+                setNotificationStatus(
+                    'on',
+                    'Feedback emails are on',
+                    'First-response emails are on and digests are off. Feedback text is never included.'
+                );
+            }
+        }
+
+        function showNotificationStatusFallback() {
+            setNotificationStatus(
+                'unavailable',
+                'Email notification status unavailable',
+                'Open preferences to check or change your feedback emails.'
+            );
+        }
+
+        async function loadNotificationStatus() {
+            var requestId = ++notificationStatusRequest;
+            try {
+                var response = await fetch('/api/notifications/preferences', { credentials: 'same-origin' });
+                if (requestId !== notificationStatusRequest) return;
+                if (response.status === 401) {
+                    hideNotificationStatus();
+                    return;
+                }
+                if (!response.ok) throw new Error('notification preferences failed');
+                var prefs = await response.json();
+                if (requestId !== notificationStatusRequest) return;
+                renderNotificationStatus(prefs);
+            } catch (e) {
+                if (requestId !== notificationStatusRequest) return;
+                showNotificationStatusFallback();
+            }
         }
 
         function showLoginRequired(container) {
@@ -634,6 +793,7 @@
             try {
                 var response = await fetch('/api/projects/my/list');
                 if (!response.ok) {
+                    hideNotificationStatus();
                     if (response.status === 401) {
                         setProjectsStatus(false, '');
                         showLoginRequired(content);
@@ -645,8 +805,9 @@
                 }
 
                 var projects = await response.json();
-                // Only signed-in makers see the notification disclosure.
-                showNotificationDisclosure();
+                // Only signed-in makers see the notification status; it is
+                // derived from their real saved preferences, not assumed.
+                loadNotificationStatus();
                 if (window.CritiqueAnalytics && typeof window.CritiqueAnalytics.trackEvent === 'function') {
                     window.CritiqueAnalytics.trackEvent('maker_my_projects_viewed', null);
                 }
@@ -737,6 +898,7 @@
                     img.addEventListener('error', function() { this.style.display = 'none'; });
                 });
             } catch (e) {
+                hideNotificationStatus();
                 setProjectsStatus(false, 'Connection problem.');
                 content.innerHTML = '<div class="empty-container" role="alert"><h2>Connection problem</h2><p>Check your connection and try again.</p><button onclick="loadProjects()" class="btn btn-secondary">Try again</button></div>';
             }

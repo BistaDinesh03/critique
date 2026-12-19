@@ -6,6 +6,7 @@ committed baselines. They are skipped when Playwright or Chromium is unavailable
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -29,6 +30,56 @@ pytestmark = [
 BASE_URL = os.environ.get("CRITIQUE_BASE_URL", "http://127.0.0.1:8099")
 BASELINE_DIR = Path(__file__).resolve().parent / "visual_baselines"
 VIEWPORTS = [375, 496, 511, 768, 1024, 1280, 1440]
+RESPONSIVE_WIDTHS = [320, 360, 375, 390, 430, 768, 1024, 1280, 1440]
+PREFERENCES_FIXTURE = {
+    "feedback_emails_enabled": True,
+    "digest_enabled": True,
+    "has_usable_email": True,
+    "has_email": True,
+    "email_verified": True,
+}
+PROJECTS_FIXTURE = [
+    {
+        "id": 1,
+        "title": "Weather App",
+        "description": "A tiny forecast app",
+        "response_count": 2,
+        "unread_count": 1,
+        "image_url": None,
+    },
+    {
+        "id": 2,
+        "title": "Notes CLI",
+        "description": "A tiny notes app",
+        "response_count": 0,
+        "unread_count": 0,
+        "image_url": None,
+    },
+]
+
+
+def _fulfill_json(route, body, status=200):
+    route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
+
+
+def _mock_signed_in_maker(page, preferences=None, projects=None):
+    """Keep browser checks local: no session, database or email requests."""
+    page.route(
+        re.compile(r".*/auth/check(?:\?.*)?$"),
+        lambda route: _fulfill_json(route, {"authenticated": True}),
+    )
+    page.route(
+        re.compile(r".*/api/notifications/preferences(?:\?.*)?$"),
+        lambda route: _fulfill_json(
+            route, PREFERENCES_FIXTURE if preferences is None else preferences
+        ),
+    )
+    page.route(
+        re.compile(r".*/api/projects/my/list(?:\?.*)?$"),
+        lambda route: _fulfill_json(
+            route, PROJECTS_FIXTURE if projects is None else projects
+        ),
+    )
 
 
 def _server_ready():
@@ -236,6 +287,134 @@ def test_header_controls_meet_tap_targets_and_stay_compact_at_mobile_widths():
     finally:
         if proc:
             proc.terminate()
+
+
+def test_email_preferences_responsive_layout_and_controls(auth_visual_browser):
+    """The settings page stays usable and overflow-free at every target width."""
+    for w in RESPONSIVE_WIDTHS:
+        ctx = auth_visual_browser.new_context(
+            viewport={"width": w, "height": 900}, reduced_motion="reduce"
+        )
+        page = ctx.new_page()
+        _mock_signed_in_maker(page)
+        try:
+            page.goto(BASE_URL + "/email-preferences", wait_until="networkidle")
+            expect(page.get_by_role("heading", name="Email preferences")).to_be_visible()
+            expect(page.get_by_role("heading", name="Feedback notifications")).to_be_visible()
+            expect(
+                page.get_by_role("heading", name="Notification email address")
+            ).to_be_visible()
+            expect(page.get_by_role("button", name="Save preferences")).to_be_enabled()
+            expect(page.get_by_role("link", name="Back to My Projects")).to_be_visible()
+            expect(page.get_by_text("No unsaved changes.")).to_be_visible()
+            expect(page.get_by_text("Verified", exact=True)).to_be_visible()
+
+            overflow = page.evaluate(
+                "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+            )
+            assert not overflow, f"horizontal overflow at {w}px on email-preferences"
+
+            card_box = page.locator("#preferences-card").bounding_box()
+            assert card_box is not None
+            assert card_box["x"] >= 0
+            assert card_box["x"] + card_box["width"] <= w + 0.01
+            if w >= 1024:
+                assert card_box["width"] <= 860.01, (
+                    f"settings card should stay narrower than desktop width at {w}px"
+                )
+
+            for control in (
+                page.get_by_role("button", name="Save preferences"),
+                page.get_by_role("link", name="Back to My Projects"),
+                page.get_by_role("button", name="Send verification link"),
+            ):
+                box = control.bounding_box()
+                assert box is not None
+                assert box["height"] >= 44 - 0.01, (
+                    f"{control} tap target too short at {w}px: {box}"
+                )
+                assert box["x"] >= 0
+                assert box["x"] + box["width"] <= w + 0.01
+
+            theme_toggle = page.locator("#theme-toggle")
+            navbar_toggle = page.locator("#navbar-toggle")
+            if w <= 768:
+                assert navbar_toggle.is_visible()
+                navbar_toggle.click()
+                expect(page.locator("#navbar-nav")).to_be_visible()
+                assert theme_toggle.is_visible()
+                overflow_open = page.evaluate(
+                    "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+                )
+                assert not overflow_open, f"horizontal overflow with nav open at {w}px"
+                navbar_toggle.click()
+                expect(page.locator("#navbar-nav")).to_be_hidden()
+            else:
+                assert not navbar_toggle.is_visible()
+                assert theme_toggle.is_visible()
+        finally:
+            ctx.close()
+
+
+def test_my_projects_notification_status_responsive_and_compact(auth_visual_browser):
+    """The compact status bar fits all widths and never competes with Submit."""
+    for w in RESPONSIVE_WIDTHS:
+        ctx = auth_visual_browser.new_context(
+            viewport={"width": w, "height": 900}, reduced_motion="reduce"
+        )
+        page = ctx.new_page()
+        _mock_signed_in_maker(page)
+        try:
+            page.goto(BASE_URL + "/my-projects", wait_until="networkidle")
+            status = page.locator("#notification-disclosure")
+            expect(status).to_be_visible()
+            expect(status).to_have_attribute("data-state", "on")
+            expect(page.locator("#notification-status-title")).to_have_text(
+                "Feedback emails are on"
+            )
+            expect(page.locator("#notification-status-detail")).to_contain_text(
+                "Feedback text is never included."
+            )
+            link = page.get_by_role("link", name="Manage preferences")
+            expect(link).to_be_visible()
+            assert link.get_attribute("href") == "/email-preferences"
+            link_box = link.bounding_box()
+            assert link_box is not None
+            if w <= 600:
+                assert link_box["height"] >= 44 - 0.01, (
+                    f"Manage preferences tap target too short at {w}px: {link_box}"
+                )
+
+            overflow = page.evaluate(
+                "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+            )
+            assert not overflow, f"horizontal overflow at {w}px on my-projects"
+
+            status_box = status.bounding_box()
+            assert status_box is not None
+            assert status_box["x"] >= 0
+            assert status_box["x"] + status_box["width"] <= w + 0.01
+            assert status_box["height"] <= 220, (
+                f"notification status too tall at {w}px: {status_box}"
+            )
+            if w >= 1024:
+                assert status_box["height"] <= 80, (
+                    f"notification status should stay compact at {w}px: {status_box}"
+                )
+
+            header = page.locator(".page-header")
+            submit = page.get_by_role("link", name="Submit Project")
+            header_box = header.bounding_box()
+            submit_box = submit.bounding_box()
+            assert header_box is not None and submit_box is not None
+            assert status_box["y"] >= header_box["y"] + header_box["height"] - 0.01
+            assert submit_box["y"] + submit_box["height"] <= status_box["y"] + 0.01
+            overflow_submit = page.evaluate(
+                "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+            )
+            assert not overflow_submit
+        finally:
+            ctx.close()
 
 
 def test_card_menu_toggle_meets_44px_target_at_mobile_widths():
@@ -623,6 +802,14 @@ def test_existing_session_is_restored_after_reload(auth_visual_browser, width):
     page.route(
         "**/api/projects/my/list",
         lambda route: route.fulfill(status=200, content_type="application/json", body="[]"),
+    )
+    page.route(
+        "**/api/notifications/preferences",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(PREFERENCES_FIXTURE),
+        ),
     )
     try:
         page.goto(BASE_URL + "/my-projects", wait_until="networkidle")
