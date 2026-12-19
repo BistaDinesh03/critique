@@ -24,6 +24,7 @@ method, URL and JSON body rather than `X-CSRF-Token`.
 """
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -814,6 +815,66 @@ def test_empty_verification_submit_is_blocked_locally(tmp_path):
     assert values["feedback"] == "Enter an email address first."
     assert "is-error" in values["feedback_class"]
     assert requests_for(result, "POST", "/auth/email/verification/start") == []
+
+
+def test_login_returns_to_email_preferences_and_logout_starts_hidden():
+    """The navbar starts logged out, even before /auth/check answers."""
+    source = (FRONTEND_DIR / "email_preferences.html").read_text(encoding="utf-8")
+    login_tag = re.search(r'<a[^>]*id="login-btn"[^>]*>', source).group(0)
+    logout_tag = re.search(r'<a[^>]*id="logout-btn"[^>]*>', source).group(0)
+
+    assert 'href="/auth/login?return_to=/email-preferences"' in login_tag
+    # Login is visible in the initial HTML; logout is not.
+    assert "style=" not in login_tag
+    assert 'style="display: none;"' in logout_tag
+
+
+@pytest.mark.parametrize(
+    ("status", "login_display", "logout_display"),
+    [
+        (200, "none", "inline"),
+        (401, "inline", "none"),
+        (500, "inline", "none"),
+    ],
+)
+def test_auth_check_controls_login_and_logout_visibility(
+    tmp_path, status, login_display, logout_display
+):
+    result = run_harness(
+        tmp_path,
+        [
+            {"fn": "checkAuth", "args": []},
+            evaluate("document.getElementById('login-btn').style.display", "login"),
+            evaluate("document.getElementById('logout-btn').style.display", "logout"),
+        ],
+        fetch={
+            "/auth/check": {"status": status, "body": {"authenticated": status == 200}},
+            "/api/notifications/preferences": {"status": 200, "body": PREFS},
+        },
+    )
+    values = result["values"]
+
+    assert values["login"] == login_display
+    assert values["logout"] == logout_display
+
+
+def test_auth_check_network_error_keeps_the_logged_out_header(tmp_path):
+    result = run_harness(
+        tmp_path,
+        [
+            {"fn": "checkAuth", "args": []},
+            evaluate("document.getElementById('login-btn').style.display", "login"),
+            evaluate("document.getElementById('logout-btn').style.display", "logout"),
+        ],
+        fetch={
+            "/auth/check": {"networkError": True, "message": "offline"},
+            "/api/notifications/preferences": {"status": 200, "body": PREFS},
+        },
+    )
+    values = result["values"]
+
+    assert values["login"] == "inline"
+    assert values["logout"] == "none"
 
 
 def test_markup_has_accessible_sections_controls_and_privacy_note():
