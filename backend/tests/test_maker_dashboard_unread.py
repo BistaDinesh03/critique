@@ -6,6 +6,7 @@ and the post-render mark-read request (including when it must NOT be sent).
 """
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -25,7 +26,7 @@ pytestmark = [
 ]
 
 
-def run(tmp_path, page, calls, fetch=None, location="/my-projects"):
+def run(tmp_path, page, calls, fetch=None, location="/my-projects", **extra):
     scenario = {
         "page": (FRONTEND_DIR / page).as_posix(),
         "calls": calls,
@@ -33,6 +34,7 @@ def run(tmp_path, page, calls, fetch=None, location="/my-projects"):
         "fetch": fetch or {},
         "location": location,
     }
+    scenario.update(extra)
     scenario_file = tmp_path / "scenario.json"
     scenario_file.write_text(json.dumps(scenario), encoding="utf-8")
     proc = subprocess.run(
@@ -588,3 +590,357 @@ def test_concurrent_mark_read_calls_send_one_request(tmp_path):
 
     assert len(_mark_read_posts(result)) == 1
     assert "marked as read" in result["ids"]["unread-notice"]
+
+
+# ---------------------------------------------------------------------------
+# Aggregate unread badge on the My Projects navigation link (#536)
+# ---------------------------------------------------------------------------
+
+
+def _badge_text_expression():
+    return (
+        "(function(){"
+        "var link=document.getElementById('nav-my-projects');"
+        "var badge=link&&link.querySelector('.nav-unread-badge');"
+        "return badge?badge.textContent:null;"
+        "})()"
+    )
+
+
+def nav_badge_state():
+    return [
+        {"evaluate": _badge_text_expression(), "as": "navBadgeText"},
+        {
+            "evaluate": (
+                "(function(){"
+                "var link=document.getElementById('nav-my-projects');"
+                "return link?link.getAttribute('aria-label'):null;"
+                "})()"
+            ),
+            "as": "navBadgeLabel",
+        },
+    ]
+
+
+def _list_fetch(projects):
+    return {"/api/projects/my/list": {"status": 200, "body": projects}}
+
+
+def _nav_list_responses(*totals):
+    return [
+        {"status": 200, "body": [{"id": 1, "unread_count": total}]}
+        for total in totals
+    ]
+
+
+def test_nav_badge_sums_unread_across_projects_and_keeps_card_badges(tmp_path):
+    """The nav badge aggregates every project while card pills stay intact."""
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [{"fn": "loadProjects", "args": []}, *nav_badge_state()],
+        fetch=_list_fetch([
+            {"id": 11, "title": "Alpha", "description": "", "response_count": 4, "unread_count": 2, "image_url": None},
+            {"id": 12, "title": "Beta", "description": "", "response_count": 3, "unread_count": 1, "image_url": None},
+            {"id": 13, "title": "Gamma", "description": "", "response_count": 6, "unread_count": 3, "image_url": None},
+        ]),
+    )
+    values = result["values"]
+
+    assert values["navBadgeText"] == "6"
+    assert values["navBadgeLabel"] == "My Projects, 6 unread responses"
+    assert result["flags"]["nav-unread-badge"]["className"] == "nav-unread-badge"
+
+    html = result["html"]
+    assert html.count('class="unread-pill"') == 3
+    assert 'aria-label="2 unread responses"' in html
+    assert 'aria-label="1 unread response"' in html
+    assert 'aria-label="3 unread responses"' in html
+
+
+def test_nav_badge_caps_visible_digits_but_announces_full_count(tmp_path):
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [{"fn": "loadProjects", "args": []}, *nav_badge_state()],
+        fetch=_list_fetch([
+            {"id": 11, "title": "Alpha", "description": "", "response_count": 60, "unread_count": 60, "image_url": None},
+            {"id": 12, "title": "Beta", "description": "", "response_count": 55, "unread_count": 55, "image_url": None},
+        ]),
+    )
+
+    assert result["values"]["navBadgeText"] == "99+"
+    assert result["values"]["navBadgeLabel"] == "My Projects, 115 unread responses"
+
+
+def test_nav_badge_is_hidden_when_all_projects_are_caught_up(tmp_path):
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [{"fn": "loadProjects", "args": []}, *nav_badge_state()],
+        fetch=_list_fetch([
+            {"id": 11, "title": "Alpha", "description": "", "response_count": 2, "unread_count": 0, "image_url": None},
+            {"id": 12, "title": "Beta", "description": "", "response_count": 0, "unread_count": 0, "image_url": None},
+        ]),
+    )
+
+    assert result["values"]["navBadgeText"] is None
+    assert result["values"]["navBadgeLabel"] is None
+    assert "nav-unread-badge" not in result["flags"]
+
+
+def test_nav_badge_disappears_and_restores_plain_link_when_count_reaches_zero(tmp_path):
+    result = run(
+        tmp_path,
+        "404.html",
+        [
+            {"fn": "CritiqueUI.setNavUnreadCount", "args": [4]},
+            {"evaluate": _badge_text_expression(), "as": "shownText"},
+            {"evaluate": "document.getElementById('nav-my-projects').getAttribute('aria-label')", "as": "shownLabel"},
+            {"fn": "CritiqueUI.setNavUnreadCount", "args": [0]},
+            *nav_badge_state(),
+        ],
+        location="/missing",
+    )
+    assert result["values"]["shownText"] == "4"
+    assert result["values"]["shownLabel"] == "My Projects, 4 unread responses"
+    # No badge node survives and the link has no overriding accessible name.
+    assert result["values"]["navBadgeText"] is None
+    assert result["values"]["navBadgeLabel"] is None
+    assert "nav-unread-badge" not in result["flags"]
+    assert not [
+        item for item in result["createdMeta"]
+        if item.get("id") == "nav-unread-badge"
+    ]
+
+
+def test_logged_out_visitors_never_see_or_request_the_nav_badge(tmp_path):
+    result = run(
+        tmp_path,
+        "404.html",
+        nav_badge_state(),
+        location="/missing",
+    )
+
+    assert result["values"]["navBadgeText"] is None
+    assert result["values"]["navBadgeLabel"] is None
+    assert "nav-unread-badge" not in result["flags"]
+    assert not [
+        r for r in result["initialRequests"] + result["requests"]
+        if "/api/projects/my/list" in r["url"]
+    ]
+
+
+def test_dashboard_hides_nav_badge_when_signed_out(tmp_path):
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [{"fn": "loadProjects", "args": []}, *nav_badge_state()],
+        fetch={"/api/projects/my/list": {"status": 401, "body": {}}},
+    )
+
+    assert result["values"]["navBadgeText"] is None
+    assert result["values"]["navBadgeLabel"] is None
+    assert "nav-unread-badge" not in result["flags"]
+
+
+def test_authenticated_shared_ui_loads_nav_badge_once_on_other_pages(tmp_path):
+    """Server-stamped sessions get the aggregate badge without duplicate calls."""
+    result = run(
+        tmp_path,
+        "404.html",
+        nav_badge_state(),
+        fetch=_list_fetch([
+            {"id": 11, "title": "Alpha", "unread_count": 2},
+            {"id": 12, "title": "Beta", "unread_count": 4},
+            {"id": 13, "title": "Gamma", "unread_count": 0},
+        ]),
+        location="/missing",
+        documentElementAttributes={"data-auth": "in"},
+    )
+
+    assert result["values"]["navBadgeText"] == "6"
+    assert result["values"]["navBadgeLabel"] == "My Projects, 6 unread responses"
+    list_requests = [
+        r for r in result["initialRequests"]
+        if "/api/projects/my/list" in r["url"]
+    ]
+    assert len(list_requests) == 1
+    assert list_requests[0]["credentials"] == "same-origin"
+    assert not [
+        r for r in result["requests"]
+        if "/api/projects/my/list" in r["url"]
+    ]
+
+
+def _results_with_initial_failure(unread_count=2):
+    """Let the page's startup load fail so the scenario controls state."""
+    return {
+        "/api/projects/1/results": [
+            {"status": 500, "body": {"detail": "boom"}},
+            {"status": 200, "body": _owner_results(unread_count)},
+        ],
+    }
+
+
+def test_marking_feedback_read_refreshes_nav_badge_to_post_read_total(tmp_path):
+    result = run(
+        tmp_path,
+        "project_results.html",
+        [
+            {"fn": "loadResults", "args": []},
+            *nav_badge_state(),
+        ],
+        fetch={
+            **_results_with_initial_failure(2),
+            "/api/projects/my/list": _nav_list_responses(5, 3),
+            "/feedback/mark-read": {
+                "status": 200,
+                "body": {"marked_read": 2, "unread_count": 0},
+            },
+        },
+        location="/project/1/results",
+        documentElementAttributes={"data-auth": "in"},
+    )
+
+    assert result["values"]["navBadgeText"] == "3"
+    assert result["values"]["navBadgeLabel"] == "My Projects, 3 unread responses"
+    assert len(_mark_read_posts(result)) == 1
+    # The initial failed page load triggered its own deferred refresh; the
+    # authenticated shared UI did not add a duplicate read alongside it.
+    initial_lists = [
+        r for r in result["initialRequests"]
+        if "/api/projects/my/list" in r["url"]
+    ]
+    assert len(initial_lists) == 1
+    # The scenario's successful load + mark-read caused exactly one list read.
+    scenario_lists = [
+        r for r in result["requests"]
+        if "/api/projects/my/list" in r["url"]
+    ]
+    assert len(scenario_lists) == 1
+    assert scenario_lists[0]["credentials"] == "same-origin"
+
+
+def test_marking_the_last_feedback_read_clears_the_nav_badge(tmp_path):
+    result = run(
+        tmp_path,
+        "project_results.html",
+        [
+            {"fn": "loadResults", "args": []},
+            *nav_badge_state(),
+        ],
+        fetch={
+            **_results_with_initial_failure(2),
+            "/api/projects/my/list": _nav_list_responses(2, 0),
+            "/feedback/mark-read": {
+                "status": 200,
+                "body": {"marked_read": 2, "unread_count": 0},
+            },
+        },
+        location="/project/1/results",
+    )
+
+    assert result["values"]["navBadgeText"] is None
+    assert result["values"]["navBadgeLabel"] is None
+    assert "nav-unread-badge" not in result["flags"]
+
+
+def test_failed_mark_read_keeps_nav_badge_until_retry_succeeds(tmp_path):
+    result = run(
+        tmp_path,
+        "project_results.html",
+        [
+            {"fn": "loadResults", "args": []},
+            {"evaluate": _badge_text_expression(), "as": "afterFailure"},
+            {"clickId": "mark-read-retry"},
+            {"evaluate": _badge_text_expression(), "as": "afterRetry"},
+        ],
+        fetch={
+            **_results_with_initial_failure(2),
+            "/api/projects/my/list": _nav_list_responses(5, 5, 3),
+            "/feedback/mark-read": [
+                {"status": 500, "body": {"detail": "boom"}},
+                {"status": 200, "body": {"marked_read": 2, "unread_count": 0}},
+            ],
+        },
+        location="/project/1/results",
+    )
+
+    assert result["values"]["afterFailure"] == "5"
+    assert result["values"]["afterRetry"] == "3"
+    assert len(_mark_read_posts(result)) == 2
+
+
+def test_non_owner_results_page_still_refreshes_the_nav_badge(tmp_path):
+    fetch = {
+        "/api/projects/1/results": [
+            {"status": 500, "body": {"detail": "boom"}},
+            {
+                "status": 200,
+                "body": {**_owner_results(0), "is_owner": False},
+            },
+        ],
+        "/api/projects/my/list": _nav_list_responses(2, 2),
+    }
+    result = run(
+        tmp_path,
+        "project_results.html",
+        [
+            {"fn": "loadResults", "args": []},
+            *nav_badge_state(),
+        ],
+        fetch=fetch,
+        location="/project/1/results",
+        documentElementAttributes={"data-auth": "in"},
+    )
+
+    assert result["values"]["navBadgeText"] == "2"
+    assert result["values"]["navBadgeLabel"] == "My Projects, 2 unread responses"
+    assert _mark_read_posts(result) == []
+
+
+def test_mobile_navigation_opens_with_nav_badge_present(tmp_path):
+    result = run(
+        tmp_path,
+        "my_projects.html",
+        [
+            {"fn": "loadProjects", "args": []},
+            {"clickId": "navbar-toggle"},
+            *nav_badge_state(),
+        ],
+        fetch=_list_fetch([
+            {"id": 11, "title": "Alpha", "description": "", "response_count": 3, "unread_count": 2, "image_url": None},
+            {"id": 12, "title": "Beta", "description": "", "response_count": 1, "unread_count": 1, "image_url": None},
+        ]),
+    )
+
+    assert result["values"]["navBadgeText"] == "3"
+    assert result["flags"]["navbar-toggle"]["ariaExpanded"] == "true"
+    assert "navbar-nav-open" in (result["flags"]["navbar-nav"]["className"] or "")
+
+
+def test_every_shared_navbar_targets_nav_badge_and_styles_are_compact():
+    for page in (
+        "index.html",
+        "discover.html",
+        "my_projects.html",
+        "project_detail.html",
+        "project_results.html",
+        "email_preferences.html",
+        "404.html",
+    ):
+        source = (FRONTEND_DIR / page).read_text(encoding="utf-8")
+        assert 'href="/my-projects" id="nav-my-projects"' in source, page
+
+    css = (FRONTEND_DIR.parent / "static" / "shared.css").read_text(encoding="utf-8")
+    rule = re.search(r"\.nav-unread-badge\s*\{([^}]*)\}", css)
+    assert rule is not None
+    body = rule.group(1)
+    assert "display: inline-flex" in body
+    assert "background: var(--accent-solid)" in body
+    assert "color: #ffffff" in body
+    assert "flex-shrink: 0" in body
+    assert "font-variant-numeric: tabular-nums" in body
+    # Kept compact inside the stacked mobile menu as well.
+    assert css.count(".nav-unread-badge") >= 2

@@ -307,6 +307,7 @@ function makeElement(tagName, created) {
     removeChild(child) {
       const i = this.children.indexOf(child);
       if (i >= 0) this.children.splice(i, 1);
+      if (child && child.parentNode === this) child.parentNode = null;
       return child;
     },
     handlers: [],
@@ -633,6 +634,17 @@ async function main() {
   };
   documentStub.body = makeElement('body');
   documentStub.documentElement = makeElement('html');
+  if (
+    scenario.documentElementAttributes &&
+    typeof scenario.documentElementAttributes === 'object'
+  ) {
+    Object.keys(scenario.documentElementAttributes).forEach((name) => {
+      documentStub.documentElement.setAttribute(
+        name,
+        String(scenario.documentElementAttributes[name])
+      );
+    });
+  }
 
   // scenario.location may carry a query string ("/project/1?resume=feedback"):
   // pages branch on window.location.search (the auth resume flags), so it has
@@ -972,8 +984,11 @@ async function main() {
   windowStub.CritiqueUI = sandbox.CritiqueUI;
 
   // Let page-initiated async work (loaders, auth checks) settle, then reset the
-  // capture buffers so only the invoked render call is measured.
+  // capture buffers so only the invoked render call is measured. Keep the
+  // page-init requests separately so tests can assert on startup behavior
+  // (for example that a logged-out page never asks for maker data).
   await settle(50);
+  const initialRequests = fetchStub.requests.slice();
   created.length = 0;
   fetchStub.requests.length = 0;
   elements.forEach((el) => {
@@ -1278,6 +1293,7 @@ async function main() {
       createdMeta,
       flags,
       requests: fetchStub.requests,
+      initialRequests,
       downloads,
       objectUrls: await Promise.all(objectUrls.map(async (entry) => ({
         url: entry.url,

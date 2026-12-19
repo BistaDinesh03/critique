@@ -107,8 +107,8 @@ WAIT = {"evaluate": "new Promise(function(r){ setTimeout(r, 0); })", "as": "wait
 def test_project_detail_copy_succeeds_via_clipboard_api(tmp_path):
     result = render_detail(tmp_path, extra_calls=[{"clickId": "owner-copy-link"}, WAIT])
     assert result["clipboard"] == [PROJECT_URL]
-    assert any("Link copied" in t for t in texts(result))
-    assert not any("Could not copy" in t for t in texts(result))
+    assert {"message": "Link copied", "type": "success"} in result["toasts"]
+    assert not any("Could not copy" in (t.get("message") or "") for t in result["toasts"])
     events = analytics_events(result, "share_copy_link")
     assert len(events) == 1
     assert "project_id=42" in events[0]["url"]
@@ -117,8 +117,8 @@ def test_project_detail_copy_succeeds_via_clipboard_api(tmp_path):
 def test_results_copy_succeeds_via_clipboard_api(tmp_path):
     result = render_results_page(tmp_path, extra_calls=[{"clickId": "owner-results-copy-link"}, WAIT])
     assert result["clipboard"] == [PROJECT_URL]
-    assert any("Link copied" in t for t in texts(result))
-    assert not any("Could not copy" in t for t in texts(result))
+    assert {"message": "Link copied", "type": "success"} in result["toasts"]
+    assert not any("Could not copy" in (t.get("message") or "") for t in result["toasts"])
     events = analytics_events(result, "share_copy_link")
     assert len(events) == 1
     assert "project_id=42" in events[0]["url"]
@@ -133,8 +133,8 @@ def test_project_detail_clipboard_unavailable_fallback_succeeds(tmp_path):
     ]
     result = render_detail(tmp_path, extra_calls=actions, extra={"clipboard": False})
     assert result["values"].get("copied") is True
-    assert any("Link copied" in t for t in texts(result))
-    assert not any("Could not copy" in t for t in texts(result))
+    assert {"message": "Link copied", "type": "success"} in result["toasts"]
+    assert not any("Could not copy" in (t.get("message") or "") for t in result["toasts"])
     assert len(analytics_events(result, "share_copy_link")) == 1
 
 
@@ -147,8 +147,8 @@ def test_results_clipboard_unavailable_fallback_succeeds(tmp_path):
     ]
     result = render_results_page(tmp_path, extra_calls=actions, extra={"clipboard": False})
     assert result["values"].get("copied") is True
-    assert any("Link copied" in t for t in texts(result))
-    assert not any("Could not copy" in t for t in texts(result))
+    assert {"message": "Link copied", "type": "success"} in result["toasts"]
+    assert not any("Could not copy" in (t.get("message") or "") for t in result["toasts"])
     assert len(analytics_events(result, "share_copy_link")) == 1
 
 
@@ -159,8 +159,8 @@ def test_project_detail_clipboard_and_fallback_both_fail(tmp_path):
         WAIT,
     ]
     result = render_detail(tmp_path, extra_calls=actions, extra={"clipboard": False})
-    assert not any("Link copied" in t for t in texts(result))
-    assert any("Could not copy" in t for t in texts(result))
+    assert not any("Link copied" in (t.get("message") or "") for t in result["toasts"])
+    assert {"message": "Could not copy. Try again.", "type": "error"} in result["toasts"]
     assert len(analytics_events(result, "share_copy_link")) == 0
 
 
@@ -171,8 +171,8 @@ def test_results_clipboard_and_fallback_both_fail(tmp_path):
         WAIT,
     ]
     result = render_results_page(tmp_path, extra_calls=actions, extra={"clipboard": False})
-    assert not any("Link copied" in t for t in texts(result))
-    assert any("Could not copy" in t for t in texts(result))
+    assert not any("Link copied" in (t.get("message") or "") for t in result["toasts"])
+    assert {"message": "Could not copy. Try again.", "type": "error"} in result["toasts"]
     assert len(analytics_events(result, "share_copy_link")) == 0
 
 
@@ -185,8 +185,8 @@ def test_project_detail_clipboard_rejects_then_fallback_succeeds(tmp_path):
     ]
     result = render_detail(tmp_path, extra_calls=actions, extra={"clipboardReject": True})
     assert result["values"].get("copied") is True
-    assert any("Link copied" in t for t in texts(result))
-    assert not any("Could not copy" in t for t in texts(result))
+    assert {"message": "Link copied", "type": "success"} in result["toasts"]
+    assert not any("Could not copy" in (t.get("message") or "") for t in result["toasts"])
     assert len(analytics_events(result, "share_copy_link")) == 1
 
 
@@ -199,6 +199,6 @@ def test_results_clipboard_rejects_then_fallback_succeeds(tmp_path):
     ]
     result = render_results_page(tmp_path, extra_calls=actions, extra={"clipboardReject": True})
     assert result["values"].get("copied") is True
-    assert any("Link copied" in t for t in texts(result))
-    assert not any("Could not copy" in t for t in texts(result))
+    assert {"message": "Link copied", "type": "success"} in result["toasts"]
+    assert not any("Could not copy" in (t.get("message") or "") for t in result["toasts"])
     assert len(analytics_events(result, "share_copy_link")) == 1
