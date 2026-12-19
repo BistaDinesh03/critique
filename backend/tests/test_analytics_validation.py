@@ -3,6 +3,10 @@ from app.main import app
 from app.database import SessionLocal
 from app.models import AnalyticsEvent, User, Project
 from app.rate_limit import reset_rate_limits
+from app.routes_analytics import (
+    CLIENT_TRACKABLE_EVENTS,
+    SERVER_AUTHORITATIVE_EVENTS,
+)
 
 
 def cleanup_database():
@@ -86,27 +90,37 @@ def test_injection_attempt_rejected():
     cleanup_database()
 
 
-def test_all_valid_events_accepted():
-    """All 6 valid events are accepted."""
+def test_all_client_trackable_events_accepted():
+    """Every client-trackable event is accepted and recorded exactly once."""
     reset_rate_limits()
     cleanup_database()
     client = TestClient(app)
 
-    valid_events = [
-        "page_view",
-        "discover_view",
-        "project_view",
-        "feedback_start",
-        "feedback_submit",
-        "project_submit",
-    ]
-
-    for event in valid_events:
+    for event in sorted(CLIENT_TRACKABLE_EVENTS):
         response = client.post(f"/api/analytics/track?event_name={event}")
         assert response.status_code == 200, f"Event {event} failed"
+        assert response.json()["ok"] is True
 
     db = SessionLocal()
     count = db.query(AnalyticsEvent).count()
     db.close()
-    assert count == 6
+    assert count == len(CLIENT_TRACKABLE_EVENTS)
+    cleanup_database()
+
+
+def test_every_server_authoritative_event_rejected():
+    """Server-confirmed outcomes are not writable through the public endpoint."""
+    reset_rate_limits()
+    cleanup_database()
+    client = TestClient(app)
+
+    for event in sorted(SERVER_AUTHORITATIVE_EVENTS):
+        response = client.post(f"/api/analytics/track?event_name={event}")
+        assert response.status_code == 400, f"Event {event} was accepted"
+        assert response.json()["detail"] == "Invalid event name"
+
+    db = SessionLocal()
+    count = db.query(AnalyticsEvent).count()
+    db.close()
+    assert count == 0
     cleanup_database()

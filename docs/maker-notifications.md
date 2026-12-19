@@ -72,6 +72,14 @@ older links, and links expire after
   call it.
 - `maker_returned_to_feedback` and `maker_feedback_viewed` analytics events
   carry only an anonymous visitor ID and the maker's user/project IDs.
+- Notification and maker lifecycle events (`feedback_notification_queued`,
+  `feedback_notification_sent`, `feedback_notification_failed`,
+  `maker_feedback_viewed`, `maker_returned_to_feedback`) are
+  server-authoritative: trusted code in `backend/app/notifications.py` records
+  them through the internal `track_event()` path, and the public
+  `/api/analytics/track` endpoint rejects those names with `400` and stores
+  nothing. Historical rows lack a provenance marker, are preserved unchanged,
+  and cannot be retroactively verified as server-confirmed.
 
 ## Delivery architecture
 
