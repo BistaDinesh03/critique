@@ -30,6 +30,14 @@ failure and on the sign-in gate, so a retry never starts from an empty form.
 
 ## Analytics event semantics
 
+The public `POST /api/analytics/track` endpoint accepts only client-trackable
+events. The events below are client-observed submission outcomes and remain
+accepted there. Server-confirmed outcomes (`first_feedback_received`,
+`project_published`, authentication outcomes, and notification/maker lifecycle
+events) are server-authoritative: the public endpoint rejects them with `400`
+and stores nothing, while trusted backend emitters record them through the
+internal `track_event()` path.
+
 * `feedback_submit_attempt` — one user-initiated submission. A `403` that is retried once with a fresh CSRF token is still **one** attempt.
 * `feedback_submit` — the server returned `201`.
 * `feedback_already_responded` — the server returned `409`. Completed state, not an error.
@@ -52,7 +60,7 @@ For a period after this change, legacy and reason events describe the same failu
 
 ## Authentication events
 
-Authentication outcomes are recorded server-side so they do not depend on draft-resume flows.
+Authentication outcomes are recorded server-side so they do not depend on draft-resume flows. They are server-authoritative: the public `/api/analytics/track` endpoint rejects these names with `400` and records nothing, while the internal auth helpers write them through `track_event()`.
 
 * `login_succeeded` — authoritative success for every GitHub and email login.
 * `account_created` — new user row created, emitted separately from `login_succeeded`.
@@ -61,7 +69,7 @@ Authentication outcomes are recorded server-side so they do not depend on draft-
 * `email_link_invalid` — token unknown, already used, or malformed.
 * `email_link_failed` — unexpected failure while finishing login.
 
-Legacy client events `login_success` and `email_verification_success` remain for historical continuity and are not authoritative for ordinary sign-ins. Auth events carry only the anonymous visitor cookie and internal user id — never email, token, IP, or other auth material.
+Legacy client events `login_success` and `email_verification_success` remain for historical continuity and are not authoritative for ordinary sign-ins. Auth events carry only the anonymous visitor cookie and internal user id — never email, token, IP, or other auth material. Historical analytics rows were written before this trust boundary existed and have no provenance marker; they are preserved unchanged and cannot be retroactively verified as server-confirmed outcomes.
 
 ## Diagnosing production failures
 

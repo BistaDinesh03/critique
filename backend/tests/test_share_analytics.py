@@ -2,8 +2,9 @@
 
 Phase 7 of the sharing pass. Four events were added -- ``share_ui_shown``,
 ``share_copy_link``, ``share_copy_post``, ``share_option_clicked`` -- and
-the rule for adding them is that both allowlists move together: the array in
-``static/analytics.js`` and the set in ``app/routes_analytics.py`` must be
+the rule for adding them is that both client allowlists move together: the
+generated array in ``static/analytics_events.js`` and the
+``CLIENT_TRACKABLE_EVENTS`` set in ``app/routes_analytics.py`` must be
 identical, or events are silently dropped in production. The dashboard
 reports them as plain action counts; an opened compose window is never a
 completed share, and no event can carry personal content because the
@@ -19,7 +20,7 @@ from app.main import app
 from app.database import SessionLocal
 from app.models import AnalyticsEvent, User, Project
 from app.rate_limit import reset_rate_limits
-from app.routes_analytics import VALID_EVENTS as BACKEND_EVENTS
+from app.routes_analytics import CLIENT_TRACKABLE_EVENTS as BACKEND_EVENTS
 
 STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
 
