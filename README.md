@@ -217,7 +217,8 @@ python -m pytest tests/ -q
 The suite covers API behavior, security rules, privacy, authentication, SEO,
 analytics validation, and frontend rendering through a Node-based harness when
 Node.js is available. Do not trust a hardcoded test count; read pytest’s own
-summary.
+summary. See [docs/test-coverage-map.md](docs/test-coverage-map.md) for a
+surface-by-surface guide to which test files cover each route and page.
 
 ## API
 
