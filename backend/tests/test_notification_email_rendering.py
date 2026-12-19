@@ -248,14 +248,20 @@ def test_new_ui_is_responsive_accessible_and_discloses_notifications():
     for source in (my_projects, preferences, results):
         assert 'name="viewport"' in source
 
-    assert "Change email preferences" in my_projects
-    assert "never include feedback text" in my_projects
+    assert "Manage preferences" in my_projects
+    assert 'href="/email-preferences"' in my_projects
+    assert "Feedback text is never included" in my_projects
+    assert "notification-status" in my_projects
     assert "unread-pill" in my_projects
     assert "You are all caught up" in my_projects
 
     assert "role=\"status\"" in preferences
     assert "role=\"alert\"" in preferences
-    assert "<label for=\"feedback-emails-enabled\">" in preferences
+    assert 'for="feedback-emails-enabled"' in preferences
+    assert 'id="feedback-emails-enabled"' in preferences
+    assert 'for="digest-enabled"' in preferences
+    assert 'id="email-address-section"' in preferences
+    assert "Notification email address" in preferences
     assert "@media (max-width: 520px)" in preferences
     assert "No marketing" in preferences
     assert "Sign in" in preferences

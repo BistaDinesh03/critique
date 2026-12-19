@@ -7,10 +7,9 @@
     <meta name="theme-color" content="#1e293b" media="(prefers-color-scheme: dark)">
     <meta name="color-scheme" content="light dark">
     <title>Email preferences — Critique</title>
-    <meta name="description" content="Choose whether Critique emails you when your projects receive feedback.">
+    <meta name="description" content="Choose which updates you receive from Critique.">
     <meta name="robots" content="noindex, nofollow">
     <meta name="referrer" content="no-referrer">
-    <a href="#main-content" class="skip-link">Skip to main content</a>
     <link rel="alternate" type="application/rss+xml" title="Critique - new projects" href="/feed.xml">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="apple-touch-icon" href="/static/logo.png">
@@ -25,153 +24,471 @@
     </script>
     <link rel="stylesheet" href="/static/shared.css">
     <style>
-        .preferences-wrap {
-            max-width: 680px;
+        .settings-wrap {
+            max-width: 860px;
             margin: 0 auto;
-            padding: var(--space-6) var(--space-4);
+            padding: var(--space-6) var(--space-5) var(--space-8);
         }
+
+        .settings-header {
+            margin-bottom: var(--space-5);
+        }
+
+        .settings-header h1 {
+            margin: 0 0 var(--space-2);
+            font-size: clamp(1.6rem, 2.5vw, var(--text-3xl));
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            line-height: 1.2;
+            color: var(--text-primary);
+        }
+
+        .settings-header p {
+            margin: 0;
+            color: var(--text-secondary);
+            font-size: var(--text-base);
+            line-height: 1.5;
+        }
+
         .preferences-card {
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: var(--radius-lg);
-            padding: var(--space-6);
             box-shadow: var(--shadow-sm);
+            overflow: hidden;
         }
-        .preferences-card h1 {
-            margin: 0 0 var(--space-2);
-            font-size: var(--text-2xl);
-            letter-spacing: -0.01em;
+
+        .settings-section {
+            padding: var(--space-6);
         }
-        .preferences-lead {
-            margin: 0 0 var(--space-5);
-            color: var(--text-secondary);
-            line-height: 1.6;
-        }
-        .preference-row {
-            display: flex;
-            gap: var(--space-3);
-            align-items: flex-start;
-            padding: var(--space-4) 0;
+
+        .settings-section + .settings-section {
             border-top: 1px solid var(--border);
         }
-        .preference-row input {
-            margin-top: 4px;
-            width: 18px;
-            height: 18px;
-            accent-color: var(--accent);
+
+        .section-heading {
+            margin-bottom: var(--space-4);
         }
-        .preference-row label {
-            font-weight: 600;
+
+        .section-heading h2 {
+            margin: 0 0 var(--space-1);
+            font-size: var(--text-lg);
+            font-weight: 700;
+            letter-spacing: -0.01em;
+            line-height: 1.3;
+            color: var(--text-primary);
+        }
+
+        .section-heading p {
+            margin: 0;
+            max-width: 62ch;
+            color: var(--text-secondary);
+            font-size: var(--text-sm);
+            line-height: 1.55;
+        }
+
+        .inline-note {
+            margin: 0 0 var(--space-4);
+            padding: var(--space-3) var(--space-4);
+            border: 1px solid var(--warning-border);
+            border-radius: var(--radius-md);
+            background: var(--warning-bg);
+            color: var(--warning-text);
+            font-size: var(--text-sm);
+            line-height: 1.5;
+        }
+
+        .inline-note[hidden],
+        .preferences-form[hidden],
+        .email-section[hidden],
+        #preferences-error[hidden] {
+            display: none;
+        }
+
+        .setting-row {
+            display: flex;
+            align-items: flex-start;
+            gap: var(--space-3);
+            padding: var(--space-3) var(--space-4);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            background: var(--surface);
             cursor: pointer;
+            transition: background-color var(--transition-fast), border-color var(--transition-fast);
         }
-        .preference-row p {
-            margin: var(--space-1) 0 0;
+
+        .setting-row + .setting-row {
+            margin-top: var(--space-3);
+        }
+
+        .setting-row:hover {
+            background: var(--surface-muted);
+        }
+
+        .setting-row:focus-within {
+            outline: 2px solid var(--focus);
+            outline-offset: 2px;
+        }
+
+        .setting-row input[type="checkbox"] {
+            flex: none;
+            width: 20px;
+            height: 20px;
+            margin: 1px 0 0;
+            padding: 0;
+            accent-color: var(--accent-solid);
+            cursor: inherit;
+        }
+
+        .setting-row input[type="checkbox"]:focus-visible {
+            outline: none;
+        }
+
+        .setting-row.is-disabled {
+            opacity: 0.58;
+            cursor: not-allowed;
+        }
+
+        .setting-row.is-disabled:hover {
+            background: var(--surface);
+        }
+
+        .setting-copy {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+        }
+
+        .setting-title {
+            color: var(--text-primary);
+            font-size: var(--text-sm);
+            font-weight: 600;
+            line-height: 1.4;
+        }
+
+        .setting-desc {
             color: var(--text-secondary);
             font-size: var(--text-sm);
             line-height: 1.5;
         }
-        .preference-actions {
+
+        .preferences-status {
+            min-height: 1.4em;
+            margin: var(--space-3) 0 0;
+            color: var(--text-secondary);
+            font-size: var(--text-sm);
+            line-height: 1.45;
+        }
+
+        .preferences-status:empty {
+            min-height: 0;
+            margin: 0;
+        }
+
+        .preferences-status.is-success,
+        .form-status.is-success {
+            color: var(--success-text);
+        }
+
+        .preferences-status.is-error,
+        .form-status.is-error {
+            color: var(--danger-text);
+        }
+
+        .preferences-card .alert {
+            margin-top: var(--space-4);
+            font-size: var(--text-sm);
+            line-height: 1.5;
+        }
+
+        .preferences-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--space-3);
+            margin-top: var(--space-5);
+        }
+
+        .preferences-actions .btn {
+            min-height: 44px;
+        }
+
+        .preferences-actions .btn-primary {
+            min-width: 176px;
+        }
+
+        .preferences-actions .btn-ghost {
+            padding-left: var(--space-3);
+            padding-right: var(--space-3);
+            color: var(--text-secondary);
+        }
+
+        .preferences-actions .btn-ghost:hover {
+            color: var(--text-primary);
+        }
+
+        .email-status-panel {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--space-2) var(--space-3);
+            padding: var(--space-3) var(--space-4);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            background: var(--surface-muted);
+        }
+
+        .status-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex: none;
+            padding: 3px 10px;
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            background: var(--surface);
+            color: var(--text-secondary);
+            font-size: var(--text-xs);
+            font-weight: 600;
+            line-height: 1.4;
+            white-space: nowrap;
+        }
+
+        .status-badge::before {
+            content: "";
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: currentColor;
+        }
+
+        .status-badge.is-verified {
+            border-color: var(--success-border);
+            background: var(--success-bg);
+            color: var(--success-text);
+        }
+
+        .status-badge.is-pending {
+            border-color: var(--warning-border);
+            background: var(--warning-bg);
+            color: var(--warning-text);
+        }
+
+        .status-badge.is-none {
+            border-color: var(--border);
+            background: var(--surface);
+            color: var(--text-secondary);
+        }
+
+        .email-status-text {
+            flex: 1 1 240px;
+            min-width: 0;
+            margin: 0;
+            overflow-wrap: anywhere;
+            color: var(--text-secondary);
+            font-size: var(--text-sm);
+            line-height: 1.5;
+        }
+
+        .email-form {
+            max-width: 520px;
+            margin-top: var(--space-4);
+        }
+
+        .email-form .form-group {
+            margin-bottom: var(--space-3);
+        }
+
+        .email-form .form-helper {
+            line-height: 1.5;
+        }
+
+        .email-actions {
             display: flex;
             flex-wrap: wrap;
             gap: var(--space-3);
-            margin-top: var(--space-5);
+            margin-top: var(--space-3);
         }
-        .preference-note {
-            margin-top: var(--space-5);
-            padding: var(--space-4);
-            border-radius: var(--radius-md);
-            background: var(--surface-muted);
+
+        .email-actions .btn {
+            min-height: 44px;
+        }
+
+        .form-status {
+            min-height: 1.4em;
+            margin: var(--space-3) 0 0;
+            overflow-wrap: anywhere;
             color: var(--text-secondary);
             font-size: var(--text-sm);
             line-height: 1.5;
         }
-        .preference-status {
-            min-height: 1.5em;
-            margin-top: var(--space-3);
-            color: var(--text-secondary);
+
+        .form-status:empty {
+            min-height: 0;
+            margin: 0;
         }
+
+        .privacy-note {
+            display: flex;
+            align-items: flex-start;
+            gap: var(--space-3);
+            margin-top: var(--space-5);
+            padding: var(--space-4);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            background: var(--surface);
+            color: var(--text-secondary);
+            font-size: var(--text-sm);
+            line-height: 1.55;
+        }
+
+        .privacy-note svg {
+            flex: none;
+            margin-top: 2px;
+            color: var(--text-muted);
+        }
+
+        .privacy-note p {
+            margin: 0;
+        }
+
+        .privacy-note strong {
+            color: var(--text-primary);
+            font-weight: 600;
+        }
+
+        @media (max-width: 600px) {
+            .settings-wrap {
+                padding: var(--space-4) var(--space-3) var(--space-6);
+            }
+
+            .settings-header {
+                margin-bottom: var(--space-4);
+            }
+
+            .settings-section {
+                padding: var(--space-5) var(--space-4);
+            }
+        }
+
         @media (max-width: 520px) {
-            .preferences-card { padding: var(--space-4); }
-            .preference-actions .btn { width: 100%; justify-content: center; }
+            .preferences-actions {
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+            .preferences-actions .btn,
+            .email-actions .btn {
+                width: 100%;
+            }
+
+            .setting-row {
+                padding: var(--space-3);
+            }
+
+            .privacy-note {
+                padding: var(--space-4) var(--space-3);
+            }
         }
     </style>
 </head>
 <body>
     <a href="#main-content" class="skip-link">Skip to main content</a>
     <header class="navbar">
-        <div class="nav-container">
-            <a href="/" class="brand" aria-label="Critique home">
-                <img src="/static/logo.svg" alt="" width="28" height="28">
-                <span>Critique</span>
-            </a>
-            <nav class="nav-links" aria-label="Main navigation">
-                <a href="/discover">Discover</a>
-                <a href="/my-projects">My Projects</a>
-                <button id="login-btn" class="btn btn-ghost" type="button" onclick="location.href='/auth/login?return_to=/email-preferences'">Sign in</button>
-                <button id="logout-btn" class="btn btn-ghost" type="button" style="display:none;">Sign out</button>
-            </nav>
-        </div>
+        <a href="/" class="navbar-brand">
+            <img src="/static/logo.svg" alt="Critique" width="32" height="32">
+            Critique
+        </a>
+        <button type="button" class="navbar-toggle" id="navbar-toggle" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="navbar-nav">
+            <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+        </button>
+        <nav class="navbar-nav" id="navbar-nav" aria-label="Main navigation">
+            <a href="/discover">Discover</a>
+            <a href="/my-projects">My Projects</a>
+            <a href="/#submit" class="btn-nav">Submit a project</a>
+            <a href="/auth/login" class="btn-nav" id="login-btn">Login</a>
+            <a href="/auth/logout" class="btn-nav" id="logout-btn">Logout</a>
+            <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark theme" aria-pressed="false" title="Switch to dark theme"><svg class="theme-icon-moon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="theme-icon-sun" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button>
+        </nav>
     </header>
 
     <main id="main-content">
-        <div class="preferences-wrap">
-            <section class="preferences-card" aria-labelledby="preferences-title">
+        <div class="settings-wrap">
+            <header class="settings-header">
                 <h1 id="preferences-title">Email preferences</h1>
-                <p class="preferences-lead">Critique emails you when a project you submitted receives feedback. These emails never include what people wrote or who wrote it.</p>
+                <p>Choose which updates you receive from Critique.</p>
+            </header>
 
-                <div id="preferences-status" class="preference-status" role="status" aria-live="polite">Loading preferences…</div>
-                <noscript>
-                    <div class="alert alert-warning" role="note">
-                        Critique needs JavaScript to load and save email preferences.
-                        Please enable it and reload.
-                    </div>
-                </noscript>
-                <form id="preferences-form" hidden>
-                    <div class="preference-row">
-                        <input type="checkbox" id="feedback-emails-enabled" name="feedback_emails_enabled">
-                        <div>
-                            <label for="feedback-emails-enabled">Email me when my projects get feedback</label>
-                            <p>One email when the first response arrives.</p>
-                        </div>
-                    </div>
-                    <div class="preference-row">
-                        <input type="checkbox" id="digest-enabled" name="digest_enabled">
-                        <div>
-                            <label for="digest-enabled">Send me feedback digest summaries</label>
-                            <p>Includes later feedback summaries and weekly project digests. Turn this off to receive only the first-response email. Feedback is always available on your results page.</p>
-                        </div>
-                    </div>
-                    <div class="preference-actions">
-                        <button type="submit" class="btn btn-primary">Save preferences</button>
-                        <a href="/my-projects" class="btn btn-secondary">Back to My Projects</a>
-                    </div>
-                </form>
+            <noscript>
+                <div class="alert alert-warning" role="note">
+                    Critique needs JavaScript to load and save email preferences.
+                    Please enable it and reload.
+                </div>
+            </noscript>
 
-                <div id="email-address-section" hidden>
-                    <div class="preference-row">
-                        <div>
-                            <h2 style="margin:0;font-size:var(--text-lg);">Email address for notifications</h2>
-                            <p id="email-address-status" role="status">Checking…</p>
-                        </div>
+            <section class="preferences-card" id="preferences-card" aria-labelledby="preferences-title" aria-busy="true">
+                <div class="settings-section" aria-labelledby="notifications-title">
+                    <div class="section-heading">
+                        <h2 id="notifications-title">Feedback notifications</h2>
+                        <p>Choose when Critique emails you about feedback on your projects.</p>
                     </div>
-                    <form id="email-address-form">
-                        <div class="preference-row">
-                            <div>
-                                <label for="notification-email">Email address</label>
-                                <p>Add an address or verify the one you added before. We email you a confirmation link; feedback emails start only once the address is verified.</p>
-                                <input type="email" id="notification-email" name="email" required autocomplete="email" style="margin-top:var(--space-2);max-width:100%;">
-                            </div>
-                        </div>
-                        <div class="preference-actions">
-                            <button type="submit" class="btn btn-secondary">Send verification link</button>
+
+                    <div id="email-requirement-note" class="inline-note" hidden></div>
+                    <div id="preferences-status" class="preferences-status" role="status" aria-live="polite" aria-atomic="true">Loading preferences…</div>
+
+                    <form id="preferences-form" class="preferences-form" hidden>
+                        <label class="setting-row" id="feedback-row" for="feedback-emails-enabled">
+                            <input type="checkbox" id="feedback-emails-enabled" name="feedback_emails_enabled" aria-describedby="feedback-emails-desc">
+                            <span class="setting-copy">
+                                <span class="setting-title">New feedback notifications</span>
+                                <span class="setting-desc" id="feedback-emails-desc">Get one email when your project receives its first response.</span>
+                            </span>
+                        </label>
+                        <label class="setting-row" id="digest-row" for="digest-enabled">
+                            <input type="checkbox" id="digest-enabled" name="digest_enabled" aria-describedby="digest-desc">
+                            <span class="setting-copy">
+                                <span class="setting-title">Feedback digests</span>
+                                <span class="setting-desc" id="digest-desc">Receive summaries of later feedback and weekly project updates. Turn this off to receive only the first-response email.</span>
+                            </span>
+                        </label>
+                        <div class="preferences-actions">
+                            <button type="submit" class="btn btn-primary" id="save-preferences-btn">Save preferences</button>
+                            <a href="/my-projects" class="btn btn-ghost">Back to My Projects</a>
                         </div>
                     </form>
-                    <p id="email-address-feedback" class="preference-status" role="status" aria-live="polite"></p>
+                    <p id="preferences-error" class="alert alert-error" role="alert" hidden></p>
                 </div>
 
-                <div id="preferences-error" class="preference-note" hidden role="alert"></div>
-                <p class="preference-note">Critique sends product notifications only. No marketing, no feedback text, no reviewer identities. Turning notifications off takes effect immediately for queued emails.</p>
+                <div id="email-address-section" class="settings-section email-section" aria-labelledby="email-address-title" hidden>
+                    <div class="section-heading">
+                        <h2 id="email-address-title">Notification email address</h2>
+                        <p>Use a verified email address to receive your Critique notifications.</p>
+                    </div>
+
+                    <div class="email-status-panel">
+                        <span id="email-address-badge" class="status-badge">Checking…</span>
+                        <p id="email-address-status" class="email-status-text" role="status" aria-live="polite" aria-atomic="true">Checking your email address…</p>
+                    </div>
+
+                    <form id="email-address-form" class="email-form">
+                        <div class="form-group">
+                            <label for="notification-email" class="form-label">Email address</label>
+                            <input type="email" id="notification-email" name="email" class="form-input" required autocomplete="email" inputmode="email" autocapitalize="none" placeholder="you@example.com" aria-describedby="email-address-hint">
+                            <p class="form-helper" id="email-address-hint">We will email you a confirmation link. Feedback emails start only once the address is verified.</p>
+                        </div>
+                        <div class="email-actions">
+                            <button type="submit" class="btn btn-secondary" id="send-verification-btn">Send verification link</button>
+                        </div>
+                        <p id="email-address-feedback" class="form-status" role="status" aria-live="polite" aria-atomic="true"></p>
+                    </form>
+                </div>
             </section>
+
+            <aside class="privacy-note" aria-label="Privacy">
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                <p><strong>Privacy.</strong> Critique sends product notifications only. No marketing, ever. We never include written feedback or reviewer identities in notification emails. You can turn notifications off at any time; it takes effect immediately for queued emails.</p>
+            </aside>
         </div>
     </main>
 
@@ -189,53 +506,183 @@
         }
 
         var token = new URLSearchParams(window.location.search).get('token') || '';
+        var cardEl = document.getElementById('preferences-card');
         var statusEl = document.getElementById('preferences-status');
         var form = document.getElementById('preferences-form');
         var errorEl = document.getElementById('preferences-error');
         var feedbackToggle = document.getElementById('feedback-emails-enabled');
         var digestToggle = document.getElementById('digest-enabled');
+        var requirementNote = document.getElementById('email-requirement-note');
         var emailSection = document.getElementById('email-address-section');
         var emailStatus = document.getElementById('email-address-status');
         var emailForm = document.getElementById('email-address-form');
         var emailInput = document.getElementById('notification-email');
         var emailFeedback = document.getElementById('email-address-feedback');
+        var emailHint = document.getElementById('email-address-hint');
 
-        function showError(message) {
-            statusEl.textContent = '';
-            errorEl.textContent = message;
-            errorEl.hidden = false;
-            form.hidden = true;
-            if (emailSection) emailSection.hidden = true;
+        var savedState = null;
+        var hasUsableEmail = true;
+        var savingPreferences = false;
+        var verificationSending = false;
+        var verificationSent = false;
+
+        function setCardBusy(busy) {
+            if (cardEl) cardEl.setAttribute('aria-busy', busy ? 'true' : 'false');
         }
 
-        function applyPreferences(prefs) {
-            feedbackToggle.checked = !!prefs.feedback_emails_enabled;
-            digestToggle.checked = !!prefs.digest_enabled;
-            digestToggle.disabled = !feedbackToggle.checked;
-            statusEl.textContent = prefs.has_usable_email
-                ? 'Your preferences are up to date.'
-                : 'Your account has no verified email address, so feedback emails are not available. You can still read all feedback on your results page.';
+        function setStatus(message, kind) {
+            if (!statusEl) return;
+            statusEl.textContent = message || '';
+            statusEl.className = 'preferences-status' + (kind ? ' is-' + kind : '');
+        }
+
+        function clearError() {
+            if (!errorEl) return;
+            errorEl.textContent = '';
             errorEl.hidden = true;
-            form.hidden = false;
-            if (emailSection) {
-                if (token) {
-                    emailSection.hidden = true;
-                } else {
-                    emailSection.hidden = false;
-                    emailStatus.textContent = prefs.email_verified
-                        ? 'A verified email address is connected to your account.'
-                        : (prefs.has_email
-                            ? 'An email address is connected but is not verified yet, so feedback emails are paused. Verify an address to turn them on.'
-                            : 'No email address is connected, so feedback emails are unavailable. Add and verify one to turn them on.');
-                }
+        }
+
+        function showSaveError(message) {
+            if (!errorEl) return;
+            errorEl.textContent = message;
+            errorEl.hidden = false;
+        }
+
+        function showError(message) {
+            setStatus('');
+            if (requirementNote) requirementNote.hidden = true;
+            if (errorEl) {
+                errorEl.textContent = message;
+                errorEl.hidden = false;
+            }
+            if (form) form.hidden = true;
+            if (emailSection) emailSection.hidden = true;
+            setCardBusy(false);
+        }
+
+        function updateRequirementNote() {
+            if (!requirementNote) return;
+            var needsVerifiedEmail = !!feedbackToggle.checked && !hasUsableEmail;
+            requirementNote.hidden = !needsVerifiedEmail;
+            if (needsVerifiedEmail) {
+                requirementNote.textContent = token
+                    ? 'Feedback emails are paused until your account has a verified email address.'
+                    : 'Feedback emails are paused until your account has a verified email address. Add or verify one below.';
+            } else {
+                requirementNote.textContent = '';
             }
         }
 
+        function syncDigestAvailability() {
+            var digestDisabled = savingPreferences || !feedbackToggle.checked;
+            digestToggle.disabled = digestDisabled;
+            var digestRow = document.getElementById('digest-row');
+            if (digestRow) digestRow.classList.toggle('is-disabled', digestDisabled);
+            var feedbackRow = document.getElementById('feedback-row');
+            if (feedbackRow) feedbackRow.classList.toggle('is-disabled', savingPreferences);
+            feedbackToggle.disabled = savingPreferences;
+        }
+
+        function setFormSaving(saving) {
+            savingPreferences = saving;
+            syncDigestAvailability();
+            var button = document.getElementById('save-preferences-btn');
+            if (button) button.disabled = saving;
+            if (form) form.setAttribute('aria-busy', saving ? 'true' : 'false');
+        }
+
+        function currentState() {
+            return {
+                feedback_emails_enabled: !!feedbackToggle.checked,
+                digest_enabled: !!(feedbackToggle.checked && digestToggle.checked)
+            };
+        }
+
+        function isDirty() {
+            if (!savedState) return false;
+            var current = currentState();
+            return current.feedback_emails_enabled !== savedState.feedback_emails_enabled
+                || current.digest_enabled !== savedState.digest_enabled;
+        }
+
+        function updateDirtyStatus() {
+            if (!savedState || savingPreferences) return;
+            if (isDirty()) {
+                setStatus('You have unsaved changes.');
+            } else {
+                setStatus('No unsaved changes.');
+            }
+        }
+
+        function setEmailBadge(label, kind) {
+            var badge = document.getElementById('email-address-badge');
+            if (!badge) return;
+            badge.textContent = label;
+            badge.className = 'status-badge' + (kind ? ' ' + kind : '');
+        }
+
+        function renderEmailAddressState(prefs) {
+            if (!emailSection) return;
+            if (token) {
+                emailSection.hidden = true;
+                return;
+            }
+            emailSection.hidden = false;
+            if (prefs.email_verified) {
+                setEmailBadge('Verified', 'is-verified');
+                emailStatus.textContent = 'A verified email address is connected to your account. Feedback notifications are sent there.';
+                if (emailHint) emailHint.textContent = 'Verified. Add a different address to replace it; we will send a new confirmation link.';
+            } else if (prefs.has_email) {
+                setEmailBadge('Not verified', 'is-pending');
+                emailStatus.textContent = 'An email address is connected but not verified yet. Feedback emails are paused until you verify it.';
+                if (emailHint) emailHint.textContent = 'Enter the address again to send a new verification link. It expires in 24 hours.';
+            } else {
+                setEmailBadge('No email connected', 'is-none');
+                emailStatus.textContent = 'No email address is connected. Add and verify one to start receiving feedback notifications.';
+                if (emailHint) emailHint.textContent = 'We will email you a confirmation link. Feedback emails start only once the address is verified.';
+            }
+        }
+
+        function setEmailFeedback(message, kind) {
+            if (!emailFeedback) return;
+            emailFeedback.textContent = message || '';
+            emailFeedback.className = 'form-status' + (kind ? ' is-' + kind : '');
+        }
+
+        function applyPreferences(prefs, options) {
+            prefs = prefs || {};
+            feedbackToggle.checked = !!prefs.feedback_emails_enabled;
+            digestToggle.checked = !!prefs.digest_enabled;
+            hasUsableEmail = !!prefs.has_usable_email;
+            savedState = {
+                feedback_emails_enabled: !!prefs.feedback_emails_enabled,
+                digest_enabled: !!prefs.digest_enabled
+            };
+            setFormSaving(false);
+            clearError();
+            form.hidden = false;
+            updateRequirementNote();
+            renderEmailAddressState(prefs);
+            if (options && options.saved) {
+                setStatus('Preferences saved.', 'success');
+            } else {
+                setStatus('No unsaved changes.');
+            }
+            setCardBusy(false);
+        }
+
         feedbackToggle.addEventListener('change', function () {
-            digestToggle.disabled = !feedbackToggle.checked;
+            syncDigestAvailability();
+            updateRequirementNote();
+            updateDirtyStatus();
+        });
+
+        digestToggle.addEventListener('change', function () {
+            updateDirtyStatus();
         });
 
         async function loadPreferences() {
+            setCardBusy(true);
             try {
                 var url = token
                     ? '/api/notifications/preferences/token?token=' + encodeURIComponent(token)
@@ -262,13 +709,15 @@
 
         form.addEventListener('submit', async function (event) {
             event.preventDefault();
-            var button = form.querySelector('button[type="submit"]');
-            button.disabled = true;
-            statusEl.textContent = 'Saving…';
+            if (savingPreferences) return;
+            var button = document.getElementById('save-preferences-btn');
             var payload = {
-                feedback_emails_enabled: feedbackToggle.checked,
-                digest_enabled: feedbackToggle.checked && digestToggle.checked
+                feedback_emails_enabled: !!feedbackToggle.checked,
+                digest_enabled: !!(feedbackToggle.checked && digestToggle.checked)
             };
+            clearError();
+            setFormSaving(true);
+            setStatus('Saving…');
             try {
                 var response;
                 if (token) {
@@ -291,10 +740,12 @@
                     });
                 }
                 if (response.status === 401) {
+                    setFormSaving(false);
                     showError('Your session expired. Sign in to save your preferences.');
                     return;
                 }
                 if (response.status === 410 || response.status === 404) {
+                    setFormSaving(false);
                     showError('This preference link is no longer valid. Use the link from your most recent feedback email.');
                     return;
                 }
@@ -304,23 +755,44 @@
                     token = saved.token;
                     history.replaceState(null, '', '/email-preferences?token=' + encodeURIComponent(token));
                 }
-                applyPreferences(saved);
-                if (typeof CritiqueUI !== 'undefined' && CritiqueUI.showToast) {
-                    CritiqueUI.showToast('Preferences saved', 'success');
-                }
+                applyPreferences(saved, { saved: true });
             } catch (error) {
-                showError('Could not save your preferences. Please try again.');
-            } finally {
-                button.disabled = false;
+                setFormSaving(false);
+                setStatus('');
+                showSaveError('Could not save your preferences. Check your connection and try again.');
             }
         });
+
+        if (emailInput) {
+            emailInput.addEventListener('input', function () {
+                if (verificationSent) {
+                    verificationSent = false;
+                    setEmailFeedback('', '');
+                }
+                if (!verificationSending) {
+                    var emailButton = document.getElementById('send-verification-btn');
+                    if (emailButton) emailButton.disabled = false;
+                }
+            });
+        }
 
         if (emailForm) {
             emailForm.addEventListener('submit', async function (event) {
                 event.preventDefault();
-                var button = emailForm.querySelector('button[type="submit"]');
+                if (verificationSending) return;
+                var address = emailInput ? emailInput.value.trim() : '';
+                if (!address) {
+                    if (!verificationSent) {
+                        setEmailFeedback('Enter an email address first.', 'error');
+                    }
+                    return;
+                }
+                var button = document.getElementById('send-verification-btn');
+                if (!button) button = emailForm.querySelector('button[type="submit"]');
+                verificationSending = true;
+                verificationSent = false;
                 if (button) button.disabled = true;
-                emailFeedback.textContent = 'Sending…';
+                setEmailFeedback('Sending verification link…', '');
                 try {
                     var response = await fetch('/auth/email/verification/start', {
                         method: 'POST',
@@ -329,24 +801,87 @@
                             'Content-Type': 'application/json',
                             'X-CSRF-Token': getCsrfToken()
                         },
-                        body: JSON.stringify({ email: emailInput.value })
+                        body: JSON.stringify({ email: address })
                     });
                     if (response.status === 401) {
+                        if (button) button.disabled = false;
                         showError('Your session expired. Sign in again to verify an email address.');
                         return;
                     }
+                    if (response.status === 422) {
+                        throw new Error('invalid-email');
+                    }
+                    if (response.status === 429) {
+                        throw new Error('rate-limited');
+                    }
                     if (!response.ok) throw new Error('verification request failed');
-                    emailFeedback.textContent = 'If that address can be used for your account, a verification link is on its way. It expires in 24 hours.';
-                    emailInput.value = '';
+                    verificationSent = true;
+                    if (emailInput) emailInput.value = '';
+                    setEmailFeedback('Check your inbox. If that address can be used for your account, a verification link is on its way. It expires in 24 hours.', 'success');
+                    // Keep the button disabled until a new address is entered, so
+                    // the same request cannot be sent repeatedly by double-clicking.
                 } catch (error) {
-                    emailFeedback.textContent = 'Could not send the verification link. Please try again.';
-                } finally {
                     if (button) button.disabled = false;
+                    if (error && error.message === 'invalid-email') {
+                        setEmailFeedback('Enter a valid email address and try again.', 'error');
+                    } else if (error && error.message === 'rate-limited') {
+                        setEmailFeedback('Too many verification requests. Wait a moment, then try again.', 'error');
+                    } else {
+                        setEmailFeedback('Could not send the verification link. Check your connection and try again.', 'error');
+                    }
+                } finally {
+                    verificationSending = false;
                 }
             });
         }
 
+        async function checkAuth() {
+            var login = document.getElementById('login-btn');
+            var logout = document.getElementById('logout-btn');
+            if (!login || !logout) return;
+            try {
+                var response = await fetch('/auth/check', { credentials: 'same-origin' });
+                if (response.status === 200) {
+                    login.style.display = 'none';
+                    logout.style.display = 'inline';
+                } else {
+                    login.style.display = 'inline';
+                    logout.style.display = 'none';
+                }
+            } catch (e) {
+                login.style.display = 'inline';
+                logout.style.display = 'none';
+            }
+        }
+
+        (function () {
+            var toggle = document.getElementById('navbar-toggle');
+            var nav = document.getElementById('navbar-nav');
+            if (!toggle || !nav) return;
+
+            toggle.addEventListener('click', function () {
+                var isOpen = nav.classList.toggle('navbar-nav-open');
+                toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            });
+
+            nav.addEventListener('click', function (e) {
+                if (e.target.tagName === 'A') {
+                    nav.classList.remove('navbar-nav-open');
+                    toggle.setAttribute('aria-expanded', 'false');
+                }
+            });
+
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape' && nav.classList.contains('navbar-nav-open')) {
+                    nav.classList.remove('navbar-nav-open');
+                    toggle.setAttribute('aria-expanded', 'false');
+                    toggle.focus();
+                }
+            });
+        })();
+
         loadPreferences();
+        checkAuth();
         trackPageView();
     </script>
 </body>
