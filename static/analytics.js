@@ -10,10 +10,12 @@ function trackPageView() {
 
 function trackEvent(eventName, projectId, options) {
     // Strict validation - never send invalid events. The allowlist is
-    // generated from backend/app/routes_analytics.py VALID_EVENTS so the two
-    // sides cannot drift; see static/analytics_events.js.
-    var VALID_EVENTS = window.CRITIQUE_VALID_ANALYTICS_EVENTS || [];
-    if (!eventName || VALID_EVENTS.indexOf(eventName) === -1) {
+    // generated from backend/app/routes_analytics.py CLIENT_TRACKABLE_EVENTS
+    // so the two sides cannot drift; see static/analytics_events.js.
+    // Server-authoritative outcomes are intentionally absent and are recorded
+    // only by trusted backend code.
+    var CLIENT_TRACKABLE_EVENTS = window.CRITIQUE_VALID_ANALYTICS_EVENTS || [];
+    if (!eventName || CLIENT_TRACKABLE_EVENTS.indexOf(eventName) === -1) {
         return; // Silently skip invalid events
     }
     var url = '/api/analytics/track?event_name=' + encodeURIComponent(eventName);

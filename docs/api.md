@@ -12,7 +12,7 @@ by FastAPI from `frontend/`; everything below returns JSON unless noted.
 - **Authentication** is cookie-based: a session cookie is set when you sign
   in. Endpoints marked *Optional* work signed-out with reduced data; endpoints
   marked *Required* return `401` without a session.
-- **CSRF:** state-changing mutation requests (`POST /api/projects/`, `PATCH /api/projects/{id}`, `DELETE /api/projects/{id}`, `POST .../responses`, `POST /auth/email/start`, `POST /auth/email/verification/start`, `PUT /api/notifications/preferences`, `POST /api/projects/{id}/feedback/mark-read`) must include the header `X-CSRF-Token` whose value matches the `critique_csrf` cookie (set with `httponly=False` so JavaScript can read it). Missing or mismatched tokens return `403 {"detail": "Invalid or missing CSRF token"}`. Lightweight analytics telemetry (`POST /api/analytics/track`) is exempt from CSRF tokens to support browser beacons and unauthenticated event tracking; it is guarded by IP rate limiting (`analytics`) and an allowlist of valid event names.
+- **CSRF:** state-changing mutation requests (`POST /api/projects/`, `PATCH /api/projects/{id}`, `DELETE /api/projects/{id}`, `POST .../responses`, `POST /auth/email/start`, `POST /auth/email/verification/start`, `PUT /api/notifications/preferences`, `POST /api/projects/{id}/feedback/mark-read`) must include the header `X-CSRF-Token` whose value matches the `critique_csrf` cookie (set with `httponly=False` so JavaScript can read it). Missing or mismatched tokens return `403 {"detail": "Invalid or missing CSRF token"}`. Lightweight analytics telemetry (`POST /api/analytics/track`) is exempt from CSRF tokens to support browser beacons and unauthenticated event tracking; it is guarded by IP rate limiting (`analytics`) and an allowlist of client-trackable event names. Server-authoritative outcome names are rejected with `400` and are recorded only by trusted server-side code.
 - **Rate limiting** is per client IP and endpoint; exceeding a limit returns
   `429 {"detail": "Too many requests. Please slow down."}`.
 - **Validation errors** return `422` (FastAPI/Pydantic) or `400` with a
@@ -212,10 +212,41 @@ privacy guarantees, configuration, and the GitHub-only-no-email limitation.
 
 | Method | Path | Auth | Rate limit | Notes |
 |---|---|---|---|---|
-| POST | `/api/analytics/track?event_name=...&project_id=...&event_key=...` | Optional | `analytics` | Parameters are passed in the query string (no request body). `event_name` must be on the server-side allowlist or the request is rejected with `400 {"detail": "Invalid event name"}`. Returns `{"ok": bool}` and sets/refreshes the visitor cookie: `200 {"ok": true}` when the event is stored, `200 {"ok": false}` for a `project_id` that doesn't exist, and `503 {"ok": false}` when the write failed, which the client may retry. The optional `event_key` (32 to 36 lowercase hex digits and hyphens, such as a `crypto.randomUUID()`; `400 {"detail": "Invalid event key"}` otherwise) makes retries safe: a second request with a key that is already stored returns `200 {"ok": true}` without adding a row. Only a SHA-256 digest of the key is stored. `static/analytics.js` sends a new key with each event and retries a 503 or an unanswered request at most twice, after 1 s and 4 s. Stores only the
+| POST | `/api/analytics/track?event_name=...&project_id=...&event_key=...` | Optional | `analytics` | Parameters are passed in the query string (no request body). `event_name` must be in the server-side `CLIENT_TRACKABLE_EVENTS` allowlist (`backend/app/routes_analytics.py`, mirrored in `static/analytics_events.js`); unknown names and server-authoritative outcome names are both rejected with `400 {"detail": "Invalid event name"}`. Returns `{"ok": bool}` and sets/refreshes the visitor cookie: `200 {"ok": true}` when the event is stored, `200 {"ok": false}` for a `project_id` that doesn't exist, and `503 {"ok": false}` when the write failed, which the client may retry. The optional `event_key` (32 to 36 lowercase hex digits and hyphens, such as a `crypto.randomUUID()`; `400 {"detail": "Invalid event key"}` otherwise) makes retries safe: a second request with a key that is already stored returns `200 {"ok": true}` without adding a row. Only a SHA-256 digest of the key is stored. `static/analytics.js` sends a new key with each event and retries a 503 or an unanswered request at most twice, after 1 s and 4 s. Stores only the
   event name, an anonymous visitor ID, optional user/project IDs, and a
   timestamp — no IP addresses, free-form text, or third-party scripts. |
 | GET | `/api/analytics/dashboard` | Required (owner allowlist) | — | Aggregated totals for the site owner; `403` for other signed-in users. Supports optional `start` (inclusive) and `end` (exclusive) ISO 8601 UTC query parameters. With neither parameter the response is labeled **All time**, never silently weekly or monthly. `start >= end` or an invalid date returns `400`. Read-only: dashboard requests never create, change, or delete analytics rows. |
+
+### Analytics event trust boundary
+
+The public endpoint accepts only **client-trackable** events: page/UI views and
+client-observed request outcomes such as `page_view`, `feedback_submit*`,
+`project_create*`, `login_prompt_shown`, `login_started`, `login_success`,
+`share_*`, `maker_my_projects_viewed`, and `maker_results_page_viewed`. These
+events describe something the browser itself did or observed and are the only
+names in `CLIENT_TRACKABLE_EVENTS` (mirrored byte-for-byte in
+`static/analytics_events.js`).
+
+**Server-authoritative** outcomes are recorded only by trusted backend code via
+the internal `track_event()` path: `project_published`,
+`first_feedback_received`, `login_succeeded`, `account_created`,
+`email_link_opened`, `email_link_expired`, `email_link_invalid`,
+`email_link_failed`, `feedback_notification_queued`,
+`feedback_notification_sent`, `feedback_notification_failed`,
+`maker_feedback_viewed`, and `maker_returned_to_feedback`. Posting any of these
+names to the public endpoint returns `400 {"detail": "Invalid event name"}` and
+stores nothing; internal emitters in `auth.py`, `analytics.py` (called after
+feedback commits), `routes_projects.py`, and `notifications.py` are unaffected.
+`maker_my_projects_viewed` and `maker_results_page_viewed` remain
+client-trackable because their real emitters are frontend pages, unlike the
+server-recorded `maker_feedback_viewed` / `maker_returned_to_feedback`
+mark-read outcomes.
+
+Existing analytics rows are never deleted or rewritten by this boundary.
+Rows recorded before this distinction existed carry no provenance marker, so
+historical values cannot be retroactively verified or reclassified as
+server-confirmed; preserve them and treat pre-fix counts as unverified
+historical data rather than equivalent to post-fix authoritative outcomes.
 
 ### Dashboard response
 

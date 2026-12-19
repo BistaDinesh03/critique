@@ -22,7 +22,10 @@ _EVENT_KEY_PATTERN = re.compile(r"^[0-9a-f-]{32,36}$")
 # stored, and never treated as an identifier of a person.
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
-VALID_EVENTS = {
+# Public POST /api/analytics/track allowlist. These are events the browser can
+# observe or initiate itself: page views, UI interactions, and client-observed
+# request outcomes.
+CLIENT_TRACKABLE_EVENTS = {
     "page_view",
     "discover_view",
     "project_view",
@@ -47,33 +50,40 @@ VALID_EVENTS = {
     "project_create_forbidden",
     "project_create_server_error",
     "project_create_network_error",
-    "project_published",
-    "first_feedback_received",
     "login_prompt_shown",
     "login_started",
     "login_success",
-    "login_succeeded",
-    "account_created",
     "feedback_resume",
     "auth_method_selected_github",
     "auth_method_selected_email",
     "email_verification_sent",
     "email_verification_success",
-    "email_link_opened",
-    "email_link_expired",
-    "email_link_invalid",
-    "email_link_failed",
     "share_ui_shown",
     "share_copy_link",
     "share_copy_post",
     "share_option_clicked",
+    "maker_my_projects_viewed",
+    "maker_results_page_viewed",
+}
+
+# Outcomes confirmed by trusted server-side code only. They are recorded by
+# direct track_event() calls in auth.py, analytics.py (via routes_responses.py),
+# routes_projects.py, and notifications.py. The public /track endpoint rejects
+# these names with 400 and stores nothing.
+SERVER_AUTHORITATIVE_EVENTS = {
+    "project_published",
+    "first_feedback_received",
+    "login_succeeded",
+    "account_created",
+    "email_link_opened",
+    "email_link_expired",
+    "email_link_invalid",
+    "email_link_failed",
     "feedback_notification_queued",
     "feedback_notification_sent",
     "feedback_notification_failed",
     "maker_feedback_viewed",
     "maker_returned_to_feedback",
-    "maker_my_projects_viewed",
-    "maker_results_page_viewed",
 }
 
 
@@ -88,8 +98,8 @@ def track(
     current_user: User = Depends(get_current_user_optional),
     _: None = Depends(rate_limit("analytics")),
 ):
-    """Track an analytics event with strict validation."""
-    if not event_name or event_name not in VALID_EVENTS:
+    """Track a client-observable analytics event with strict validation."""
+    if not event_name or event_name not in CLIENT_TRACKABLE_EVENTS:
         raise HTTPException(status_code=400, detail="Invalid event name")
     if event_key is not None and not _EVENT_KEY_PATTERN.match(event_key):
         raise HTTPException(status_code=400, detail="Invalid event key")
