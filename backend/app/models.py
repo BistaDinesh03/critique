@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import relationship
 from app.database import Base
 
@@ -40,6 +40,38 @@ class User(Base):
 
     projects = relationship("Project", back_populates="owner", cascade="all, delete-orphan")
     project_views = relationship("ProjectView", back_populates="user", cascade="all, delete-orphan")
+    sessions = relationship(
+        "UserSession",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class UserSession(Base):
+    """Server-side revocable login session.
+
+    Only a SHA-256 digest of the random session id is stored. The signed
+    cookie carries the raw id; IP addresses, user agents, and device
+    fingerprints are never stored. Rows are revoked individually or en masse
+    and cleaned up in bounded batches after they age out.
+    """
+
+    __tablename__ = "user_sessions"
+    __table_args__ = (
+        Index("ix_user_sessions_session_id_hash", "session_id_hash", unique=True),
+        Index("ix_user_sessions_user_id_revoked_at", "user_id", "revoked_at"),
+        Index("ix_user_sessions_expires_at", "expires_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    session_id_hash = Column(String(64), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    user = relationship("User", back_populates="sessions")
 
 
 class DigestDeliveredResponse(Base):

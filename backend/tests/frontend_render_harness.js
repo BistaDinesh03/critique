@@ -434,12 +434,17 @@ function makeFetch(routes) {
   const requests = [];
   const fetchImpl = function fetch(url, options) {
     const target = String(url);
-    requests.push({
+    const request = {
       url: target,
       method: (options && options.method) || 'GET',
       body: options && options.body ? String(options.body) : '',
       credentials: options && options.credentials ? options.credentials : null,
-    });
+    };
+    // Keep the historical request shape for callers that send no headers.
+    if (options && options.headers !== undefined && options.headers !== null) {
+      request.headers = options.headers;
+    }
+    requests.push(request);
     const key = Object.keys(routes).find((k) => target.indexOf(k) !== -1);
     let spec = key ? routes[key] : { status: 404, body: {} };
     // A route can also be a list of responses consumed in order, which models
@@ -655,6 +660,7 @@ async function main() {
   const locationPathname = queryAt === -1 ? rawLocation : rawLocation.slice(0, queryAt);
   const locationSearch = queryAt === -1 ? '' : rawLocation.slice(queryAt);
 
+  const locationAssignments = [];
   const locationStub = {
     pathname: locationPathname,
     search: locationSearch,
@@ -663,6 +669,19 @@ async function main() {
     protocol: 'http:',
     host: 'testserver',
     href: 'http://testserver/',
+    assign(url) {
+      const target = String(url);
+      locationAssignments.push(target);
+      try {
+        this.href = new URL(target, 'http://testserver/').href;
+      } catch (e) {
+        this.href = target;
+      }
+    },
+    replace(url) {
+      this.assign(url);
+    },
+    reload() {},
   };
   const historyStub = {
     replaceState() {},
@@ -759,23 +778,62 @@ async function main() {
     return path;
   };
 
-  const makeEvent = (type, target, path) => ({
-    type,
-    bubbles: type === 'click' || type === 'submit',
-    cancelable: true,
-    defaultPrevented: false,
-    propagationStopped: false,
-    target,
-    preventDefault() {
-      this.defaultPrevented = true;
-    },
-    stopPropagation() {
-      this.propagationStopped = true;
-    },
-    composedPath() {
-      return path;
-    },
-  });
+  const eventOptionsOf = (call) => {
+    const nested = (call && (call.click || call.event || call.eventInit || call.clickOptions)) || {};
+    const pick = (name, fallback) => {
+      if (call && call[name] !== undefined) return call[name];
+      if (nested && nested[name] !== undefined) return nested[name];
+      return fallback;
+    };
+    return {
+      button: Number(pick('button', pick('clickButton', 0))) || 0,
+      ctrlKey: !!pick('ctrlKey', false),
+      metaKey: !!pick('metaKey', false),
+      shiftKey: !!pick('shiftKey', false),
+      altKey: !!pick('altKey', false),
+    };
+  };
+
+  const makeEvent = (type, target, path, options) => {
+    const opts = options || {};
+    return {
+      type,
+      bubbles: type === 'click' || type === 'submit',
+      cancelable: true,
+      defaultPrevented: false,
+      propagationStopped: false,
+      target,
+      button: typeof opts.button === 'number' ? opts.button : 0,
+      ctrlKey: !!opts.ctrlKey,
+      metaKey: !!opts.metaKey,
+      shiftKey: !!opts.shiftKey,
+      altKey: !!opts.altKey,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {
+        this.propagationStopped = true;
+      },
+      composedPath() {
+        return path;
+      },
+    };
+  };
+  const clicks = [];
+  const recordClick = (event, target) => {
+    clicks.push({
+      id: (target && target.id) || null,
+      tag: (target && target.tagName) || null,
+      type: event.type,
+      button: event.button,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+      defaultPrevented: event.defaultPrevented,
+      propagationStopped: event.propagationStopped,
+    });
+  };
 
   const bubbleToDocument = (event, errs) => {
     try {
@@ -1094,7 +1152,7 @@ async function main() {
         errors.push(`${type}: no ${type} handler on ${label}`);
         continue;
       }
-      const event = makeEvent(type, target, path);
+      const event = makeEvent(type, target, path, eventOptionsOf(call));
       try {
         handlers.forEach((h) => h.fn(event));
       } catch (e) {
@@ -1106,6 +1164,7 @@ async function main() {
       if (event.bubbles && !event.propagationStopped) {
         bubbleAlongPath(event, errors);
       }
+      if (type === 'click') recordClick(event, target);
       // Let async handlers (fetch -> re-render) settle before the scenario's
       // next action, the way a person waits for the screen to change.
       await settle(0);
@@ -1130,7 +1189,9 @@ async function main() {
         errors.push(`document click: no element for ${label}`);
         continue;
       }
-      bubbleToDocument(makeEvent('click', target, eventPathOf(target)), errors);
+      const documentClick = makeEvent('click', target, eventPathOf(target), eventOptionsOf(call));
+      bubbleToDocument(documentClick, errors);
+      recordClick(documentClick, target);
       await settle(0);
       continue;
     }
@@ -1294,6 +1355,9 @@ async function main() {
       flags,
       requests: fetchStub.requests,
       initialRequests,
+      clicks,
+      locationAssignments,
+      navigations: locationAssignments,
       downloads,
       objectUrls: await Promise.all(objectUrls.map(async (entry) => ({
         url: entry.url,

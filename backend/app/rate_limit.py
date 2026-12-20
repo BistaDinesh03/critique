@@ -29,6 +29,8 @@ RATE_LIMITS = {
     "feedback_mark_read": {"max_requests": 60, "window": 300},
     "digest_auth": {"max_requests": 30, "window": 300},
     "digest_run": {"max_requests": 5, "window": 3600},
+    "logout": {"max_requests": 10, "window": 60},
+    "logout_all": {"max_requests": 5, "window": 300},
 }
 
 
