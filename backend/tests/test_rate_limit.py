@@ -485,6 +485,8 @@ def test_rate_limit_headers_on_every_rate_limited_endpoint(monkeypatch):
     try:
         requests = {
             "auth": lambda: client.get("/auth/login", follow_redirects=False),
+            "logout": lambda: client.post("/auth/logout", follow_redirects=False),
+            "logout_all": lambda: client.post("/auth/logout-all", follow_redirects=False),
             "email_login_start": lambda: client.post("/auth/email/start", json={"email": "headers@example.com"}),
             "email_login_verify": lambda: client.get("/auth/email/verify?token=x", follow_redirects=False),
             "project_create": lambda: client.post("/api/projects/", json=project_payload("Headers")),

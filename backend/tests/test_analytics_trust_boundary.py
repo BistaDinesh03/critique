@@ -80,7 +80,9 @@ def _make_user(prefix="tb"):
 
 def _auth_client(user_id):
     client = TestClient(app)
-    client.cookies.set("critique_session", create_session_token(user_id))
+    with SessionLocal() as db:
+        token = create_session_token(db, user_id)
+    client.cookies.set("critique_session", token)
     client.cookies.set(CSRF_COOKIE_NAME, "test-csrf")
     client.headers["X-CSRF-Token"] = "test-csrf"
     client.cookies.set(VISITOR_COOKIE_NAME, uuid.uuid4().hex)

@@ -25,14 +25,16 @@ The stamp deliberately skips the database (signature + age only): it is a
 first-paint hint, and the browser's DB-backed /auth/check stays authoritative.
 """
 
+import secrets
 import uuid
 from pathlib import Path
 
 import pytest
+from app import auth as auth_module
 from app.auth import create_session_token, session_cookie_is_valid
 from app.database import SessionLocal
 from app.main import app
-from app.models import Project, User
+from app.models import Project, User, UserSession
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
@@ -43,6 +45,21 @@ LOGIN_RULE = 'html[data-auth="in"] #login-btn{display:none}'
 LOGOUT_RULE = 'html[data-auth="in"] #logout-btn{display:inline-flex}'
 
 SHARED_CSS = Path(__file__).resolve().parent.parent.parent / "static" / "shared.css"
+_CREATED_USER_IDS = []
+
+
+def _new_session_token():
+    """Create a DB-backed session for a fresh user, cleaned up after module."""
+    with SessionLocal() as db:
+        identifier = uuid.uuid4().hex
+        user = User(
+            username=f"early_auth_{identifier}",
+            email=f"early_auth_{identifier}@example.com",
+        )
+        db.add(user)
+        db.commit()
+        _CREATED_USER_IDS.append(user.id)
+        return create_session_token(db, user.id)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -63,11 +80,18 @@ def existing_project_for_page_checks():
             db.add(Project(id=1, title="Synthetic auth page", owner_id=owner.id))
             db.commit()
     yield
-    if created_owner_id is not None:
-        with SessionLocal() as db:
+    with SessionLocal() as db:
+        if created_owner_id is not None:
             db.query(Project).filter(Project.id == 1).delete()
             db.query(User).filter(User.id == created_owner_id).delete()
-            db.commit()
+        if _CREATED_USER_IDS:
+            db.query(UserSession).filter(
+                UserSession.user_id.in_(_CREATED_USER_IDS)
+            ).delete(synchronize_session=False)
+            db.query(User).filter(
+                User.id.in_(_CREATED_USER_IDS)
+            ).delete(synchronize_session=False)
+        db.commit()
 
 
 def get_page(path, token=None):
@@ -106,13 +130,13 @@ def test_tampered_cookie_is_ignored():
 
 
 def test_stamp_never_echoes_the_token():
-    token = create_session_token(1)
+    token = _new_session_token()
     html = get_page("/", token=token)
     assert token not in html, "the session token must not leak into the page"
 
 
 def test_validity_helper_requires_signature_and_freshness():
-    token = create_session_token(1)
+    token = _new_session_token()
     assert session_cookie_is_valid(cookie_request(token)) is True
     assert session_cookie_is_valid(cookie_request()) is False
     assert session_cookie_is_valid(cookie_request("garbage")) is False
@@ -123,7 +147,7 @@ def test_validity_helper_requires_signature_and_freshness():
 
 
 def test_stamp_styles_both_auth_buttons():
-    html = get_page("/", token=create_session_token(1))
+    html = get_page("/", token=_new_session_token())
     assert LOGIN_RULE in html
     assert LOGOUT_RULE in html
     # The shared default that keeps anonymous visitors on the logged-out
@@ -139,45 +163,46 @@ def _stamp_precedes_header(html):
 
 
 def test_valid_session_stamps_every_page_before_its_header():
+    token = _new_session_token()
     for path in PAGES:
-        html = get_page(path, token=create_session_token(1))
+        html = get_page(path, token=token)
         assert STAMP in html, f"authenticated {path} was not stamped"
         assert _stamp_precedes_header(html), f"stamp races the header on {path}"
 
 
-# Signed tokens can name any user id; the test database never contains this
-# one, so it exercises the "valid signature, nonexistent user" split exactly.
-MISSING_USER_ID = 999_999_999
+# A correctly signed token can name a SID with no database row; the test
+# exercises the "valid signature, unknown session" split.
+def _signed_unknown_session_token():
+    return auth_module.serializer.dumps({"sid": secrets.token_urlsafe(32)})
 
 
-def test_signed_token_for_a_missing_user_grants_only_the_presentation_stamp():
+def test_signed_token_for_an_unknown_session_grants_only_the_presentation_stamp():
     """Signature + age may stamp first paint; authorization still says no.
 
-    The stamp is a hint without a payload: the token and the user id never
-    enter the page, /auth/check keeps answering with its existing 401 for a
-    user the database does not have, and a protected endpoint refuses the
-    very same cookie outright.
+    The stamp is a hint without a payload: the token and its SID never enter
+    the page, /auth/check keeps answering with its existing 401 for a session
+    the database does not have, and a protected endpoint refuses the very same
+    cookie outright.
     """
-    token = create_session_token(MISSING_USER_ID)
+    token = _signed_unknown_session_token()
 
     html = get_page("/", token=token)
     assert STAMP in html, "a correctly signed cookie may stamp first paint"
     assert token not in html, "the session token must not leak into the page"
-    assert str(MISSING_USER_ID) not in html, "no user identity enters the page"
 
     client = _client(token)
     check = client.get("/auth/check")
     assert check.status_code == 401
-    assert check.json() == {"detail": "User not found"}
+    assert check.json() == {"detail": "Invalid or expired session"}
 
     protected = client.get("/api/projects/my/list")
     assert protected.status_code == 401
-    assert protected.json() == {"detail": "User not found"}
+    assert protected.json() == {"detail": "Invalid or expired session"}
 
 
 def test_a_token_altered_without_resigning_is_rejected_everywhere():
     """Payload edit and signature edit both fail closed, page included."""
-    token = create_session_token(1)
+    token = _new_session_token()
     payload, signature = token.rsplit(".", 1)
 
     def flip_first_char(segment):
@@ -198,9 +223,10 @@ def test_a_token_altered_without_resigning_is_rejected_everywhere():
 
 def test_pages_opt_out_of_caching_because_their_body_varies_by_cookie():
     """Every stamped-capable page: private, no-store, Vary: Cookie."""
+    token = _new_session_token()
     for path in PAGES:
-        for token in (None, create_session_token(1)):
-            response = _client(token).get(path)
+        for candidate in (None, token):
+            response = _client(candidate).get(path)
             assert response.status_code == 200, path
             assert response.headers["cache-control"] == "private, no-store", path
             assert response.headers["vary"] == "Cookie", path
