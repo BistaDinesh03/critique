@@ -65,7 +65,8 @@ def _make_user(prefix="s2a"):
 
 def _auth_client(user_id):
     c = TestClient(app)
-    token = create_session_token(user_id)
+    with SessionLocal() as db:
+        token = create_session_token(db, user_id)
     c.cookies.set("critique_session", token)
     c.cookies.set(CSRF_COOKIE_NAME, "test-csrf")
     c.headers["X-CSRF-Token"] = "test-csrf"

@@ -9,15 +9,16 @@ client = TestClient(app, follow_redirects=False)
 
 
 def test_logout_redirects_to_home_and_deletes_auth_cookies():
-    response = client.get(
+    response = client.post(
         "/auth/logout",
+        headers={"X-CSRF-Token": "existing-csrf"},
         cookies={
             "critique_session": "existing-session",
             "critique_csrf": "existing-csrf",
         },
     )
 
-    assert response.status_code == 307
+    assert response.status_code == 303
     assert response.headers["location"] == "/"
 
     set_cookie_headers = response.headers.get_list("set-cookie")
@@ -32,14 +33,45 @@ def test_logout_redirects_to_home_and_deletes_auth_cookies():
 
 
 def test_logout_works_without_an_active_session():
-    response = client.get("/auth/logout")
+    response = client.post(
+        "/auth/logout",
+        headers={"X-CSRF-Token": "existing-csrf"},
+        cookies={"critique_csrf": "existing-csrf"},
+    )
 
-    assert response.status_code == 307
+    assert response.status_code == 303
     assert response.headers["location"] == "/"
 
     set_cookie_headers = response.headers.get_list("set-cookie")
     assert any("critique_session=" in cookie for cookie in set_cookie_headers)
     assert any("critique_csrf=" in cookie for cookie in set_cookie_headers)
+
+
+def test_get_logout_is_not_a_state_changing_route():
+    response = client.get(
+        "/auth/logout",
+        cookies={
+            "critique_session": "existing-session",
+            "critique_csrf": "existing-csrf",
+        },
+    )
+
+    assert response.status_code == 405
+    assert "set-cookie" not in response.headers
+
+
+def test_post_logout_requires_csrf_and_keeps_cookies_on_failure():
+    response = client.post(
+        "/auth/logout",
+        cookies={
+            "critique_session": "existing-session",
+            "critique_csrf": "existing-csrf",
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Invalid or missing CSRF token"}
+    assert "set-cookie" not in response.headers
 
 
 def test_csrf_token_returns_existing_cookie_value():

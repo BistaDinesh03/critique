@@ -13,7 +13,7 @@ from app.auth import (
 from app.config import settings
 from app.database import SessionLocal
 from app.main import app
-from app.models import User
+from app.models import User, UserSession
 
 
 @pytest.fixture
@@ -28,8 +28,15 @@ def signed_session(monkeypatch):
         )
         db.add(user)
         db.commit()
-        token = create_session_token(user.id)
-    return token, clock
+        token = create_session_token(db, user.id)
+        user_id = user.id
+    yield token, clock
+    with SessionLocal() as db:
+        db.query(UserSession).filter(UserSession.user_id == user_id).delete(
+            synchronize_session=False
+        )
+        db.query(User).filter(User.id == user_id).delete(synchronize_session=False)
+        db.commit()
 
 
 @pytest.mark.parametrize("lifetime", [60, 86400 * 7, 86400 * 14])

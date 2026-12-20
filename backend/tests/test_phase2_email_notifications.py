@@ -638,7 +638,8 @@ def test_unverified_email_cannot_enable_delivery(world, monkeypatch):
     assert db.query(MakerFeedbackEvent).filter(MakerFeedbackEvent.owner_id == owner_id).count() == 1
 
     client = TestClient(app, follow_redirects=False)
-    client.cookies.set("critique_session", create_session_token(owner_id))
+    with SessionLocal() as db:
+        client.cookies.set("critique_session", create_session_token(db, owner_id))
     prefs = client.get("/api/notifications/preferences")
     assert prefs.status_code == 200
     body = prefs.json()

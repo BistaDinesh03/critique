@@ -1,12 +1,15 @@
 import httpx
+import logging
+import re
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
-from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+from itsdangerous import URLSafeTimedSerializer, BadData, BadSignature, SignatureExpired
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.config import settings
 from app.database import get_db
-from app.models import User
+from app.models import User, UserSession
 from app.analytics import get_or_create_visitor_id, set_visitor_cookie, track_event
 from app.csrf import CSRF_COOKIE_NAME, generate_csrf_token, set_csrf_cookie, require_csrf
 from app.rate_limit import rate_limit
@@ -139,50 +142,195 @@ def _clear_email_cooldown(normalized_email: str) -> None:
     _EMAIL_COOLDOWN.pop(normalized_email, None)
 
 
-serializer = URLSafeTimedSerializer(settings.SECRET_KEY, salt="session")
+serializer = URLSafeTimedSerializer(settings.SECRET_KEY, salt="session_v2")
 
 SESSION_COOKIE_NAME = "critique_session"
+SESSION_ID_BYTES = 32
+SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
+SESSION_RETENTION = timedelta(days=7)
+SESSION_CLEANUP_BATCH_SIZE = 500
 
 
-def create_session_token(user_id: int) -> str:
-    """Create a signed session token for a user."""
-    return serializer.dumps({"user_id": user_id})
+def _as_utc(value: datetime) -> datetime:
+    """Normalize a database or caller timestamp to timezone-aware UTC."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _hash_session_id(sid: str) -> str:
+    return hashlib.sha256(sid.encode("utf-8")).hexdigest()
+
+
+def _is_valid_session_id(sid) -> bool:
+    return isinstance(sid, str) and SESSION_ID_PATTERN.fullmatch(sid) is not None
+
+
+def cleanup_stale_sessions(
+    db: Session,
+    *,
+    now: Optional[datetime] = None,
+    retention: timedelta = SESSION_RETENTION,
+    limit: int = SESSION_CLEANUP_BATCH_SIZE,
+) -> int:
+    """Delete one bounded batch of old revoked/expired session rows.
+
+    Rows are retained for ``retention`` after they expire or are revoked so
+    operational history stays available briefly. Active unexpired rows are
+    never selected. The caller supplies the database session; the delete is
+    committed as its own transaction and rolled back and re-raised on error.
+    The batch is always capped at ``SESSION_CLEANUP_BATCH_SIZE`` (500).
+    """
+    current = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    cutoff = current - retention
+    try:
+        bounded = max(1, min(int(limit), SESSION_CLEANUP_BATCH_SIZE))
+    except (TypeError, ValueError):
+        bounded = SESSION_CLEANUP_BATCH_SIZE
+    try:
+        stale_ids = [
+            row_id
+            for (row_id,) in db.query(UserSession.id)
+            .filter(
+                or_(
+                    and_(
+                        UserSession.revoked_at.is_(None),
+                        UserSession.expires_at <= cutoff,
+                    ),
+                    and_(
+                        UserSession.revoked_at.is_not(None),
+                        UserSession.revoked_at <= cutoff,
+                    ),
+                )
+            )
+            .order_by(UserSession.id)
+            .limit(bounded)
+            .all()
+        ]
+        deleted = 0
+        if stale_ids:
+            deleted = db.query(UserSession).filter(
+                UserSession.id.in_(stale_ids)
+            ).delete(synchronize_session=False)
+        db.commit()
+        return int(deleted or 0)
+    except Exception:
+        db.rollback()
+        raise
+
+
+def create_session_token(
+    db: Session,
+    user_id: int,
+    *,
+    now: Optional[datetime] = None,
+) -> str:
+    """Create and commit a server-side session, then return its signed cookie.
+
+    The raw random SID is returned only inside the signed token; only its
+    SHA-256 digest is stored. The commit happens before this returns, so callers
+    can never issue a cookie for an uncommitted or failed session row. Stale
+    session cleanup runs best-effort afterwards and cannot affect sign-in.
+    """
+    sid = secrets.token_urlsafe(SESSION_ID_BYTES)
+    created_at = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    expires_at = created_at + timedelta(seconds=settings.SESSION_COOKIE_MAX_AGE)
+    row = UserSession(
+        user_id=user_id,
+        session_id_hash=_hash_session_id(sid),
+        created_at=created_at,
+        expires_at=expires_at,
+        revoked_at=None,
+    )
+    try:
+        db.add(row)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    try:
+        cleanup_stale_sessions(db, now=created_at)
+    except Exception:
+        logging.getLogger(__name__).warning("Stale session cleanup failed")
+
+    return serializer.dumps({"sid": sid})
+
+
+def _set_session_cookies(response: Response, session_token: str, csrf_token: str) -> None:
+    response.set_cookie(
+        SESSION_COOKIE_NAME,
+        session_token,
+        httponly=True,
+        max_age=settings.SESSION_COOKIE_MAX_AGE,
+        samesite="lax",
+        secure=settings.SESSION_COOKIE_SECURE,
+    )
+    set_csrf_cookie(response, csrf_token)
+
+
+def _clear_session_cookies(response: Response) -> None:
+    response.delete_cookie(SESSION_COOKIE_NAME)
+    response.delete_cookie(CSRF_COOKIE_NAME)
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
-    """Dependency that returns the currently authenticated user."""
+    """Return the authenticated user, or raise 401 for any invalid session."""
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
     try:
         data = serializer.loads(token, max_age=settings.SESSION_COOKIE_MAX_AGE)
-        user_id = data.get("user_id")
-    except (BadSignature, SignatureExpired):
+    except (BadData, ValueError, TypeError):
         raise HTTPException(status_code=401, detail="Invalid or expired session")
 
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="User not found")
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    sid = data.get("sid")
+    if not _is_valid_session_id(sid):
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
 
+    row = (
+        db.query(User, UserSession)
+        .join(UserSession, UserSession.user_id == User.id)
+        .filter(
+            UserSession.session_id_hash == _hash_session_id(sid),
+            UserSession.revoked_at.is_(None),
+        )
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    user, user_session = row
+    expires_at = user_session.expires_at
+    if expires_at is None or _as_utc(expires_at) <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
     return user
 
 
 def get_current_user_optional(request: Request, db: Session = Depends(get_db)):
-    """Dependency that returns the current user if authenticated, else None."""
+    """Dependency that returns the current user if authenticated, else None.
+
+    Only an authentication failure resolves to None; database failures and
+    other server errors are not swallowed.
+    """
     try:
         return get_current_user(request, db)
-    except HTTPException:
-        return None
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            return None
+        raise
 
 
 def session_cookie_is_valid(request: Request, max_age: Optional[int] = None) -> bool:
-    """Cheap session probe for stamping early auth state into served pages.
+    """Cheap early-paint session probe; never use it for authorization.
 
-    Verifies the cookie's signature and age only -- no database lookup -- so
-    page responses stay fast. It is a hint for the first paint: the browser
-    still runs /auth/check (DB-backed) and adopts whatever it answers.
-    The configured session lifetime is used unless an explicit max_age is given.
+    Verifies the cookie's signature and age only -- no database lookup. A
+    revoked, expired, or unknown server-side session can therefore receive the
+    cosmetic first-paint header stamp until the authoritative DB-backed
+    /auth/check settles the header state. The configured session lifetime is
+    used unless an explicit max_age is given.
     """
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
@@ -192,7 +340,7 @@ def session_cookie_is_valid(request: Request, max_age: Optional[int] = None) -> 
     try:
         serializer.loads(token, max_age=max_age)
         return True
-    except (BadSignature, SignatureExpired):
+    except (BadData, ValueError, TypeError):
         return False
 
 
@@ -577,7 +725,20 @@ async def github_callback(
     # another account (see _apply_github_verified_email).
     _apply_github_verified_email(db, user, verified_github_email)
 
-    session_token = create_session_token(user.id)
+    try:
+        session_token = create_session_token(db, user.id)
+    except Exception:
+        db.rollback()
+        logging.getLogger(__name__).warning(
+            "Could not create server-side session during GitHub sign-in"
+        )
+        failure = JSONResponse(
+            status_code=500, content={"detail": "Internal server error"}
+        )
+        failure.delete_cookie(RETURN_TO_COOKIE_NAME)
+        _set_pending_states_cookie(failure, remaining)
+        return failure
+
     csrf_token = generate_csrf_token()
     user_id = user.id
 
@@ -595,15 +756,7 @@ async def github_callback(
         redirect_target = return_to
 
     response = RedirectResponse(redirect_target)
-    response.set_cookie(
-        SESSION_COOKIE_NAME,
-        session_token,
-        httponly=True,
-        max_age=settings.SESSION_COOKIE_MAX_AGE,
-        samesite="lax",
-        secure=settings.SESSION_COOKIE_SECURE,
-    )
-    set_csrf_cookie(response, csrf_token)
+    _set_session_cookies(response, session_token, csrf_token)
     set_visitor_cookie(response, visitor_id)
     # Clear the return_to cookie
     response.delete_cookie(RETURN_TO_COOKIE_NAME)
@@ -612,12 +765,118 @@ async def github_callback(
     return response
 
 
-@router.get("/logout")
-def logout():
-    """Clear the session and log out."""
-    response = RedirectResponse("/")
-    response.delete_cookie(SESSION_COOKIE_NAME)
-    response.delete_cookie("critique_csrf")
+@router.get("/logout-confirm")
+def logout_confirm_page():
+    """Safe JavaScript-required explanation for non-JS logout navigation.
+
+    GET never changes state. The visible Logout anchors point here so a click
+    without JavaScript cannot look like a successful logout; with JavaScript,
+    shared UI intercepts ordinary left clicks and sends the CSRF-protected
+    POST to /auth/logout instead.
+    """
+    body = (
+        "<!DOCTYPE html>\n"
+        '<html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        "<title>Log out of Critique</title>"
+        "<style>"
+        "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;"
+        "margin:0;background:#f6f6f3;color:#16181a;display:flex;min-height:100vh;"
+        "align-items:center;justify-content:center;padding:24px;box-sizing:border-box}"
+        "main{background:#fff;border:1px solid #ecece8;border-radius:12px;max-width:440px;"
+        "width:100%;padding:32px;box-sizing:border-box}"
+        "h1{font-size:24px;margin:0 0 12px}"
+        "p{color:#555;line-height:1.6;margin:0 0 20px}"
+        "a{color:#2563eb;font-weight:600}"
+        "</style></head><body><main>"
+        "<h1>JavaScript is required to log out</h1>"
+        "<p>For your security, logging out needs the Logout button and JavaScript. "
+        "No session was changed by opening this page.</p>"
+        '<p><a href="/">Return to Critique</a></p>'
+        "</main></body></html>"
+    )
+    return HTMLResponse(
+        body,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+@router.post("/logout")
+def logout(
+    request: Request,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_csrf),
+    __: None = Depends(rate_limit("logout")),
+):
+    """Revoke the matching server-side session after CSRF validation.
+
+    The signed cookie is verified without its normal lifetime so an expired
+    cookie can still revoke an existing row. Missing, malformed, legacy, or
+    unknown cookies are idempotent success. Query or commit failures return
+    503 and leave both auth cookies untouched.
+    """
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if token:
+        sid = None
+        try:
+            data = serializer.loads(token)
+            if isinstance(data, dict):
+                sid = data.get("sid")
+        except (BadData, ValueError, TypeError):
+            sid = None
+        if _is_valid_session_id(sid):
+            try:
+                row = (
+                    db.query(UserSession)
+                    .filter(
+                        UserSession.session_id_hash == _hash_session_id(sid),
+                        UserSession.revoked_at.is_(None),
+                    )
+                    .first()
+                )
+                if row is not None:
+                    row.revoked_at = datetime.now(timezone.utc)
+                db.commit()
+            except Exception:
+                db.rollback()
+                logging.getLogger(__name__).warning(
+                    "Logout session revocation failed"
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail="Unable to log out. Please try again.",
+                )
+
+    response = RedirectResponse("/", status_code=303)
+    _clear_session_cookies(response)
+    return response
+
+
+@router.post("/logout-all")
+def logout_all(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    _: None = Depends(require_csrf),
+    __: None = Depends(rate_limit("logout_all")),
+):
+    """Revoke every active session belonging to the authenticated user."""
+    try:
+        now = datetime.now(timezone.utc)
+        db.query(UserSession).filter(
+            UserSession.user_id == user.id,
+            UserSession.revoked_at.is_(None),
+        ).update({UserSession.revoked_at: now}, synchronize_session=False)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logging.getLogger(__name__).warning("Logout-all revocation failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to log out. Please try again.",
+        )
+
+    response = RedirectResponse("/", status_code=303)
+    _clear_session_cookies(response)
     return response
 
 
@@ -967,11 +1226,9 @@ async def email_verify(
         if user.email_verified_at is None:
             user.email_verified_at = now
 
-        session_token = create_session_token(user.id)
+        session_token = create_session_token(db, user.id)
         csrf_token = generate_csrf_token()
         user_id = user.id
-
-        db.commit()
     except Exception:
         db.rollback()
         _track_auth_event(db, "email_link_failed", visitor_id)
@@ -985,15 +1242,7 @@ async def email_verify(
     _track_auth_event(db, "login_succeeded", visitor_id, user_id)
 
     response = RedirectResponse(redirect_target)
-    response.set_cookie(
-        SESSION_COOKIE_NAME,
-        session_token,
-        httponly=True,
-        max_age=settings.SESSION_COOKIE_MAX_AGE,
-        samesite="lax",
-        secure=settings.SESSION_COOKIE_SECURE,
-    )
-    set_csrf_cookie(response, csrf_token)
+    _set_session_cookies(response, session_token, csrf_token)
     set_visitor_cookie(response, visitor_id)
     return response
 

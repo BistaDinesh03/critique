@@ -27,7 +27,9 @@ def test_settings_never_uses_an_empty_secret_key():
 
 def test_empty_key_forged_session_token_is_rejected():
     """A token signed with the empty-key serializer must not verify."""
-    forged = URLSafeTimedSerializer("", salt="session").dumps({"user_id": 1})
+    forged = URLSafeTimedSerializer("", salt="session_v2").dumps(
+        {"sid": "a" * 43}
+    )
     try:
         auth_module.serializer.loads(forged, max_age=settings.SESSION_COOKIE_MAX_AGE)
     except Exception:
