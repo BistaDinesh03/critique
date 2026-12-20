@@ -108,9 +108,9 @@ def test_discover_toggle_updates_fetch_url_syncs_url_and_resets_page(tmp_path):
     assert values["pageAfterDisable"] == 1
     assert values["checkedAfterDisable"] is False
 
-    assert "/api/projects/?page=1&page_size=9&hide_answered=true" in req_urls
-    assert "/api/projects/?page=2&page_size=9&hide_answered=true" in req_urls
-    assert "/api/projects/?page=1&page_size=9" in req_urls
+    assert "/api/projects/?page=1&page_size=9&hide_answered=true&track_impression=true" in req_urls
+    assert "/api/projects/?page=2&page_size=9&hide_answered=true&track_impression=true" in req_urls
+    assert "/api/projects/?page=1&page_size=9&track_impression=true" in req_urls
 
     assert values["pushedUrls"][0] == "/discover?hide_answered=1"
     assert "hide_answered=1" in values["pushedUrls"][1]
@@ -154,8 +154,8 @@ def test_discover_filtered_empty_state_and_turn_off_action(tmp_path):
 
     assert values["checkedAfter"] is False
     req_urls = [r["url"] for r in result["requests"]]
-    assert "/api/projects/?page=1&page_size=9&hide_answered=true" in req_urls
-    assert "/api/projects/?page=1&page_size=9" in req_urls
+    assert "/api/projects/?page=1&page_size=9&hide_answered=true&track_impression=true" in req_urls
+    assert "/api/projects/?page=1&page_size=9&track_impression=true" in req_urls
     assert "Restored Project" in values["restoredHtml"] or any(
         "Restored Project" in html for html in result["created"]
     )

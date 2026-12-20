@@ -183,8 +183,8 @@ def test_discover_out_of_range_page_shows_recovery_and_returns_to_page_1(tmp_pat
     assert values["pushedUrls"] == ["/discover"]
     assert values["paginationAfter"] == "flex"
     req_urls = [r["url"] for r in result["requests"]]
-    assert "/api/projects/?page=99&page_size=9" in req_urls
-    assert "/api/projects/?page=1&page_size=9" in req_urls
+    assert "/api/projects/?page=99&page_size=9&track_impression=true" in req_urls
+    assert "/api/projects/?page=1&page_size=9&track_impression=true" in req_urls
     assert any("First Page Project" in html for html in result["created"])
 
 
