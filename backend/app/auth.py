@@ -14,6 +14,7 @@ from app.analytics import get_or_create_visitor_id, set_visitor_cookie, track_ev
 from app.csrf import CSRF_COOKIE_NAME, generate_csrf_token, set_csrf_cookie, require_csrf
 from app.rate_limit import rate_limit
 from app.ip_hash import hash_ip as _shared_hash_ip
+from app.client_ip import get_client_ip
 import hashlib
 import hmac
 import html
@@ -930,10 +931,8 @@ def _hash_ip(ip: str) -> str:
 
 
 def _client_ip_for_hash(request: Request) -> str:
-    cf = request.headers.get("cf-connecting-ip")
-    if cf:
-        return cf
-    return request.client.host if request.client else "unknown"
+    """Return the client IP to hash for requester audit fields."""
+    return get_client_ip(request)
 
 
 class EmailStartRequest(BaseModel):

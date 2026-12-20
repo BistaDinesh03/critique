@@ -12,6 +12,7 @@ from app.analytics import record_first_feedback_event
 from app.auth import get_current_user_optional
 from app.csrf import require_csrf
 from app.rate_limit import rate_limit
+from app.client_ip import get_client_ip
 from app.ip_hash import hash_ip as _hash_ip
 from app.notifications import schedule_feedback_notification
 
@@ -72,7 +73,7 @@ def create_response(
     if not question:
         raise HTTPException(status_code=404, detail="No active question for this project")
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     ip_hash = hash_ip(client_ip)
 
     # Duplicate check: authenticated users can only respond once per question.
