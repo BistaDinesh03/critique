@@ -11,12 +11,14 @@ What must hold for every anonymous page load:
 
 * one SELECT for the whole page: no ``count(*)`` pagination query and no
   per-project query;
-* impressions for the projects actually shown are still recorded, in a single
-  statement rather than one round trip per row;
+* impressions for the projects actually shown are recorded only when the
+  caller explicitly opts in (Discover), in a single statement rather than one
+  round trip per row;
 * the response contract the frontend depends on is unchanged.
 """
 
 import uuid
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -30,6 +32,7 @@ from app.auth import get_current_user
 client = TestClient(app)
 
 LIST_URL = "/api/projects/?page=1&page_size=6"
+TRACK_URL = LIST_URL + "&track_impression=true"
 
 
 @pytest.fixture
@@ -114,6 +117,28 @@ def impression_writes(statements):
     ]
 
 
+def mutating_statements(statements):
+    return [
+        s
+        for s in statements
+        if s["sql"].upper().startswith(("INSERT", "UPDATE", "DELETE"))
+    ]
+
+
+def impressions_for(project_ids):
+    session = SessionLocal()
+    try:
+        return {
+            project_id: session.query(Project)
+            .filter(Project.id == project_id)
+            .first()
+            .discover_impressions
+            for project_id in project_ids
+        }
+    finally:
+        session.close()
+
+
 def _question_id_distinct_from(db, project_id):
     """Next Question id, skipping a collision with ``project_id``.
 
@@ -156,7 +181,7 @@ def test_impressions_are_recorded_in_a_single_statement(sql, seed_projects):
     project_ids = seed_projects(6)
     sql.clear()
 
-    response = client.get("/api/projects/?page=1&page_size=50")
+    response = client.get("/api/projects/?page=1&page_size=50&track_impression=true")
     assert response.status_code == 200
     shown = [item["id"] for item in response.json()["items"]]
     assert set(project_ids) <= set(shown), "seeded projects must be listed"
@@ -172,41 +197,169 @@ def test_impressions_are_recorded_in_a_single_statement(sql, seed_projects):
 def test_impressions_still_count_every_shown_project(seed_projects):
     """The optimisation must not lose the metric it was meant to preserve."""
     project_ids = seed_projects(3)
+    tracked_url = "/api/projects/?page=1&page_size=50&track_impression=true"
 
-    def impressions():
-        session = SessionLocal()
-        try:
-            return {
-                project_id: session.query(Project)
-                .filter(Project.id == project_id)
-                .first()
-                .discover_impressions
-                for project_id in project_ids
-            }
-        finally:
-            session.close()
+    before = impressions_for(project_ids)
 
-    before = impressions()
-
-    first = client.get("/api/projects/?page=1&page_size=50").json()
+    first = client.get(tracked_url).json()
     shown = [item["id"] for item in first["items"]]
     assert shown, "project list must not be empty"
     assert set(project_ids) <= set(shown), "seeded projects must be listed"
 
-    after_first = impressions()
+    after_first = impressions_for(project_ids)
     for project_id in project_ids:
         if project_id in shown:
             assert after_first[project_id] == (before[project_id] or 0) + 1, (
                 f"impression not counted for {project_id}"
             )
 
-    client.get("/api/projects/?page=1&page_size=50")
-    after_second = impressions()
+    client.get(tracked_url)
+    after_second = impressions_for(project_ids)
     for project_id in project_ids:
         if project_id in shown:
             assert after_second[project_id] == (before[project_id] or 0) + 2, (
                 f"second impression lost for {project_id}"
             )
+
+
+def test_plain_project_list_performs_no_database_writes(sql, seed_projects):
+    """An ordinary read with correct counts must not open a write transaction.
+
+    The homepage preview and the project-detail recommendation link call this
+    same URL; only Discover opts in to impression tracking.
+    """
+    seed_projects(3)
+    sql.clear()
+
+    response = client.get(LIST_URL)
+
+    assert response.status_code == 200
+    assert mutating_statements(sql) == [], (
+        f"plain GET wrote to the database: {mutating_statements(sql)}"
+    )
+
+
+def test_plain_project_list_persists_feedback_count_self_heal(sql, seed_projects):
+    """The read-time feedback_count repair is still committed, without tracking."""
+    init_db()
+    db = SessionLocal()
+    owner = User(username="selfheal_" + uuid.uuid4().hex[:8])
+    db.add(owner)
+    db.commit()
+    project = Project(
+        title="Self-heal project",
+        description="feedback_count is stale",
+        owner_id=owner.id,
+        feedback_count=0,
+        discover_impressions=0,
+    )
+    db.add(project)
+    db.commit()
+    question = Question(text="Is this clear?", project_id=project.id, is_active=True)
+    db.add(question)
+    db.commit()
+    response_row = Response(
+        clarity="very_clear",
+        would_use="yes",
+        question_id=question.id,
+        user_id=owner.id,
+        ip_hash="selfheal_hash",
+    )
+    db.add(response_row)
+    db.commit()
+    project_id = project.id
+    question_id = question.id
+    response_id = response_row.id
+    try:
+        sql.clear()
+
+        response = client.get(LIST_URL)
+
+        assert response.status_code == 200
+        assert [s for s in mutating_statements(sql) if "feedback_count" in s["sql"]], (
+            f"self-heal was not written: {mutating_statements(sql)}"
+        )
+        assert impression_writes(sql) == []
+
+        db.expire_all()
+        repaired = db.query(Project).filter(Project.id == project_id).one()
+        assert repaired.feedback_count == 1
+        assert repaired.discover_impressions == 0
+    finally:
+        db.query(Response).filter(Response.id == response_id).delete(
+            synchronize_session=False
+        )
+        db.query(Question).filter(Question.id == question_id).delete(
+            synchronize_session=False
+        )
+        db.query(Project).filter(Project.id == project_id).delete(
+            synchronize_session=False
+        )
+        db.query(User).filter(User.id == owner.id).delete(synchronize_session=False)
+        db.commit()
+        db.close()
+
+
+def test_tracked_list_increments_only_shown_projects(seed_projects):
+    """Opt-in tracking is a per-card impression, not a page-load counter."""
+    project_ids = seed_projects(12)
+    before = impressions_for(project_ids)
+
+    response = client.get(TRACK_URL)
+
+    assert response.status_code == 200
+    shown = {item["id"] for item in response.json()["items"]}
+    assert any(project_id not in shown for project_id in project_ids), (
+        "test needs at least one seeded project off the page"
+    )
+    after = impressions_for(project_ids)
+    for project_id in project_ids:
+        expected = (before[project_id] or 0) + (1 if project_id in shown else 0)
+        assert after[project_id] == expected, (
+            f"wrong impression delta for {project_id}: {after[project_id]} != {expected}"
+        )
+
+
+def test_automated_user_agent_does_not_count_impressions(seed_projects):
+    """Crawlers that render the page must not inflate the reach metric."""
+    project_ids = seed_projects(3)
+    before = impressions_for(project_ids)
+
+    response = client.get(
+        "/api/projects/?page=1&page_size=50&track_impression=true",
+        headers={"User-Agent": "Googlebot/2.1 (+http://www.google.com/bot.html)"},
+    )
+
+    assert response.status_code == 200
+    assert impressions_for(project_ids) == before
+
+
+def test_tracking_does_not_change_ranking_or_response_contract(seed_projects):
+    """Opting in changes only the counter, never the feed a caller receives."""
+    seed_projects(9)
+
+    plain = client.get(LIST_URL)
+    tracked = client.get(TRACK_URL)
+
+    assert plain.status_code == tracked.status_code == 200
+    plain_body = plain.json()
+    tracked_body = tracked.json()
+    assert set(plain_body) == set(tracked_body)
+    assert [item["id"] for item in plain_body["items"]] == [
+        item["id"] for item in tracked_body["items"]
+    ]
+
+
+def test_only_discover_requests_opt_into_impression_tracking():
+    """Discover opts in; homepage and project-detail callers stay untracked."""
+    root = Path(__file__).resolve().parents[2]
+    discover = (root / "frontend" / "discover.html").read_text(encoding="utf-8")
+    homepage = (root / "frontend" / "index.html").read_text(encoding="utf-8")
+    detail = (root / "frontend" / "project_detail.html").read_text(encoding="utf-8")
+
+    assert "track_impression=true" in discover
+    assert "track_impression" not in homepage
+    assert "track_impression" not in detail
 
 
 def test_project_list_response_contract_is_unchanged(seed_projects):
