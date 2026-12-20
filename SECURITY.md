@@ -40,6 +40,12 @@ or reviewing:
 - Pydantic input validation (length limits, URL scheme checks, enums)
 - HTML escaping of user content in the frontend
 - Analytics events validated against a strict server-side allowlist
+- Client identity for rate limiting, guest duplicate detection, and email-login
+  auditing is resolved through one shared helper. It trusts `CF-Connecting-IP`
+  only when the value parses as an IP address and otherwise falls back to the
+  TCP peer address. `X-Forwarded-For` and `X-Real-IP` are deliberately ignored:
+  Render appends to forwarded-for rather than stripping it, so trusting these
+  headers would allow rate-limit and duplicate-detection bypass by rotation.
 - IP addresses used for duplicate detection and email-login auditing are
   stored as HMAC-SHA-256 digests using a dedicated key derived from
   `SECRET_KEY` with the `critique:ip-hash:key:v1` context. The IP digest
