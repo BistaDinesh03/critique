@@ -35,6 +35,28 @@ from datetime import datetime, timedelta, timezone
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
+# Conservative markers for clients that are clearly automated. An impression
+# is a reach metric, not billing: missing an unusual embedded browser is
+# preferable to counting crawlers, prefetchers, and monitoring probes.
+_AUTOMATED_USER_AGENT_MARKERS = (
+    "bot",
+    "crawler",
+    "spider",
+    "slurp",
+    "headlesschrome",
+    "lighthouse",
+    "pingdom",
+    "uptime",
+    "facebookexternalhit",
+    "embedly",
+)
+
+
+def _looks_automated(user_agent: str) -> bool:
+    """Whether this User-Agent is an obvious crawler or automated client."""
+    ua = (user_agent or "").lower()
+    return any(marker in ua for marker in _AUTOMATED_USER_AGENT_MARKERS)
+
 
 def _latest_active_question_subquery(db: Session):
     """Return one row per project with its newest active question text.
@@ -119,10 +141,12 @@ def create_project_with_question(
 
 @router.get("/", response_model=PaginatedProjects)
 def list_projects(
+    request: Request,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=50),
     hide_answered: bool = Query(False),
     search: Optional[str] = Query(None, max_length=100),
+    track_impression: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user_optional),
 ):
@@ -205,6 +229,7 @@ def list_projects(
 
     # Filter eligible and rank
     ranked_items = []
+    feedback_count_changed = False
     for project, question_text, response_count in projects:
         # Exclude user's own projects from Discover
         if current_user and project.owner_id == current_user.id:
@@ -221,6 +246,7 @@ def list_projects(
         # Update feedback_count if stale (from response_count subquery)
         if response_count != (project.feedback_count or 0):
             project.feedback_count = response_count
+            feedback_count_changed = True
 
         score_components = {
             "need": calculate_need_score(project),
@@ -307,14 +333,28 @@ def list_projects(
     # was adding roughly 1.3s to each homepage/discover load. Incrementing in
     # the database keeps every impression counted while costing one round trip,
     # and it cannot lose a concurrent increment the way read-modify-write can.
+    #
+    # Impressions are a Discover reach metric, not a side effect of every
+    # public read: the homepage preview and the project-detail "next project"
+    # link call this endpoint too. Only an explicit Discover request counts,
+    # and never an obviously automated client.
     page_ids = [item["project"].id for item in page_items]
-    if page_ids:
+    track = (
+        track_impression
+        and bool(page_ids)
+        and not _looks_automated(request.headers.get("user-agent", ""))
+    )
+    if track:
         db.execute(
             update(Project)
             .where(Project.id.in_(page_ids))
             .values(discover_impressions=Project.discover_impressions + 1)
         )
-    db.commit()
+    # The feedback_count repair above is not an impression: persist it only
+    # when it actually changed a row, and never open a write transaction for a
+    # plain read.
+    if track or feedback_count_changed:
+        db.commit()
 
     return PaginatedProjects(
         items=items,

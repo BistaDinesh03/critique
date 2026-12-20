@@ -939,6 +939,10 @@
                 if (searchTerm) {
                     url += '&search=' + encodeURIComponent(searchTerm);
                 }
+                // Explicit opt-in: the list endpoint counts impressions only
+                // for Discover browsing, never for homepage/detail reads.
+                // Appended last so existing URL prefixes stay intact.
+                url += '&track_impression=true';
                 const response = await fetchWithRetry(url);
                 if (requestId !== latestLoadId) return;
                 if (!response.ok) { throw new Error('Failed to load projects'); }
