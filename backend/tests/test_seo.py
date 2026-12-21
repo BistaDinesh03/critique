@@ -1,12 +1,18 @@
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
+import uuid
+import xml.etree.ElementTree as ET
 
 from fastapi.testclient import TestClient
 import pytest
+from sqlalchemy import event
 
 from app.config import settings
+from app.database import SessionLocal, engine
 from app.main import app
+from app.models import Project, Question, Response as FeedbackResponse, User
 
 client = TestClient(app)
 
@@ -138,16 +144,205 @@ def test_feed_xml_returns_200():
 
 
 def test_feed_xml_is_valid_rss():
-    import xml.etree.ElementTree as ET
     response = client.get("/feed.xml")
     root = ET.fromstring(response.text)
     assert root.tag == "rss"
     assert root.attrib.get("version") == "2.0"
+    assert "xmlns:" not in response.text
     channel = root.find("channel")
     assert channel is not None
     assert channel.find("title") is not None
     assert channel.find("link") is not None
     assert channel.find("link").text == "https://critique.page/discover"
+
+
+def test_feed_xml_includes_active_question_counts_escaping_and_no_private_data():
+    unique = uuid.uuid4().hex[:8]
+    owner_email = f"private-{unique}@example.com"
+    secret_suggestion = f"SUPER-SECRET-SUGGESTION-{unique}"
+    visitor_ip_hash = f"iphash-{unique}"
+    now = datetime.now(timezone.utc)
+
+    created_user_id = None
+    created_project_ids = []
+    try:
+        with SessionLocal() as db:
+            owner = User(
+                github_id=int(uuid.uuid4().int % 100000000),
+                username=f"feed-owner-{unique}",
+                email=owner_email,
+            )
+            db.add(owner)
+            db.flush()
+            created_user_id = owner.id
+
+            # 0 responses, no active question
+            p_zero = Project(
+                title=f"Zero {unique}",
+                description="Project with no active question.",
+                owner_id=owner.id,
+                created_at=now + timedelta(seconds=1),
+            )
+            # 1 response, multiple questions (newest active must win; inactive ignored)
+            p_one = Project(
+                title=f"One {unique}",
+                description="Project with one response.",
+                owner_id=owner.id,
+                created_at=now + timedelta(seconds=2),
+            )
+            # Many responses, hostile XML/HTML characters in title, description, question
+            p_many = Project(
+                title=f'Many & <tag> "{unique}" \'test\'',
+                description='Desc with <b>html</b> & "quotes" \'apos\'',
+                owner_id=owner.id,
+                created_at=now + timedelta(seconds=3),
+            )
+            db.add_all([p_zero, p_one, p_many])
+            db.flush()
+            created_project_ids = [p_zero.id, p_one.id, p_many.id]
+
+            # Inactive question on p_zero must not be shown
+            db.add(
+                Question(
+                    project_id=p_zero.id,
+                    text="Inactive question should not appear",
+                    is_active=False,
+                    created_at=now,
+                )
+            )
+
+            # Questions on p_one
+            q_one_old = Question(
+                project_id=p_one.id,
+                text="Older active question",
+                is_active=True,
+                created_at=now - timedelta(hours=2),
+            )
+            q_one_new = Question(
+                project_id=p_one.id,
+                text="Newest active question",
+                is_active=True,
+                created_at=now - timedelta(hours=1),
+            )
+            q_one_inactive = Question(
+                project_id=p_one.id,
+                text="Even newer inactive question",
+                is_active=False,
+                created_at=now,
+            )
+            db.add_all([q_one_old, q_one_new, q_one_inactive])
+            db.flush()
+
+            db.add(
+                FeedbackResponse(
+                    question_id=q_one_new.id,
+                    clarity="clear",
+                    would_use="yes",
+                    suggestion=secret_suggestion,
+                    ip_hash=visitor_ip_hash,
+                )
+            )
+
+            # Questions & responses on p_many (count spans all questions on project)
+            q_many_old = Question(
+                project_id=p_many.id,
+                text="Old question on many",
+                is_active=True,
+                created_at=now - timedelta(hours=2),
+            )
+            q_many_new = Question(
+                project_id=p_many.id,
+                text='What about <script> & "this" \'quote\'?',
+                is_active=True,
+                created_at=now - timedelta(hours=1),
+            )
+            db.add_all([q_many_old, q_many_new])
+            db.flush()
+
+            db.add_all(
+                [
+                    FeedbackResponse(
+                        question_id=q_many_old.id,
+                        clarity="clear",
+                        would_use="yes",
+                        suggestion=secret_suggestion,
+                        ip_hash=visitor_ip_hash,
+                    ),
+                    FeedbackResponse(
+                        question_id=q_many_new.id,
+                        clarity="mixed",
+                        would_use="maybe",
+                        suggestion=secret_suggestion,
+                        ip_hash=visitor_ip_hash,
+                    ),
+                ]
+            )
+            db.commit()
+
+        queries = []
+
+        def _count_query(conn, cursor, statement, parameters, context, executemany):
+            queries.append(statement)
+
+        event.listen(engine, "before_cursor_execute", _count_query)
+        try:
+            response = client.get("/feed.xml")
+        finally:
+            event.remove(engine, "before_cursor_execute", _count_query)
+
+        assert response.status_code == 200
+        assert "application/rss+xml" in response.headers["content-type"]
+        assert len(queries) == 1, f"Expected a single SQL query (no N+1), got {len(queries)}"
+        assert "xmlns:" not in response.text
+        assert secret_suggestion not in response.text
+        assert owner_email not in response.text
+        assert visitor_ip_hash not in response.text
+
+        root = ET.fromstring(response.text)
+        assert root.tag == "rss"
+        assert root.attrib.get("version") == "2.0"
+
+        items_by_link = {}
+        for item in root.findall("./channel/item"):
+            link = item.find("link").text
+            guid = item.find("guid")
+            assert guid is not None
+            assert guid.attrib.get("isPermaLink") == "true"
+            assert guid.text == link
+            items_by_link[link] = item
+
+        item_zero = items_by_link[f"{PRODUCTION_ORIGIN}/project/{created_project_ids[0]}"]
+        desc_zero = item_zero.find("description").text
+        assert "Project with no active question." in desc_zero
+        assert "Question:" not in desc_zero
+        assert "Inactive question should not appear" not in desc_zero
+        assert "No responses yet - be the first to give feedback." in desc_zero
+
+        item_one = items_by_link[f"{PRODUCTION_ORIGIN}/project/{created_project_ids[1]}"]
+        desc_one = item_one.find("description").text
+        assert "Project with one response." in desc_one
+        assert "Question: Newest active question" in desc_one
+        assert "Older active question" not in desc_one
+        assert "Even newer inactive question" not in desc_one
+        assert "1 response so far." in desc_one
+
+        item_many = items_by_link[f"{PRODUCTION_ORIGIN}/project/{created_project_ids[2]}"]
+        assert item_many.find("title").text == f'Many & <tag> "{unique}" \'test\''
+        desc_many = item_many.find("description").text
+        assert 'Desc with <b>html</b> & "quotes" \'apos\'' in desc_many
+        assert 'Question: What about <script> & "this" \'quote\'?' in desc_many
+        assert "2 responses so far." in desc_many
+    finally:
+        with SessionLocal() as db:
+            for pid in created_project_ids:
+                project = db.query(Project).filter(Project.id == pid).first()
+                if project is not None:
+                    db.delete(project)
+            if created_user_id is not None:
+                user = db.query(User).filter(User.id == created_user_id).first()
+                if user is not None:
+                    db.delete(user)
+            db.commit()
 
 
 def test_apple_touch_icon_and_mask_icon_on_all_pages():
