@@ -214,6 +214,30 @@ _EARLY_AUTH_STYLE = (
 )
 
 
+def _build_project_jsonld(project: Project) -> str:
+    """Build safe schema.org CreativeWork JSON-LD for a public project page."""
+    import json
+
+    base_url = site_url()
+    payload = {
+        "@context": "https://schema.org",
+        "@type": "CreativeWork",
+        "name": project.title,
+        "description": project.description or "Give honest feedback on Critique.",
+        "url": f"{base_url}/project/{project.id}",
+        "isPartOf": {
+            "@type": "WebApplication",
+            "@id": f"{base_url}/#application",
+            "name": "Critique",
+            "url": f"{base_url}/",
+        },
+    }
+    if project.created_at:
+        payload["dateCreated"] = project.created_at.isoformat()
+    raw_json = json.dumps(payload, ensure_ascii=False)
+    return raw_json.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
 def _page_response(
     request: Request,
     filename: str,
