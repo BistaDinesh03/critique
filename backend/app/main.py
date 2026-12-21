@@ -367,6 +367,7 @@ def project_detail_page(request: Request, project_id: str, db: Annotated[Session
         "project_detail.html",
         title=f"{safe_title} — Critique",
         description=safe_desc,
+        json_ld=_build_project_jsonld(project),
     )
 
 
