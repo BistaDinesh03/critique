@@ -973,3 +973,74 @@ def test_visitor_never_sees_load_more_control(tmp_path):
     data["has_more"] = False
     html = render_results(tmp_path, data)
     assert 'id="load-more-btn"' not in html
+
+
+def test_results_load_timeout_and_retry_recovery(tmp_path):
+    """Results load timeout shows actionable message and recovers on retry."""
+    payload = json.dumps(
+        results_data(
+            0,
+            {"very_clear": 0, "mostly_clear": 0, "confusing": 0},
+            {"yes": 0, "maybe": 0, "no": 0},
+        )
+    )
+    setup_timeout = f"""
+    window.__resultsAttempts = 0;
+    window.CritiqueUI.fetchWithTimeout = function(url) {{
+        window.__resultsAttempts += 1;
+        if (window.__resultsAttempts === 1) {{
+            var err = new Error('Request timed out');
+            err.name = 'AbortError';
+            err.isTimeout = true;
+            return Promise.reject(err);
+        }}
+        return Promise.resolve({{
+            ok: true,
+            status: 200,
+            json: function() {{ return Promise.resolve({payload}); }}
+        }});
+    }};
+    """
+    result = run(
+        tmp_path,
+        "project_results.html",
+        [
+            {"evaluate": setup_timeout},
+            {"fn": "loadResults", "args": []},
+            {"evaluate": "document.getElementById('content').innerHTML", "as": "timeout_html"},
+            {"fn": "loadResults", "args": []},
+            {"evaluate": "document.getElementById('content').innerHTML", "as": "retry_html"},
+        ],
+        location="/project/1/results",
+    )
+    assert "This is taking too long" in result["values"]["timeout_html"]
+    assert "Try again" in result["values"]["timeout_html"]
+    assert "Feedback results" in result["values"]["retry_html"]
+
+
+def test_results_csv_download_timeout_shows_toast(tmp_path):
+    """CSV download timeout shows a timeout toast and resets the button."""
+    setup_csv_timeout = """
+    window.CritiqueUI.fetchWithTimeout = function() {
+        var err = new Error('Request timed out');
+        err.name = 'AbortError';
+        err.isTimeout = true;
+        return Promise.reject(err);
+    };
+    window.__csvBtn = document.createElement('button');
+    window.__csvBtn.textContent = 'Download CSV';
+    """
+    result = run(
+        tmp_path,
+        "project_results.html",
+        [
+            {"evaluate": setup_csv_timeout},
+            {"evaluate": "downloadResultsCsv(window.__csvBtn)"},
+            {"evaluate": "window.__csvBtn.disabled", "as": "disabled"},
+            {"evaluate": "window.__csvBtn.textContent", "as": "label"},
+        ],
+        location="/project/1/results",
+    )
+    assert result["values"]["disabled"] is False
+    assert result["values"]["label"] == "Download CSV"
+    assert any("timed out" in t["message"].lower() for t in result.get("toasts", []))
