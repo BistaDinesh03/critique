@@ -342,3 +342,49 @@ def test_search_edits_replace_the_history_entry_and_navigation_pushes(tmp_path):
         ["push", "/discover?search=landing+page&hide_answered=1"],
         ["replace", "/discover?hide_answered=1"],
     ]
+
+
+def test_discover_search_analytics_privacy_and_dedup(tmp_path):
+    """Discover search emits privacy-safe analytics once per distinct non-empty term."""
+    capture_analytics = """
+    window.__trackedCalls = [];
+    window.CritiqueAnalytics = {
+        trackEvent: function(name, projectId, opts) {
+            window.__trackedCalls.push({ name: name, projectId: projectId, opts: opts || null });
+        },
+        trackPageView: function() {}
+    };
+    """
+    fetch_routes = {
+        "/api/projects/?page=1&page_size=9&search=secretterm&track_impression=true": {
+            "status": 200,
+            "body": {"items": [{"id": 1, "title": "P1", "question_text": "Q1?"}], "total": 1, "total_pages": 2},
+        },
+        "/api/projects/?page=2&page_size=9&search=secretterm&track_impression=true": {
+            "status": 200,
+            "body": {"items": [{"id": 2, "title": "P2", "question_text": "Q2?"}], "total": 1, "total_pages": 2},
+        },
+        "/api/projects/?page=1&page_size=9&search=missingterm&track_impression=true": {
+            "status": 200,
+            "body": {"items": [], "total": 0, "total_pages": 1},
+        },
+        "/api/projects/?page=1&page_size=9&track_impression=true": {
+            "status": 200,
+            "body": {"items": [], "total": 0, "total_pages": 1},
+        },
+    }
+    calls = [
+        {"evaluate": capture_analytics},
+        {"fn": "setSearch", "args": ["secretterm"]},
+        {"fn": "changePage", "args": [1]},
+        {"fn": "setSearch", "args": ["missingterm"]},
+        {"fn": "setSearch", "args": ["   "]},
+        {"evaluate": "window.__trackedCalls", "as": "calls"},
+    ]
+    result = run_harness(tmp_path, "discover.html", calls, fetch=fetch_routes, read={"byId": "project-list"})
+    tracked = result["values"]["calls"]
+    assert tracked == [
+        {"name": "discover_search_completed", "projectId": None, "opts": None},
+        {"name": "discover_search_completed", "projectId": None, "opts": None},
+        {"name": "discover_search_zero_results", "projectId": None, "opts": None},
+    ]
