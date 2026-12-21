@@ -415,6 +415,10 @@ def get_analytics_dashboard(
             "published_projects_with_first_feedback_per_project_published": _pct(
                 len(first_feedback_project_ids), len(published_project_ids)
             ),
+            "discover_search_zero_results_per_discover_search_completed": _pct(
+                counts.get("discover_search_zero_results", 0),
+                counts.get("discover_search_completed", 0),
+            ),
         },
         "labels": {
             "event_ratios": (
@@ -447,6 +451,7 @@ def get_analytics_dashboard(
             "project_create_recorded_failures": "Sum of project creation reason-specific failure events recorded by the client.",
             "maker_results_page_viewed": "Owner-only event recorded when an authenticated project owner loads the results page. Independent of mark-read transitions.",
             "maker_my_projects_viewed": "Owner-only event recorded when an authenticated maker loads My Projects successfully.",
+            "discover_search_zero_results_per_discover_search_completed": "Event-count ratio of discover_search_zero_results to discover_search_completed in the selected range (null when denominator is zero; not a unique-person rate).",
             "published_projects_with_any_share": "Distinct published projects in range with at least one recorded share UI, copy, or click event. Seeing or opening share UI is not proof a share completed.",
             "avg_seconds_to_first_feedback": "Average seconds from project_published to first_feedback_received for published projects in range with both events (null when unavailable).",
             "median_seconds_to_first_feedback": "Median seconds from project_published to first_feedback_received for published projects in range with both events (null when unavailable).",
