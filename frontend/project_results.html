@@ -743,16 +743,67 @@
         let totalResponses = 0;
         let responseCounts = { clarity: {}, would_use: {} };
         let derivedFrom = null;
+        let currentResultsData = null;
+        let isLoadingMore = false;
 
         function countResponses(data) {
-            if (data.is_owner && data.responses.length > 0) {
-                totalResponses = data.responses.length;
-            } else {
-                totalResponses = data.stats.total;
-            }
+            totalResponses = (data.stats && typeof data.stats.total === 'number') ? data.stats.total : 0;
             responseCounts.clarity = deriveCounts(data.stats.clarity, totalResponses);
             responseCounts.would_use = deriveCounts(data.stats.would_use, totalResponses);
             derivedFrom = data.stats;
+        }
+
+        function renderLoadMore(data) {
+            if (!data.has_more) return '';
+            const loaded = (data.responses || []).length;
+            const totalResp = (typeof data.responses_total === 'number') ? data.responses_total : data.stats.total;
+            return '<div class="load-more-wrap no-print" style="margin-top: var(--space-4); text-align: center;">' +
+                '<p class="load-more-status" id="load-more-status" style="font-size: var(--text-xs); color: var(--text-muted); margin-bottom: var(--space-2);">Showing ' + loaded + ' of ' + totalResp + ' responses</p>' +
+                '<button type="button" class="btn btn-secondary" id="load-more-btn" aria-busy="false">Load more</button>' +
+                '</div>';
+        }
+
+        async function loadMoreResponses(button) {
+            if (isLoadingMore || !currentResultsData || !currentResultsData.has_more) return;
+            isLoadingMore = true;
+            const originalLabel = button ? button.textContent : 'Load more';
+            if (button) {
+                button.disabled = true;
+                button.setAttribute('aria-busy', 'true');
+                button.textContent = 'Loading...';
+            }
+            const nextOffset = (currentResultsData.responses || []).length;
+            const pageLimit = currentResultsData.limit || 50;
+            try {
+                const url = '/api/projects/' + encodeURIComponent(String(projectId)) +
+                    '/results?limit=' + encodeURIComponent(String(pageLimit)) +
+                    '&offset=' + encodeURIComponent(String(nextOffset));
+                const response = await fetch(url, { credentials: 'same-origin' });
+                if (!response.ok) throw new Error('Failed to load more responses');
+                const page = await response.json();
+                currentResultsData = Object.assign({}, currentResultsData, {
+                    stats: page.stats || currentResultsData.stats,
+                    responses: (currentResultsData.responses || []).concat(page.responses || []),
+                    responses_total: typeof page.responses_total === 'number' ? page.responses_total : currentResultsData.responses_total,
+                    written_total: typeof page.written_total === 'number' ? page.written_total : currentResultsData.written_total,
+                    limit: page.limit || pageLimit,
+                    offset: nextOffset,
+                    has_more: Boolean(page.has_more)
+                });
+                countResponses(currentResultsData);
+                renderPage(currentResultsData);
+            } catch (error) {
+                if (typeof CritiqueUI !== 'undefined' && typeof CritiqueUI.showToast === 'function') {
+                    CritiqueUI.showToast('Could not load more responses. Please try again.', 'error');
+                }
+                if (button) {
+                    button.disabled = false;
+                    button.setAttribute('aria-busy', 'false');
+                    button.textContent = originalLabel;
+                }
+            } finally {
+                isLoadingMore = false;
+            }
         }
 
         function renderBar(label, pct, count, cssClass) {
@@ -942,6 +993,7 @@
             // Derive counts on demand so the page also renders correctly when
             // renderPage is invoked without a preceding countResponses call.
             if (derivedFrom !== data.stats) countResponses(data);
+            currentResultsData = data;
 
             const content = document.getElementById('content');
             const total = data.stats.total;
@@ -1098,6 +1150,7 @@
                         html += '</li>';
                     });
                     html += '</ul>';
+                    html += renderLoadMore(data);
                     html += '</section>';
                 } else {
                     // Comments are optional, so "responses exist, none wrote one"
@@ -1106,6 +1159,7 @@
                     html += '<section class="written-feedback" aria-labelledby="written-feedback-title">';
                     html += '<h2 id="written-feedback-title">Written feedback</h2>';
                     html += '<p class="no-comments-note">No written comments yet. Reviewers rated this project but did not add a note. The ratings above still count.</p>';
+                    html += renderLoadMore(data);
                     html += '</section>';
                 }
             }
@@ -1179,6 +1233,13 @@
             if (downloadCsvBtn) {
                 downloadCsvBtn.addEventListener('click', function () {
                     downloadResultsCsv(downloadCsvBtn);
+                });
+            }
+
+            const loadMoreBtn = document.getElementById('load-more-btn');
+            if (loadMoreBtn) {
+                loadMoreBtn.addEventListener('click', function () {
+                    loadMoreResponses(loadMoreBtn);
                 });
             }
         }

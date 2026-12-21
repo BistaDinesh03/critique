@@ -1,15 +1,15 @@
 import csv
 import io
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response as FastAPIResponse
-from sqlalchemy import func
+from sqlalchemy import and_, case, func
 from sqlalchemy.orm import Session
 from app.database import get_db, in_int64_range
 from app.models import Project, Question, Response, User, ProjectView
 from app.notifications import mark_feedback_read, unread_count as count_unread_feedback
 from app.schemas import MarkFeedbackReadOut, ResponseOwnerOut
-from app.stats import calculate_stats
+from app.stats import calculate_stats_from_counts
 from app.auth import get_current_user, get_current_user_optional
 from app.csrf import require_csrf
 from app.rate_limit import rate_limit
@@ -104,10 +104,12 @@ def export_project_results_csv(
 def get_project_results(
     project_id: int,
     request: Request,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user_optional),
 ):
-    """Get aggregated results. Public stats; owner sees written responses."""
+    """Get aggregated results. Public stats; owner sees paginated written responses."""
     if not in_int64_range(project_id):
         raise HTTPException(status_code=404, detail="Project not found")
     project = db.query(Project).filter(Project.id == project_id).first()
@@ -140,25 +142,65 @@ def get_project_results(
             "project_id": project_id,
             "project_title": project.title,
             "question_text": None,
-            "stats": calculate_stats([]),
+            "stats": calculate_stats_from_counts(0, {}, {}),
             "responses": [],
+            "responses_total": 0,
+            "written_total": 0,
+            "limit": limit,
+            "offset": offset,
+            "has_more": False,
             "is_owner": is_owner,
             "discover_impressions": discover_impressions,
             "views_count": views_count,
             "unread_count": unread_feedback_count,
         }
 
-    responses = (
-        db.query(Response)
+    agg = (
+        db.query(
+            func.count(Response.id).label("total"),
+            func.sum(case((Response.clarity == "very_clear", 1), else_=0)).label("very_clear"),
+            func.sum(case((Response.clarity == "mostly_clear", 1), else_=0)).label("mostly_clear"),
+            func.sum(case((Response.clarity == "confusing", 1), else_=0)).label("confusing"),
+            func.sum(case((Response.would_use == "yes", 1), else_=0)).label("yes"),
+            func.sum(case((Response.would_use == "maybe", 1), else_=0)).label("maybe"),
+            func.sum(case((Response.would_use == "no", 1), else_=0)).label("no"),
+            func.sum(
+                case(
+                    (and_(Response.suggestion.isnot(None), func.trim(Response.suggestion) != ""), 1),
+                    else_=0,
+                )
+            ).label("written_total"),
+        )
         .filter(Response.question_id == question.id)
-        .order_by(Response.created_at.desc())
-        .all()
+        .one()
     )
 
-    stats = calculate_stats(responses)
+    total = int(agg.total or 0)
+    written_total = int(agg.written_total or 0)
+    stats = calculate_stats_from_counts(
+        total=total,
+        clarity_counts={
+            "very_clear": agg.very_clear or 0,
+            "mostly_clear": agg.mostly_clear or 0,
+            "confusing": agg.confusing or 0,
+        },
+        would_use_counts={
+            "yes": agg.yes or 0,
+            "maybe": agg.maybe or 0,
+            "no": agg.no or 0,
+        },
+    )
 
     response_out = []
-    if is_owner:
+    if is_owner and total > 0:
+        responses = (
+            db.query(Response)
+            .filter(Response.question_id == question.id)
+            .order_by(Response.created_at.desc(), Response.id.desc())
+            .limit(limit)
+            .offset(offset)
+            .all()
+        )
         response_out = [
             ResponseOwnerOut(
                 id=r.id,
@@ -171,12 +213,19 @@ def get_project_results(
             for r in responses
         ]
 
+    has_more = is_owner and (offset + len(response_out) < total)
+
     return {
         "project_id": project_id,
         "project_title": project.title,
         "question_text": question.text,
         "stats": stats,
         "responses": response_out,
+        "responses_total": total if is_owner else 0,
+        "written_total": written_total if is_owner else 0,
+        "limit": limit,
+        "offset": offset,
+        "has_more": has_more,
         "is_owner": is_owner,
         "discover_impressions": discover_impressions,
         "views_count": views_count,

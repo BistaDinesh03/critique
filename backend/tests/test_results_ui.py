@@ -906,3 +906,70 @@ def test_a_filter_with_no_matches_announces_that_none_match(tmp_path):
     values = filtered_results(tmp_path, "mostly_clear", "Mostly clear (0)")
 
     assert values["announcement"] == "No written feedback matches Mostly clear."
+
+
+def test_paginated_results_use_aggregate_total_and_load_more(tmp_path):
+    data = results_data(
+        3,
+        {"very_clear": 66.7, "mostly_clear": 0, "confusing": 33.3},
+        {"yes": 66.7, "maybe": 0, "no": 33.3},
+        owner=True,
+        responses=[
+            {"id": 3, "clarity": "very_clear", "would_use": "yes", "suggestion": "First page."},
+        ],
+    )
+    data["responses_total"] = 3
+    data["written_total"] = 2
+    data["limit"] = 1
+    data["offset"] = 0
+    data["has_more"] = True
+
+    next_page = {
+        "stats": data["stats"],
+        "responses": [
+            {"id": 2, "clarity": "very_clear", "would_use": "yes", "suggestion": "Second page."},
+        ],
+        "responses_total": 3,
+        "written_total": 2,
+        "limit": 1,
+        "offset": 1,
+        "has_more": True,
+    }
+
+    result = run(
+        tmp_path,
+        "project_results.html",
+        [
+            {"fn": "countResponses", "args": [data]},
+            {"fn": "renderPage", "args": [data]},
+            {"clickId": "load-more-btn"},
+        ],
+        fetch={
+            "/results?limit=1&offset=1": {
+                "status": 200,
+                "body": next_page,
+            },
+        },
+        read={"byId": "content"},
+        location="/project/1/results",
+    )
+
+    html = result["html"]
+    assert "3 total responses" in html
+    assert "66.7% · 2 of 3" in html
+    assert "First page." in html
+    assert "Second page." in html
+    assert "Showing 2 of 3 responses" in html
+    assert 'id="load-more-btn"' in html
+    assert any(
+        "/api/projects/1/results?limit=1&offset=1" in req["url"]
+        for req in result["requests"]
+    )
+
+
+def test_visitor_never_sees_load_more_control(tmp_path):
+    clarity, would_use = mixed_stats()
+    data = results_data(3, clarity, would_use, owner=False, responses=[])
+    data["has_more"] = False
+    html = render_results(tmp_path, data)
+    assert 'id="load-more-btn"' not in html
