@@ -1,6 +1,8 @@
 window.CRITIQUE_VALID_ANALYTICS_EVENTS = [
     "auth_method_selected_email",
     "auth_method_selected_github",
+    "discover_search_completed",
+    "discover_search_zero_results",
     "discover_view",
     "email_verification_sent",
     "email_verification_success",
