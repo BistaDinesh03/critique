@@ -432,3 +432,50 @@ def test_duplicate_submit_outcome_is_logged_as_409(auth_client, caplog):
     messages = [r.getMessage() for r in caplog.records if r.name == "app.feedback"]
     assert any("feedback_submit status=409" in m for m in messages)
     cleanup_database()
+
+
+def test_guest_dedup_uses_cf_connecting_ip(auth_client):
+    """Distinct CF-Connecting-IPs succeed (201); same IP returns 409; XFF is ignored."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.auth import get_current_user, get_current_user_optional
+    from app.csrf import generate_csrf_token, CSRF_COOKIE_NAME
+
+    cleanup_database()
+    project_id = create_test_project(auth_client).json()["project"]["id"]
+
+    app.dependency_overrides.pop(get_current_user, None)
+    app.dependency_overrides.pop(get_current_user_optional, None)
+    anon = TestClient(app)
+    token = generate_csrf_token()
+    anon.cookies.set(CSRF_COOKIE_NAME, token)
+    anon.headers["X-CSRF-Token"] = token
+    payload = {"clarity": "very_clear", "would_use": "yes"}
+
+    try:
+        r1 = anon.post(
+            f"/api/projects/{project_id}/responses",
+            json=payload,
+            headers={"CF-Connecting-IP": "203.0.113.10"},
+        )
+        assert r1.status_code == 201
+
+        r2 = anon.post(
+            f"/api/projects/{project_id}/responses",
+            json=payload,
+            headers={"CF-Connecting-IP": "203.0.113.11"},
+        )
+        assert r2.status_code == 201
+
+        # Same CF-Connecting-IP with spoofed X-Forwarded-For must still 409.
+        r3 = anon.post(
+            f"/api/projects/{project_id}/responses",
+            json=payload,
+            headers={
+                "CF-Connecting-IP": "203.0.113.10",
+                "X-Forwarded-For": "198.51.100.99",
+            },
+        )
+        assert r3.status_code == 409
+    finally:
+        cleanup_database()
