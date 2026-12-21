@@ -1021,7 +1021,86 @@ var CritiqueUI = (function() {
         }
     }
 
+    // ============ LOGOUT ============
+    // The Logout anchors point at a safe GET explanation page so they never
+    // look like a successful logout without JavaScript. With JavaScript, an
+    // ordinary left click is intercepted here for every page and sent as a
+    // CSRF-protected POST. Cookies are cleared by the server response only.
+    var logoutInFlight = false;
+    var logoutClickBound = false;
+
+    function findLogoutAnchor(event) {
+        var path = typeof event.composedPath === 'function' ? event.composedPath() : null;
+        if (!path || !path.length) {
+            path = [];
+            var node = event.target;
+            var seen = [];
+            while (node && seen.indexOf(node) === -1) {
+                path.push(node);
+                seen.push(node);
+                node = node.parentNode;
+            }
+        }
+        for (var i = 0; i < path.length; i++) {
+            var candidate = path[i];
+            if (!candidate || !candidate.tagName) continue;
+            if (String(candidate.tagName).toLowerCase() !== 'a') continue;
+            if (candidate.id === 'logout-btn') return candidate;
+            var href = candidate.getAttribute ? candidate.getAttribute('href') : null;
+            if (href === '/auth/logout-confirm' || href === '/auth/logout') return candidate;
+        }
+        return null;
+    }
+
+    function handleLogoutClick(event) {
+        if (!event || event.defaultPrevented) return;
+        var anchor = findLogoutAnchor(event);
+        if (!anchor) return;
+        // Modified and non-left clicks keep the browser's normal link behavior.
+        if ((typeof event.button === 'number' && event.button !== 0) ||
+            event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+            return;
+        }
+        event.preventDefault();
+        if (logoutInFlight) return;
+        logoutInFlight = true;
+
+        fetch('/auth/logout', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'X-CSRF-Token': readCsrfToken() }
+        }).then(function(response) {
+            if (response && (response.ok || response.status === 303)) {
+                if (window.location && typeof window.location.assign === 'function') {
+                    window.location.assign('/');
+                } else {
+                    window.location.href = '/';
+                }
+                return;
+            }
+            throw new Error('logout failed');
+        }).catch(function() {
+            logoutInFlight = false;
+            var message = 'Unable to log out. Please try again.';
+            // Use the shared UI export when present so toast capture and page
+            // overrides see the error just like other shared notifications.
+            if (typeof window !== 'undefined' && window.CritiqueUI &&
+                typeof window.CritiqueUI.showToast === 'function') {
+                window.CritiqueUI.showToast(message, 'error');
+            } else {
+                showToast(message, 'error');
+            }
+        });
+    }
+
+    function initLogout() {
+        if (logoutClickBound) return;
+        logoutClickBound = true;
+        document.addEventListener('click', handleLogoutClick);
+    }
+
     function initSharedUI() {
+        initLogout();
         initNavLogin();
         initNavUnread();
         initThemeToggle();
@@ -1207,6 +1286,7 @@ var CritiqueUI = (function() {
         renderAuthChoice: renderAuthChoice,
         renderEmailForm: renderEmailForm,
         initNavLogin: initNavLogin,
+        initLogout: initLogout,
         initNavUnread: initNavUnread,
         setNavUnreadCount: setNavUnreadCount,
         refreshNavUnread: refreshNavUnread,

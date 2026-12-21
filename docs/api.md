@@ -9,10 +9,14 @@ by FastAPI from `frontend/`; everything below returns JSON unless noted.
 
 ## Conventions
 
-- **Authentication** is cookie-based: a session cookie is set when you sign
-  in. Endpoints marked *Optional* work signed-out with reduced data; endpoints
-  marked *Required* return `401` without a session.
-- **CSRF:** state-changing mutation requests (`POST /api/projects/`, `PATCH /api/projects/{id}`, `DELETE /api/projects/{id}`, `POST .../responses`, `POST /auth/email/start`, `POST /auth/email/verification/start`, `PUT /api/notifications/preferences`, `POST /api/projects/{id}/feedback/mark-read`) must include the header `X-CSRF-Token` whose value matches the `critique_csrf` cookie (set with `httponly=False` so JavaScript can read it). Missing or mismatched tokens return `403 {"detail": "Invalid or missing CSRF token"}`. Lightweight analytics telemetry (`POST /api/analytics/track`) is exempt from CSRF tokens to support browser beacons and unauthenticated event tracking; it is guarded by IP rate limiting (`analytics`) and an allowlist of client-trackable event names. Server-authoritative outcome names are rejected with `400` and are recorded only by trusted server-side code.
+- **Authentication** is cookie-based: a signed `critique_session` cookie (salt
+  `session_v2`) is set when you sign in. Its payload contains only a random
+  session ID (`{"sid": "..."}`); the server stores only the SHA-256 digest of
+  that ID in a revocable `user_sessions` row and checks it on every
+  authenticated request. Sessions have a 7-day absolute lifetime. Endpoints
+  marked *Optional* work signed-out with reduced data; endpoints marked
+  *Required* return `401` without a valid, unrevoked, unexpired session.
+- **CSRF:** state-changing mutation requests (`POST /api/projects/`, `PATCH /api/projects/{id}`, `DELETE /api/projects/{id}`, `POST .../responses`, `POST /auth/email/start`, `POST /auth/email/verification/start`, `POST /auth/email/verify`, `POST /auth/email/verify-notification`, `POST /auth/logout`, `POST /auth/logout-all`, `PUT /api/notifications/preferences`, `POST /api/projects/{id}/feedback/mark-read`) must include the header `X-CSRF-Token` whose value matches the `critique_csrf` cookie (set with `httponly=False` so JavaScript can read it). Missing or mismatched tokens return `403 {"detail": "Invalid or missing CSRF token"}`. Lightweight analytics telemetry (`POST /api/analytics/track`) is exempt from CSRF tokens to support browser beacons and unauthenticated event tracking; it is guarded by IP rate limiting (`analytics`) and an allowlist of client-trackable event names. Server-authoritative outcome names are rejected with `400` and are recorded only by trusted server-side code.
 - **Rate limiting** is per client IP and endpoint; exceeding a limit returns
   `429 {"detail": "Too many requests. Please slow down."}`.
 - **Validation errors** return `422` (FastAPI/Pydantic) or `400` with a
@@ -42,6 +46,8 @@ per-email cooldown described after the table.
 | Key | Limit |
 |---|---|
 | `auth` (OAuth login/callback) | 10 requests / 60 s |
+| `logout` | 10 requests / 60 s |
+| `logout_all` | 5 requests / 5 min |
 | `email_login_start` | 3 requests / 15 min |
 | `email_login_verify` | 10 requests / 60 s |
 | `project_create` | 5 requests / 5 min |
@@ -70,6 +76,51 @@ CSRF check) and unexpected `500` errors send none of them.
 Limits use a sliding window, so slots free up one at a time as each request
 ages out, rather than all at once. A `429` still carries `Retry-After`.
 
+Existing deployments must complete one-time legacy invalidation at cutover:
+tokens signed with the old `session` salt (which carried a `user_id` and had
+no database row) are rejected, so every signed-in visitor signs in once again
+after the upgrade. There is no dual-read grace period.
+
+### Session lifecycle and revocation
+
+Each successful sign-in creates a `UserSession` row and commits it before the
+browser receives a `critique_session` cookie. The table stores an auto-increment
+`id`, non-null `user_id` foreign key (`ON DELETE CASCADE`), unique 64-character
+`session_id_hash`, timezone-aware `created_at` and `expires_at`, and nullable
+`revoked_at`. Raw session IDs, IP addresses, user agents, and device
+fingerprints are never stored. Indexes are the unique index on
+`session_id_hash`, a composite `(user_id, revoked_at)` index, and an index on
+`expires_at`.
+
+The browser cookie keeps its existing flags (`HttpOnly`, `Secure` in
+production, `SameSite=Lax`, host-only, `Path=/`) and its 7-day absolute
+lifetime (`SESSION_COOKIE_MAX_AGE`). Validation requires a valid signature and
+configured age, a structurally valid SID, a matching database row joined to its
+user, `revoked_at IS NULL`, and `expires_at > UTC now`. Missing, malformed,
+tampered, legacy, expired, revoked, or unknown sessions return `401`; database
+errors fail closed rather than authenticating anyone. `session_cookie_is_valid`
+is a signature-and-age-only early-paint hint (it may cosmetically stamp a
+revoked or unknown cookie before `/auth/check` resolves) and is never used for
+authorization.
+
+**Per-session logout** revokes only the currently presented session. **Logout
+all** revokes every active session belonging to the authenticated user,
+including the current one, so all devices must sign in again. Both endpoints
+only clear the browser's session and CSRF cookies after the revocation has been
+committed; if the query or commit fails they return
+`503 {"detail": "Unable to log out. Please try again."}` and leave cookies
+intact.
+
+Expired or revoked rows are retained for 7 days, then removed opportunistically
+during successful logins (GitHub callback or magic-link verification) in
+bounded batches of at most 500 rows. Cleanup runs in its own committed
+transaction after the new session is committed; active unexpired rows are never
+deleted, and cleanup failures are logged and swallowed so sign-in still
+succeeds. There is no scheduled cleanup job.
+
+Rate limits are tracked in process memory per client IP (not shared across
+workers or backed by Redis), so each running process enforces its own counters.
+
 **Per-email cooldown:** a repeat `/auth/email/start` request for the same
 normalized email address within 60 seconds intentionally returns `{"ok": true, "sent": false}`
 without sending another email. This is separate from the IP-based
@@ -86,7 +137,9 @@ Reporting send failures is separately tracked in [#81](https://github.com/BistaD
 |---|---|---|---|---|
 | GET | `/auth/login` | — | — | Starts GitHub OAuth with scopes `read:user user:email`; rate-limited (`auth`). Redirects to GitHub. The extra `user:email` scope is the minimum needed for `GET /user/emails`; the OAuth app registration itself needs no change, and existing users grant it on their next GitHub sign-in consent. |
 | GET | `/auth/callback` | — | — | OAuth callback; validates single-use state; rate-limited (`auth`). With a valid state and `code`, sets the session and redirects to `return_to` or `/`. When GitHub reports cancellation via `error` (such as `error=access_denied`) or when `code` is omitted, consumes the state, clears `critique_return_to`, and redirects to `/?auth=cancelled` (where the homepage displays a neutral banner). A missing, expired, forged, or replayed state returns `400 {"detail": "Invalid or missing OAuth state"}`. |
-| GET | `/auth/logout` | — | — | Clears session and CSRF cookies; redirects to `/`. |
+| GET | `/auth/logout-confirm` | — | — | Safe JavaScript-required explanation linked by the visible Logout anchors; a GET never changes session state. |
+| POST | `/auth/logout` | Optional (idempotent) | Required | Revokes only the matching active server-side session row (validity signature checked without normal max-age so an expired cookie can still revoke). Missing, malformed, legacy, expired, revoked, or unknown sessions are idempotent success. On success (`303` to `/`) clears the session and CSRF cookies; query/commit failure returns `503 {"detail": "Unable to log out. Please try again."}` with cookies intact. Rate-limited (`logout`). |
+| POST | `/auth/logout-all` | Required | Required | Revokes every active server-side session belonging to the authenticated user, including the current one. On success (`303` to `/`) clears the session and CSRF cookies; query/commit failure returns `503 {"detail": "Unable to log out. Please try again."}` with cookies intact. Rate-limited (`logout_all`). |
 | GET | `/auth/check` | Required | — | `{"authenticated": true, "username": "...", "id": <int>}` or `401`. |
 | GET | `/auth/csrf-token` | — | — | `{"csrf_token": "..."}`; also sets the `critique_csrf` cookie if absent. |
 | POST | `/auth/email/start` | — | Required | Body `{"email": "...", "return_to"?: "/path"}`. Requests a magic link (24-hour, single-use). Always returns generic `{"ok": true, "sent": <bool>}` where `sent` indicates whether dispatch succeeded, without revealing account existence. Within the intentional 60-second per-email cooldown, repeat requests return `{"ok": true, "sent": false}`. Separately rate-limited per IP (`email_login_start`). |
@@ -104,13 +157,15 @@ else is ignored.
 | Method | Path | Auth | CSRF | Rate limit | Notes |
 |---|---|---|---|---|---|
 | POST | `/api/projects/` | Required | Required | `project_create` | Creates a project and its first question. Returns `201` with `{project, question}`. |
-| GET | `/api/projects/` | — | — | — | Discover feed. Query: `page` (≥1, default 1), `page_size` (1–50, default 10), `hide_answered` (boolean, signed-in only), `search` (optional keyword, max 100 chars, case-insensitive match on title, description, and question). Deterministically ranked. |
+| GET | `/api/projects/` | — | — | — | Discover feed. Query: `page` (≥1, default 1), `page_size` (1–50, default 10), `hide_answered` (boolean, signed-in only), `search` (optional keyword, max 100 chars, case-insensitive match on title, description, and question), `track_impression` (optional boolean, default false; the Discover page sends true). Deterministically ranked. |
 | GET | `/api/projects/my/list` | Required | — | — | All projects owned by the session user. Each item includes `unread_count`, the number of post-deployment responses not yet marked read, and `last_feedback_at`, an ISO 8601 timestamp for the most recent feedback or `null` when none is recorded. |
 
 `GET /api/projects/my/list` returns a JSON array of the signed-in maker's own projects. Existing item fields are preserved (`id`, `title`, `description`, `url`, `image_url`, `owner_id`, `created_at`, `question_text`, `response_count`, `has_responded`, and `unread_count`). The additive `last_feedback_at` field is serialized as an ISO 8601 datetime when the project has a recorded feedback timestamp, including projects with responses. It is `null` for projects without feedback and for legacy projects that have responses but no stored timestamp; clients must not invent or estimate a date for those rows. The list never includes private feedback suggestion text.
 | GET | `/api/projects/{project_id}` | — | — | — | One project with its active question; `404` if not found. |
 | PATCH | `/api/projects/{project_id}` | Required | Required | `project_update` | Owner-only. Body: `title` (trimmed, non-empty, max 200 characters) and/or `description` (trimmed, max 5000 characters; whitespace-only is stored as `null`), with at least one field set. Returns `200` with the updated project (`ProjectOut`). Only the display title and/or description change: the id-based URL, question, ownership, and responses are untouched. `401` anonymous; `403` non-owner (`You cannot edit this project`); `403` missing/invalid CSRF token; `404` unknown or out-of-range id (`Project not found`); `422` invalid title or description (empty/whitespace title, over 200 characters, explicit `null` title, wrong type, or no fields). |
 | DELETE | `/api/projects/{project_id}` | Required | Required | `project_delete` | Owner-only. `204` on success; `404` if the project does not exist; `403` if you are signed in but not the owner. |
+
+`track_impression=true` is an explicit opt-in sent by the Discover page on every list request, including pagination, search, and `hide_answered`. When it is set, each project actually returned on the page gets one `discover_impressions` increment in a single SQL statement, unless the `User-Agent` matches a conservative automated-client marker list. Ordinary reads — the homepage preview, project-detail recommendations, and API clients — do not increment impressions; the existing `feedback_count` self-heal may still write when stale data is detected. The counter is a best-effort maker-facing reach metric, not billing: reloads and retried requests can count more than once.
 
 #### Paginated Project Feed Response
 
@@ -307,6 +362,7 @@ pointed at the right site.
 | 400 | `{"detail": "Invalid event name"}` | Analytics allowlist rejection. |
 | 400 | `{"detail": "Invalid or missing OAuth state"}` | Missing, expired, forged, or replayed state in `GET /auth/callback`. |
 | 401 | `{"detail": "Not authenticated"}` | Auth required, no session. |
+| 401 | `{"detail": "Invalid or expired session"}` | Session cookie is malformed, tampered, legacy, expired, revoked, or unknown. |
 | 403 | `{"detail": "Invalid or missing CSRF token"}` | Missing/mismatched `X-CSRF-Token`. |
 | 403 | `{"detail": "Not authorized"}` | Signed in but not allowed (e.g., dashboard). |
 | 403 | `{"detail": "You cannot delete this project"}` | Delete attempted by a non-owner. |
@@ -316,6 +372,7 @@ pointed at the right site.
 | 422 | `{"detail": [...]}` | Pydantic validation failure. |
 | 429 | `{"detail": "Too many requests. Please slow down."}` | Rate limit exceeded. |
 | 500 | `{"detail": "Internal server error"}` | Unhandled error; never leaks stack traces. |
+| 503 | `{"detail": "Unable to log out. Please try again."}` | Logout session revocation could not be committed; auth cookies remain intact. |
 
 ## Client Examples
 

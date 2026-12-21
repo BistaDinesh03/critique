@@ -1,9 +1,10 @@
 ﻿import math
 import time
-import ipaddress
 from collections import OrderedDict
 from threading import Lock
-from fastapi import HTTPException, Request, Depends
+from fastapi import HTTPException, Request
+
+from app.client_ip import get_client_ip
 
 _requests = OrderedDict()
 _requests_lock = Lock()
@@ -29,6 +30,8 @@ RATE_LIMITS = {
     "feedback_mark_read": {"max_requests": 60, "window": 300},
     "digest_auth": {"max_requests": 30, "window": 300},
     "digest_run": {"max_requests": 5, "window": 3600},
+    "logout": {"max_requests": 10, "window": 60},
+    "logout_all": {"max_requests": 5, "window": 300},
 }
 
 
@@ -41,21 +44,8 @@ def _sweep_expired(now: float):
 
 
 def _client_ip(request: Request) -> str:
-    """Return the best available client IP for rate-limit keying.
-
-    Prefers the CF-Connecting-IP header, which Cloudflare sets on proxied
-    requests and which clients cannot spoof. Falls back to the TCP peer IP.
-    Does not read the forwarded-for header: Render appends to it rather than
-    stripping it, so trusting it would allow rate-limit bypass by rotation.
-    """
-    cf_ip = request.headers.get("cf-connecting-ip")
-    if cf_ip:
-        try:
-            ipaddress.ip_address(cf_ip)
-            return cf_ip
-        except ValueError:
-            pass
-    return request.client.host if request.client else "unknown"
+    """Return the best available client IP for rate-limit keying."""
+    return get_client_ip(request)
 
 
 def rate_limit(endpoint: str):
