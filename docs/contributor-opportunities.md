@@ -5,7 +5,7 @@ is a starting point, not a reservation. Issue state changes quickly, so confirm
 that an issue is open, unassigned, unclaimed in comments, and not attached to an
 open pull request before you start.
 
-**Last checked against the live tracker:** 2026-12-11.
+**Last checked against the live tracker:** 2026-12-21.
 
 - General guidelines: [CONTRIBUTING.md](../CONTRIBUTING.md)
 - Step-by-step walkthrough: [first-contribution.md](first-contribution.md)
@@ -18,12 +18,8 @@ unassigned, and unclaimed when checked. Verify the live state before claiming.
 
 | Issue | What you'll work on | Area |
 |-------|---------------------|------|
-| [#997](https://github.com/BistaDinesh03/critique/issues/997) | Document the project title-update endpoint in the API reference | Documentation |
-| [#877](https://github.com/BistaDinesh03/critique/issues/877) | Explain the active `hide_answered` filter in the empty state | Frontend |
-| [#907](https://github.com/BistaDinesh03/critique/issues/907) | Use PowerShell-correct virtualenv activation commands in the setup docs | Documentation |
 | [#872](https://github.com/BistaDinesh03/critique/issues/872) | Extend the back-to-top control to My Projects and Project Detail | Frontend |
 | [#861](https://github.com/BistaDinesh03/critique/issues/861) | Add `srcset` and `sizes` to project card images | Frontend, performance |
-| [#858](https://github.com/BistaDinesh03/critique/issues/858) | Add a "skip to content" focusable link | Accessibility |
 | [#859](https://github.com/BistaDinesh03/critique/issues/859) | Add client-side form submission validation feedback | Frontend |
 | [#836](https://github.com/BistaDinesh03/critique/issues/836) | Add a public Privacy & Data page | Documentation, security |
 
@@ -38,7 +34,6 @@ touch more of the codebase. They are not first-task material.
 | [#83](https://github.com/BistaDinesh03/critique/issues/83) | Use one shared client-IP helper | Backend |
 | [#84](https://github.com/BistaDinesh03/critique/issues/84) | Purge expired email login tokens | Backend |
 | [#104](https://github.com/BistaDinesh03/critique/issues/104) | Remove duplicated rules from `static/shared.css` | Frontend |
-| [#105](https://github.com/BistaDinesh03/critique/issues/105) | Fix the orphaned native Share button | Frontend |
 | [#150](https://github.com/BistaDinesh03/critique/issues/150) | Serve a branded HTML 500 page | Frontend |
 | [#200](https://github.com/BistaDinesh03/critique/issues/200) | Add render coverage for Discover pagination | Tests |
 | [#250](https://github.com/BistaDinesh03/critique/issues/250) | Isolate the backend test database per test | Tests |
@@ -47,17 +42,12 @@ touch more of the codebase. They are not first-task material.
 | [#524](https://github.com/BistaDinesh03/critique/issues/524) | Add Playwright smoke tests for critical flows | Tests |
 | [#709](https://github.com/BistaDinesh03/critique/issues/709) | Add a cache for public project listings | Backend, performance |
 | [#769](https://github.com/BistaDinesh03/critique/issues/769) | Add visual baselines for project detail and results | Tests |
-| [#999](https://github.com/BistaDinesh03/critique/issues/999) | Add the protected `POST /internal/digests/run` endpoint (sub-issue of #569) | Backend, growth |
 
 ## Work in progress — please don't duplicate
 
-Do not start these without asking on the issue first.
-
-| Issue | Why it is not available |
-|-------|-------------------------|
-| [#996](https://github.com/BistaDinesh03/critique/issues/996) | Open PR [#1003](https://github.com/BistaDinesh03/critique/pull/1003) implements it. |
-| [#998](https://github.com/BistaDinesh03/critique/issues/998) | Open PR [#1002](https://github.com/BistaDinesh03/critique/pull/1002) implements it. |
-| [#1000](https://github.com/BistaDinesh03/critique/issues/1000) | Open PR [#1001](https://github.com/BistaDinesh03/critique/pull/1001) implements it. |
+At the last check none of the issues below was claimed or had an open pull
+request, so no issue is listed here. Check the live sources before starting
+anything, and do not start an issue that someone has claimed in a comment.
 
 ## How to claim an issue
 
