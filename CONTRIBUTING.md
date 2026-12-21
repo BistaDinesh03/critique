@@ -83,7 +83,9 @@ paths that need tests. It does not measure frontend JavaScript coverage.
 ### Run selected tests
 
 For a faster feedback loop while working on a focused change, run a single
-test file, a specific test function, or tests matching a keyword:
+test file, a specific test function, or tests matching a keyword (see
+[docs/test-coverage-map.md](docs/test-coverage-map.md) for which test files
+cover each route and page):
 
 ```bash
 python -m pytest tests/test_main.py -q

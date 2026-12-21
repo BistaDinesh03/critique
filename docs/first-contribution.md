@@ -61,6 +61,8 @@ $env:GITHUB_CLIENT_ID='ci-test-client-id'
 python -m pytest tests/ -q
 ```
 
+See the [Test Coverage Map](test-coverage-map.md) to find the focused test files for a specific page or route.
+
 ## Making Changes
 
 1. Create a branch from `main`:
