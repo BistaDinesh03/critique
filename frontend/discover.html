@@ -962,6 +962,18 @@
         }
 
         let latestLoadId = 0;
+        let lastTrackedSearchTerm = '';
+
+        function trackDiscoverSearch(term, total) {
+            if (!term || term === lastTrackedSearchTerm) return;
+            lastTrackedSearchTerm = term;
+            const analytics = window.CritiqueAnalytics;
+            if (!analytics || typeof analytics.trackEvent !== 'function') return;
+            analytics.trackEvent('discover_search_completed', null);
+            if (total === 0) {
+                analytics.trackEvent('discover_search_zero_results', null);
+            }
+        }
 
         async function loadProjects(page) {
             const requestId = ++latestLoadId;
@@ -986,6 +998,7 @@
                 if (requestId !== latestLoadId) return;
                 totalPages = data.total_pages;
                 lastTotal = typeof data.total === 'number' ? data.total : null;
+                trackDiscoverSearch(searchTerm, lastTotal);
                 if (data.items.length === 0) { showEmpty(); } else { showProjects(data.items); }
             } catch (error) {
                 if (requestId !== latestLoadId) return;
