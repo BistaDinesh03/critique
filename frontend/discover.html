@@ -572,24 +572,64 @@
                 .replace(/'/g, '&#39;');
         }
 
+        const DISCOVER_MAX_SEARCH_TOKENS = 5;
+
+        function searchHighlightTokens(query) {
+            if (typeof query !== 'string') return [];
+            const tokens = [];
+            const seen = new Set();
+            const words = query.trim().split(/\s+/).slice(0, DISCOVER_MAX_SEARCH_TOKENS);
+            for (let i = 0; i < words.length; i++) {
+                const word = words[i];
+                if (!word) continue;
+                const key = word.toLowerCase();
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    tokens.push(word);
+                }
+            }
+            return tokens;
+        }
+
+        function escapeRegExp(value) {
+            return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }
+
         function highlightSearchTerm(value, query) {
             const raw = value === null || value === undefined ? '' : String(value);
-            const term = typeof query === 'string' ? query.trim() : '';
-            if (!term) return escapeHtml(raw);
-            const lowerRaw = raw.toLowerCase();
-            const lowerTerm = term.toLowerCase();
+            const tokens = searchHighlightTokens(query);
+            if (!tokens.length) return escapeHtml(raw);
+            // Scan the original text with an escaped case-insensitive regex so
+            // match indices always refer to the unstyled string. Lowercasing
+            // first can change string length (e.g. U+0130) and misalign slices.
+            const candidates = tokens
+                .map(function(token, index) {
+                    return { token: token, order: index };
+                })
+                .sort(function(a, b) {
+                    return b.token.length - a.token.length || a.order - b.order;
+                });
+            const pattern = new RegExp(
+                candidates.map(function(candidate) {
+                    return escapeRegExp(candidate.token);
+                }).join('|'),
+                'gi'
+            );
             let result = '';
-            let pos = 0;
-            while (pos < raw.length) {
-                const idx = lowerRaw.indexOf(lowerTerm, pos);
-                if (idx === -1) {
-                    result += escapeHtml(raw.slice(pos));
-                    break;
+            let last = 0;
+            let match;
+            while ((match = pattern.exec(raw)) !== null) {
+                if (!match[0].length) {
+                    pattern.lastIndex += 1;
+                    continue;
                 }
-                if (idx > pos) result += escapeHtml(raw.slice(pos, idx));
-                result += '<mark class="search-highlight">' + escapeHtml(raw.slice(idx, idx + term.length)) + '</mark>';
-                pos = idx + term.length;
+                if (match.index > last) result += escapeHtml(raw.slice(last, match.index));
+                result += '<mark class="search-highlight">' +
+                    escapeHtml(match[0]) +
+                    '</mark>';
+                last = match.index + match[0].length;
             }
+            if (last < raw.length) result += escapeHtml(raw.slice(last));
             return result;
         }
 
