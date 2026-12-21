@@ -152,6 +152,8 @@ def get_analytics_dashboard(
     total_share_copy_link = count_event("share_copy_link")
     total_share_copy_post = count_event("share_copy_post")
     total_share_option_clicked = count_event("share_option_clicked")
+    total_discover_search_completed = count_event("discover_search_completed")
+    total_discover_search_zero_results = count_event("discover_search_zero_results")
     total_login_succeeded = count_event("login_succeeded")
     total_account_created = count_event("account_created")
     total_email_link_opened = count_event("email_link_opened")
@@ -327,6 +329,8 @@ def get_analytics_dashboard(
             "share_copy_link": total_share_copy_link,
             "share_copy_post": total_share_copy_post,
             "share_option_clicked": total_share_option_clicked,
+            "discover_search_completed": total_discover_search_completed,
+            "discover_search_zero_results": total_discover_search_zero_results,
             "published_projects": len(published_project_ids),
             "published_projects_with_any_share": len(shared_project_ids),
             "published_projects_with_first_feedback": len(first_feedback_project_ids),
@@ -416,8 +420,8 @@ def get_analytics_dashboard(
                 len(first_feedback_project_ids), len(published_project_ids)
             ),
             "discover_search_zero_results_per_discover_search_completed": _pct(
-                counts.get("discover_search_zero_results", 0),
-                counts.get("discover_search_completed", 0),
+                total_discover_search_zero_results,
+                total_discover_search_completed,
             ),
         },
         "labels": {
