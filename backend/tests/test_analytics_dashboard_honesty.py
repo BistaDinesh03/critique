@@ -444,7 +444,7 @@ def test_dashboard_response_shape_and_documented_corrections(dashboard):
         "timezone",
     }
     # Ratio keys stay stable for existing consumers; unavailable values are null.
-    assert len(data["event_ratios"]) == 43
+    assert len(data["event_ratios"]) == 44
     assert all(isinstance(key, str) for key in data["event_ratios"])
     assert "event counts" in data["labels"]["event_ratios"].lower()
     assert "not unique-user conversion rates" in data["labels"]["event_ratios"]
