@@ -2,10 +2,12 @@ import html
 from datetime import date
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
-from app.models import Project
+from app.models import Project, Question, Response as FeedbackResponse
+from app.routes_projects import _latest_active_question_subquery
 
 router = APIRouter(tags=["seo"])
 
@@ -67,10 +69,35 @@ def sitemap_xml(db: Session = Depends(get_db)):
     return Response(content=xml, media_type="application/xml")
 
 
+def _response_count_text(response_count: int) -> str:
+    if response_count == 0:
+        return "No responses yet - be the first to give feedback."
+    if response_count == 1:
+        return "1 response so far."
+    return f"{response_count} responses so far."
+
+
 @router.get("/feed.xml", response_class=Response)
 def rss_feed(db: Session = Depends(get_db)):
-    projects = (
-        db.query(Project)
+    question_subq = _latest_active_question_subquery(db)
+    response_count_subq = (
+        db.query(
+            Question.project_id,
+            func.count(FeedbackResponse.id).label("response_count"),
+        )
+        .join(FeedbackResponse, FeedbackResponse.question_id == Question.id)
+        .group_by(Question.project_id)
+        .subquery()
+    )
+
+    rows = (
+        db.query(
+            Project,
+            question_subq.c.question_text,
+            func.coalesce(response_count_subq.c.response_count, 0).label("response_count"),
+        )
+        .outerjoin(question_subq, question_subq.c.project_id == Project.id)
+        .outerjoin(response_count_subq, response_count_subq.c.project_id == Project.id)
         .order_by(Project.created_at.desc())
         .limit(50)
         .all()
@@ -78,10 +105,16 @@ def rss_feed(db: Session = Depends(get_db)):
 
     origin = site_url()
     items = []
-    for p in projects:
-        title = html.escape(p.title)
+    for p, question_text, response_count in rows:
+        title = html.escape(p.title, quote=True)
         link = f"{origin}/project/{p.id}"
-        desc = html.escape(p.description or "")
+        desc_parts = []
+        if p.description:
+            desc_parts.append(p.description)
+        if question_text:
+            desc_parts.append(f"Question: {question_text}")
+        desc_parts.append(_response_count_text(int(response_count or 0)))
+        desc = html.escape("\n".join(desc_parts), quote=True)
         pub_date = p.created_at.strftime("%a, %d %b %Y %H:%M:%S GMT") if p.created_at else ""
         items.append(
             f"    <item>\n"
@@ -101,9 +134,9 @@ def rss_feed(db: Session = Depends(get_db)):
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<rss version="2.0">\n'
         '  <channel>\n'
-        f'    <title>{html.escape(settings.APP_NAME)}</title>\n'
+        f'    <title>{html.escape(settings.APP_NAME, quote=True)}</title>\n'
         f'    <link>{origin}/discover</link>\n'
-        f'    <description>New projects waiting for feedback on {html.escape(settings.APP_NAME)}</description>\n'
+        f'    <description>New projects waiting for feedback on {html.escape(settings.APP_NAME, quote=True)}</description>\n'
         f'    <language>en</language>{items_xml}\n'
         '  </channel>\n'
         '</rss>\n'
