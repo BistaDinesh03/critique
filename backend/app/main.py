@@ -244,6 +244,7 @@ def _page_response(
     status_code: int = 200,
     title: Optional[str] = None,
     description: Optional[str] = None,
+    json_ld: Optional[str] = None,
 ) -> HTMLResponse:
     """Serve a frontend page, stamping early auth state when a valid session
     cookie accompanies the request (signature + age only, no DB lookup)."""
@@ -268,6 +269,12 @@ def _page_response(
         canonical_tag = f'<link rel="canonical" href="{canonical_url}">'
         if "</head>" in html and 'rel="canonical"' not in html:
             html = html.replace("</head>", f"    {canonical_tag}\n</head>", 1)
+        if json_ld and "</head>" in html:
+            html = html.replace(
+                "</head>",
+                f'    <script type="application/ld+json">{json_ld}</script>\n</head>',
+                1,
+            )
     if session_cookie_is_valid(request):
         html = html.replace(
             "</head>", _EARLY_AUTH_SCRIPT + _EARLY_AUTH_STYLE + "</head>", 1
