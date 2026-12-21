@@ -915,7 +915,7 @@
             let downloadLink = null;
             let objectUrl = null;
             try {
-                const response = await fetch(
+                const response = await fetchWithTimeout(
                     '/api/projects/' + encodeURIComponent(String(projectId)) + '/results.csv',
                     { credentials: 'same-origin' }
                 );
@@ -947,7 +947,11 @@
                 downloadLink.remove();
                 downloadLink = null;
             } catch (error) {
-                showCsvDownloadError('Could not download the CSV. Please try again.');
+                if (error && (error.isTimeout || error.name === 'AbortError')) {
+                    showCsvDownloadError('CSV download timed out. Please try again.');
+                } else {
+                    showCsvDownloadError('Could not download the CSV. Please try again.');
+                }
             } finally {
                 if (downloadLink) downloadLink.remove();
                 isCsvDownloadInProgress = false;
