@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Response as FastAPIResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import func, update, or_
+from sqlalchemy import case, func, update, or_
 from app.database import get_db, in_int64_range
 from app.models import (
     AnalyticsEvent,
@@ -56,6 +56,23 @@ def _looks_automated(user_agent: str) -> bool:
     """Whether this User-Agent is an obvious crawler or automated client."""
     ua = (user_agent or "").lower()
     return any(marker in ua for marker in _AUTOMATED_USER_AGENT_MARKERS)
+
+
+_MAX_SEARCH_TOKENS = 5
+
+
+def _escape_like(value: str) -> str:
+    """Escape LIKE wildcards so user input is matched literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _search_tokens(search: str) -> list[str]:
+    """Split a normalized query into bounded non-empty whitespace tokens."""
+    return search.split()[:_MAX_SEARCH_TOKENS]
+
+
+def _like_pattern(value: str) -> str:
+    return f"%{_escape_like(value)}%"
 
 
 def _latest_active_question_subquery(db: Session):
@@ -212,17 +229,52 @@ def list_projects(
 
     # Optional keyword search across the meaningful project fields. Applied in
     # SQL so the result set (and pagination count) only contains matches, rather
-    # than loading every project into memory. Wildcards in the user input are
-    # escaped so "%" and "_" are matched literally.
+    # than loading every project into memory. Every whitespace token must match
+    # at least one field (AND across tokens, OR across fields), and wildcards in
+    # each token are escaped so "%", "_" and "\" are matched literally.
+    search_tokens = []
     if search:
-        escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = f"%{escaped}%"
-        projects_query = projects_query.filter(
-            or_(
-                Project.title.ilike(pattern, escape="\\"),
-                Project.description.ilike(pattern, escape="\\"),
-                question_subq.c.question_text.ilike(pattern, escape="\\"),
+        search_tokens = _search_tokens(search)
+        for token in search_tokens:
+            pattern = _like_pattern(token)
+            projects_query = projects_query.filter(
+                or_(
+                    Project.title.ilike(pattern, escape="\\"),
+                    Project.description.ilike(pattern, escape="\\"),
+                    question_subq.c.question_text.ilike(pattern, escape="\\"),
+                )
             )
+
+        # Relevance tiers for deterministic ordering when a search is present:
+        # 0 contiguous full phrase, 1 any token in title, 2 any token in
+        # question, 3 description-only match. The existing ranking score and
+        # project id remain the tie-breakers inside each tier.
+        phrase_pattern = _like_pattern(" ".join(search_tokens))
+        phrase_match = or_(
+            Project.title.ilike(phrase_pattern, escape="\\"),
+            Project.description.ilike(phrase_pattern, escape="\\"),
+            question_subq.c.question_text.ilike(phrase_pattern, escape="\\"),
+        )
+        title_match = or_(
+            *[
+                Project.title.ilike(_like_pattern(token), escape="\\")
+                for token in search_tokens
+            ]
+        )
+        question_match = or_(
+            *[
+                question_subq.c.question_text.ilike(_like_pattern(token), escape="\\")
+                for token in search_tokens
+            ]
+        )
+        search_relevance = case(
+            (phrase_match, 0),
+            (title_match, 1),
+            (question_match, 2),
+            else_=3,
+        )
+        projects_query = projects_query.add_columns(
+            search_relevance.label("search_relevance")
         )
 
     projects = projects_query.order_by(Project.id.asc()).all()
@@ -230,7 +282,12 @@ def list_projects(
     # Filter eligible and rank
     ranked_items = []
     feedback_count_changed = False
-    for project, question_text, response_count in projects:
+    for row in projects:
+        if search_tokens:
+            project, question_text, response_count, relevance = row
+        else:
+            project, question_text, response_count = row
+            relevance = 0
         # Exclude user's own projects from Discover
         if current_user and project.owner_id == current_user.id:
             continue
@@ -266,10 +323,14 @@ def list_projects(
             "response_count": response_count,
             "score": score,
             "match_reason": match_reason,
+            "relevance": relevance,
         })
 
-    # Sort by score descending with project id ascending as deterministic tie-breaker
-    ranked_items.sort(key=lambda x: (-x["score"], x["project"].id))
+    # Sort by relevance tier (when searching), then score descending, with
+    # project id ascending as the deterministic final tie-breaker.
+    ranked_items.sort(
+        key=lambda x: (x["relevance"], -x["score"], x["project"].id)
+    )
 
     # Apply diversity: max 1 project per owner in first 6 results
     first_six = []
