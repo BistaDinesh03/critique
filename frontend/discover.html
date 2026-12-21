@@ -308,6 +308,21 @@
             margin-top: 0;
         }
 
+        .search-highlight {
+            background: rgba(250, 204, 21, 0.35);
+            color: inherit;
+            border-radius: 2px;
+            padding: 0 2px;
+            font-weight: 600;
+            text-decoration: underline;
+            text-decoration-thickness: 1.5px;
+            text-underline-offset: 2px;
+        }
+
+        [data-theme="dark"] .search-highlight {
+            background: rgba(250, 204, 21, 0.25);
+        }
+
         .card-share-host .share-native {
             margin-top: 0;
             margin-bottom: var(--space-2);
@@ -555,6 +570,27 @@
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#39;');
+        }
+
+        function highlightSearchTerm(value, query) {
+            const raw = value === null || value === undefined ? '' : String(value);
+            const term = typeof query === 'string' ? query.trim() : '';
+            if (!term) return escapeHtml(raw);
+            const lowerRaw = raw.toLowerCase();
+            const lowerTerm = term.toLowerCase();
+            let result = '';
+            let pos = 0;
+            while (pos < raw.length) {
+                const idx = lowerRaw.indexOf(lowerTerm, pos);
+                if (idx === -1) {
+                    result += escapeHtml(raw.slice(pos));
+                    break;
+                }
+                if (idx > pos) result += escapeHtml(raw.slice(pos, idx));
+                result += '<mark class="search-highlight">' + escapeHtml(raw.slice(idx, idx + term.length)) + '</mark>';
+                pos = idx + term.length;
+            }
+            return result;
         }
 
         // Discover card sharing reuses the existing CritiqueShare module. The
@@ -837,10 +873,10 @@
                 card.innerHTML = screenshotHtml +
                     '<div class="project-card-body">' +
                     '<h2 class="project-title"><a href="/project/' +
-                    escapeHtml(project.id) + '">' + escapeHtml(project.title) +
+                    escapeHtml(project.id) + '">' + highlightSearchTerm(project.title, searchTerm) +
                     '</a></h2>' +
-                    '<p class="project-description">' + escapeHtml(description) + '</p>' +
-                    '<div class="question-box"><div class="question-label">The Question</div><div class="question-text">' + escapeHtml(questionText) + '</div></div>' +
+                    '<p class="project-description">' + highlightSearchTerm(description, searchTerm) + '</p>' +
+                    '<div class="question-box"><div class="question-label">The Question</div><div class="question-text">' + highlightSearchTerm(questionText, searchTerm) + '</div></div>' +
                     '<div class="card-footer"><span class="response-count">' + cardMeta(project, responseCount) + '</span>' +
                     '<div class="card-footer-actions">' + shareButtonHtml +
                     '<a href="/project/' + project.id + '" class="btn btn-primary" aria-label="Give feedback on ' + escapeHtml(project.title) + '">Give feedback &rarr;</a></div></div>' +
