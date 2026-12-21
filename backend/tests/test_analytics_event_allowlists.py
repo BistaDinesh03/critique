@@ -86,9 +86,9 @@ def test_client_and_server_event_classifications_are_disjoint_and_complete():
         "Events cannot be both client-trackable and server-authoritative: "
         f"{sorted(client_events & server_events)}"
     )
-    assert len(client_events) == 38
+    assert len(client_events) == 40
     assert len(server_events) == 13
-    assert len(client_events | server_events) == 51
+    assert len(client_events | server_events) == 53
 
 
 def test_client_allowlist_contains_no_server_authoritative_events():
