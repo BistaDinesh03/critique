@@ -222,3 +222,58 @@ def test_project_detail_project_failure_keeps_full_page_retry(tmp_path):
         assert "error-state" in classes
         assert any(m["text"] == "Try again" for m in result["createdMeta"])
         assert "responses-retry" not in result["ids"]
+
+
+def test_project_detail_page_emits_valid_jsonld(monkeypatch):
+    import re
+    from app.config import settings
+    from app.database import SessionLocal
+    from app.models import Project, User
+    from app.main import app
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(settings, "APP_URL", "https://example.test")
+    db = SessionLocal()
+    try:
+        user = User(github_id=777001, username="jsonld_maker")
+        db.add(user)
+        db.flush()
+        project = Project(
+            title='Quote " & </script><script>alert(1)</script>\nLine2',
+            description="Desc with <tag> & 'quotes'",
+            owner_id=user.id,
+        )
+        db.add(project)
+        db.commit()
+        db.refresh(project)
+        project_id = project.id
+    finally:
+        db.close()
+
+    client = TestClient(app)
+    res = client.get(f"/project/{project_id}")
+    assert res.status_code == 200
+    scripts = re.findall(
+        r'<script type="application/ld\+json">(.*?)</script>',
+        res.text,
+        flags=re.DOTALL,
+    )
+    assert len(scripts) == 1
+    assert "</script>" not in scripts[0]
+    data = json.loads(scripts[0])
+    assert data["@context"] == "https://schema.org"
+    assert data["@type"] == "CreativeWork"
+    assert data["name"] == 'Quote " & </script><script>alert(1)</script>\nLine2'
+    assert data["description"] == "Desc with <tag> & 'quotes'"
+    assert data["url"] == f"https://example.test/project/{project_id}"
+    assert data["isPartOf"]["url"] == "https://example.test/"
+    assert "dateCreated" in data
+    assert "aggregateRating" not in data
+
+    results_res = client.get(f"/project/{project_id}/results")
+    assert results_res.status_code == 200
+    assert "application/ld+json" not in results_res.text
+
+    not_found_res = client.get("/project/999999999")
+    assert not_found_res.status_code == 404
+    assert "application/ld+json" not in not_found_res.text
