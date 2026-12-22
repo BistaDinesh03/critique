@@ -87,6 +87,7 @@ def test_project_detail_required_and_error_elements(tmp_path):
             {
                 "evaluate": (
                     "(function() {"
+                    "  var form = document.getElementById('response-form');"
                     "  var c1 = document.getElementById('c1');"
                     "  var u1 = document.getElementById('u1');"
                     "  var s = document.getElementById('suggestion');"
@@ -94,6 +95,7 @@ def test_project_detail_required_and_error_elements(tmp_path):
                     "  var ue = document.getElementById('would-use-error');"
                     "  var se = document.getElementById('suggestion-error');"
                     "  return {"
+                    "    formNoValidate: form.hasAttribute('novalidate'),"
                     "    c1Required: c1.hasAttribute('required'),"
                     "    u1Required: u1.hasAttribute('required'),"
                     "    suggestionDescribedBy: s.getAttribute('aria-describedby'),"
@@ -116,6 +118,7 @@ def test_project_detail_required_and_error_elements(tmp_path):
         location="/project/10",
     )
     st = result["values"]["state"]
+    assert st["formNoValidate"] is True
     assert st["c1Required"] is True
     assert st["u1Required"] is True
     assert st["suggestionDescribedBy"] == "suggestion-privacy-note suggestion-followup-hint"
@@ -499,3 +502,153 @@ def test_my_projects_server_422_sets_aria_invalid(tmp_path):
         "invalid": "true",
         "describedBy": "title-error-2",
     }
+
+
+def _find_free_port():
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _start_local_server(port):
+    import os
+    import sys
+    import time
+    import urllib.request
+
+    base_url = f"http://127.0.0.1:{port}"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+        cwd=str(BACKEND_DIR),
+        env={**os.environ, "GITHUB_CLIENT_ID": os.environ.get("GITHUB_CLIENT_ID", "ci-test-client-id")},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    for _ in range(30):
+        try:
+            urllib.request.urlopen(base_url + "/health", timeout=2)
+            return proc, base_url
+        except Exception:
+            time.sleep(0.5)
+    proc.terminate()
+    proc.wait(timeout=5)
+    raise RuntimeError("Local uvicorn server failed to become ready")
+
+
+def test_project_detail_browser_submit_shows_inline_validation_errors():
+    """Real-browser test verifying novalidate lets custom validation run on Submit."""
+    try:
+        from playwright.sync_api import expect, sync_playwright
+    except Exception:
+        pytest.skip("playwright not installed")
+
+    import re
+
+    port = _find_free_port()
+    proc, base_url = _start_local_server(port)
+    submitted_posts = []
+    try:
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch()
+            except Exception:
+                pytest.skip("chromium not available")
+            try:
+                ctx = browser.new_context()
+                page = ctx.new_page()
+
+                def _json(route, body, status=200):
+                    route.fulfill(
+                        status=status,
+                        content_type="application/json",
+                        body=json.dumps(body),
+                    )
+
+                page.route(
+                    re.compile(r".*/project/10(?:\?.*)?$"),
+                    lambda route: route.fulfill(
+                        status=200,
+                        content_type="text/html; charset=utf-8",
+                        body=(FRONTEND_DIR / "project_detail.html").read_text(encoding="utf-8"),
+                    ),
+                )
+                page.route(
+                    re.compile(r".*/auth/check(?:\?.*)?$"),
+                    lambda route: _json(route, {"authenticated": False}),
+                )
+                page.route(
+                    re.compile(r".*/api/projects/10(?:\?.*)?$"),
+                    lambda route: _json(route, PROJECT_DETAIL_DATA),
+                )
+
+                def _handle_responses(route):
+                    if route.request.method == "POST":
+                        submitted_posts.append(route.request.url)
+                        _json(route, {"detail": "should not submit"}, status=400)
+                        return
+                    _json(route, [])
+
+                page.route(
+                    re.compile(r".*/api/projects/10/responses(?:\?.*)?$"),
+                    _handle_responses,
+                )
+
+                page.goto(f"{base_url}/project/10")
+                form = page.locator("#response-form")
+                expect(form).to_be_visible()
+                expect(form).to_have_attribute("novalidate", "")
+                expect(page.locator("#c1")).to_have_attribute("required", "")
+                expect(page.locator("#u1")).to_have_attribute("required", "")
+
+                # Submit with both required radio groups empty.
+                page.locator("#submit-btn").click()
+
+                clarity_error = page.locator("#clarity-error")
+                would_use_error = page.locator("#would-use-error")
+                message = page.locator("#message")
+
+                expect(clarity_error).to_be_visible()
+                expect(clarity_error).to_contain_text("clear")
+                expect(page.locator("#clarity-fieldset")).to_have_attribute("aria-invalid", "true")
+                expect(page.locator("#clarity-fieldset")).to_have_attribute("aria-describedby", "clarity-error")
+                expect(page.locator("#c1")).to_have_attribute("aria-invalid", "true")
+                expect(page.locator("#c1")).to_have_attribute("aria-describedby", "clarity-error")
+
+                expect(would_use_error).to_be_visible()
+                expect(would_use_error).to_contain_text("use")
+                expect(page.locator("#would-use-fieldset")).to_have_attribute("aria-invalid", "true")
+                expect(page.locator("#would-use-fieldset")).to_have_attribute("aria-describedby", "would-use-error")
+                expect(page.locator("#u1")).to_have_attribute("aria-invalid", "true")
+                expect(page.locator("#u1")).to_have_attribute("aria-describedby", "would-use-error")
+
+                expect(message).to_be_visible()
+                expect(message).to_have_text("Please answer both required questions before submitting.")
+                assert submitted_posts == []
+
+                # Select only clarity (partially filled) and click Submit again.
+                page.locator("label.radio-card", has=page.locator("#c1")).click()
+                page.locator("#submit-btn").click()
+
+                expect(clarity_error).to_be_hidden()
+                expect(page.locator("#clarity-fieldset")).not_to_have_attribute("aria-invalid", "true")
+                expect(page.locator("#clarity-fieldset")).not_to_have_attribute("aria-describedby", "clarity-error")
+                expect(page.locator("#c1")).not_to_have_attribute("aria-invalid", "true")
+
+                expect(would_use_error).to_be_visible()
+                expect(page.locator("#would-use-fieldset")).to_have_attribute("aria-invalid", "true")
+                expect(page.locator("#would-use-fieldset")).to_have_attribute("aria-describedby", "would-use-error")
+                expect(page.locator("#u1")).to_have_attribute("aria-invalid", "true")
+                expect(page.locator("#u1")).to_have_attribute("aria-describedby", "would-use-error")
+
+                expect(message).to_be_visible()
+                expect(message).to_have_text("Please answer both required questions before submitting.")
+                assert submitted_posts == []
+
+                ctx.close()
+            finally:
+                browser.close()
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
