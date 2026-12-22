@@ -165,6 +165,13 @@ def create_project_with_question(
     )
     db.add(project)
     try:
+        db.flush()
+        question = Question(
+            text=question_data.text,
+            project_id=project.id,
+            is_active=True,
+        )
+        db.add(question)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -188,14 +195,6 @@ def create_project_with_question(
                     return ProjectWithQuestion(project=existing, question=existing_q)
         raise
     db.refresh(project)
-
-    question = Question(
-        text=question_data.text,
-        project_id=project.id,
-        is_active=True,
-    )
-    db.add(question)
-    db.commit()
     db.refresh(question)
 
     # Authoritative server-side publication event. Emitted only after the
