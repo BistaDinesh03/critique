@@ -98,10 +98,38 @@ def test_privacy_page_contains_accurate_sections():
         "ProjectView",
         "AnalyticsEvent",
         "EmailLoginToken",
+        "MakerNotificationPreference",
+        "MakerNotification",
+        "MakerFeedbackEvent",
+        "MakerNotificationAttempt",
+        "DigestDeliveredResponse",
+        "token_nonce",
+        "unsubscribe_token_hash",
+        "question_id",
         "ip_hash",
         "requester_ip_hash",
     ):
         assert term in body, f"Missing expected data term: {term}"
+
+    # Accurate unsubscribe token wording (raw nonce vs hashed token)
+    assert "raw random nonce" in body
+    assert "hashed unsubscribe token nonce" not in body
+
+    # Public responses endpoint includes id
+    assert "each response's <code>id</code>, <code>clarity</code>" in body
+
+    # Browser storage disclosures (stay in the browser)
+    for key in (
+        "critique-theme",
+        "critique_feedback_*",
+        "critique_feedback_&lt;projectId&gt;_email_fallback",
+        "60-minute TTL",
+        "critique_project_draft",
+        "critique_responded_*",
+        "critique_discover_scroll",
+        "critique_discover_page",
+    ):
+        assert key in body, f"Missing expected browser storage term: {key}"
 
     # Cookies and no third-party trackers
     assert "critique_session" in body
