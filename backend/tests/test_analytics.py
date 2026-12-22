@@ -148,6 +148,7 @@ def test_dashboard_event_ratios_naming():
             "feedback_notification_failed_per_feedback_notification_queued",
             "published_projects_with_any_share_per_project_published",
             "published_projects_with_first_feedback_per_project_published",
+            "discover_search_zero_results_per_discover_search_completed",
         }
         assert set(ratios.keys()) == expected_fields
     finally:
@@ -283,6 +284,8 @@ DASHBOARD_TOTALS_KEYS = {
     "share_option_clicked",
     "maker_results_page_viewed",
     "maker_my_projects_viewed",
+    "discover_search_completed",
+    "discover_search_zero_results",
     "published_projects",
     "published_projects_with_any_share",
     "published_projects_with_first_feedback",
@@ -334,6 +337,7 @@ DASHBOARD_RATIO_KEYS = {
     "feedback_notification_failed_per_feedback_notification_queued",
     "published_projects_with_any_share_per_project_published",
     "published_projects_with_first_feedback_per_project_published",
+    "discover_search_zero_results_per_discover_search_completed",
 }
 
 
@@ -514,6 +518,8 @@ def test_dashboard_ratios_from_a_controlled_fixture():
             "share_option_clicked": 3,
             "maker_results_page_viewed": 0,
             "maker_my_projects_viewed": 0,
+            "discover_search_completed": 0,
+            "discover_search_zero_results": 0,
             "published_projects": 0,
             "published_projects_with_any_share": 0,
             "published_projects_with_first_feedback": 0,
@@ -571,6 +577,7 @@ def test_dashboard_ratios_from_a_controlled_fixture():
             "feedback_notification_failed_per_feedback_notification_queued": None,
             "published_projects_with_any_share_per_project_published": None,
             "published_projects_with_first_feedback_per_project_published": None,
+            "discover_search_zero_results_per_discover_search_completed": None,
         }
     finally:
         app.dependency_overrides.pop(override, None)

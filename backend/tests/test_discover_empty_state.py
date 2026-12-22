@@ -342,3 +342,141 @@ def test_search_edits_replace_the_history_entry_and_navigation_pushes(tmp_path):
         ["push", "/discover?search=landing+page&hide_answered=1"],
         ["replace", "/discover?hide_answered=1"],
     ]
+
+
+def test_discover_search_analytics_privacy_and_dedup(tmp_path):
+    """Real analytics.js path emits privacy-safe URLs once per distinct non-empty term."""
+    capture_analytics_fetch = """
+    window.__trackedUrls = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/analytics/track') === 0) {
+            window.__trackedUrls.push(url);
+            return Promise.resolve({ ok: true, status: 200, json: function() { return Promise.resolve({ ok: true }); } });
+        }
+        return origFetch(url, opts);
+    };
+    """
+    fetch_routes = {
+        "/api/projects/?page=1&page_size=9&search=secretterm&track_impression=true": {
+            "status": 200,
+            "body": {"items": [{"id": 1, "title": "P1", "question_text": "Q1?"}], "total": 1, "total_pages": 2},
+        },
+        "/api/projects/?page=2&page_size=9&search=secretterm&track_impression=true": {
+            "status": 200,
+            "body": {"items": [{"id": 2, "title": "P2", "question_text": "Q2?"}], "total": 1, "total_pages": 2},
+        },
+        "/api/projects/?page=1&page_size=9&search=missingterm&track_impression=true": {
+            "status": 200,
+            "body": {"items": [], "total": 0, "total_pages": 1},
+        },
+        "/api/projects/?page=1&page_size=9&track_impression=true": {
+            "status": 200,
+            "body": {"items": [], "total": 0, "total_pages": 1},
+        },
+    }
+    calls = [
+        {"evaluate": capture_analytics_fetch},
+        {"fn": "loadProjects", "args": [1]},
+        {"fn": "loadProjects", "args": [1]},
+        {"fn": "changePage", "args": [1]},
+        {"fn": "setSearch", "args": ["missingterm"]},
+        {"fn": "setSearch", "args": ["   "]},
+        {"evaluate": "window.__trackedUrls", "as": "urls"},
+    ]
+    result = run_harness(
+        tmp_path,
+        "discover.html",
+        calls,
+        fetch=fetch_routes,
+        location="/discover?search=secretterm",
+        read={"byId": "project-list"},
+    )
+    initial_track_urls = [
+        r["url"] for r in result.get("initialRequests", [])
+        if r.get("url", "").startswith("/api/analytics/track")
+        and "discover_search_" in r.get("url", "")
+    ]
+    initial_events = [u.split("event_name=")[1].split("&")[0] for u in initial_track_urls]
+    assert initial_events == ["discover_search_completed"]
+    for u in initial_track_urls:
+        assert "secretterm" not in u
+        param_keys = {p.split("=")[0] for p in u.split("?")[1].split("&")}
+        assert param_keys == {"event_name", "event_key"}
+
+    urls = result["values"]["urls"]
+    events = [u.split("event_name=")[1].split("&")[0] for u in urls]
+    assert events == [
+        "discover_search_completed",
+        "discover_search_zero_results",
+    ]
+    for u in urls:
+        assert "secretterm" not in u
+        assert "missingterm" not in u
+        param_keys = {p.split("=")[0] for p in u.split("?")[1].split("&")}
+        assert param_keys == {"event_name", "event_key"}
+
+
+def test_discover_search_analytics_debounce_and_failed_loads(tmp_path):
+    """Rapid input debounces to final term; failed loads emit no search events."""
+    setup_debounce = """
+    window.__trackedUrls = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/analytics/track') === 0) {
+            window.__trackedUrls.push(url);
+            return Promise.resolve({ ok: true, status: 200, json: function() { return Promise.resolve({ ok: true }); } });
+        }
+        return origFetch(url, opts);
+    };
+    window.__scheduledTimers = [];
+    var origSetTimeout = setTimeout;
+    var origClearTimeout = clearTimeout;
+    setTimeout = function(fn, ms) {
+        if (ms === 300) {
+            var id = window.__scheduledTimers.length + 1;
+            window.__scheduledTimers.push({ id: id, fn: fn, ms: ms, cleared: false });
+            return id;
+        }
+        return origSetTimeout(fn, ms);
+    };
+    clearTimeout = function(id) {
+        window.__scheduledTimers.forEach(function(t) { if (t.id === id) t.cleared = true; });
+        return origClearTimeout(id);
+    };
+    """
+    fetch_routes = {
+        "/api/projects/?page=1&page_size=9&search=inter&track_impression=true": {
+            "status": 200,
+            "body": {"items": [{"id": 99, "title": "Inter", "question_text": "Q?"}], "total": 1, "total_pages": 1},
+        },
+        "/api/projects/?page=1&page_size=9&search=final&track_impression=true": {
+            "status": 200,
+            "body": {"items": [{"id": 1, "title": "Final", "question_text": "Q?"}], "total": 1, "total_pages": 1},
+        },
+        "/api/projects/?page=1&page_size=9&search=broken&track_impression=true": {
+            "status": 500,
+            "body": {},
+        },
+        "/api/projects/?page=1&page_size=9&search=netfail&track_impression=true": {
+            "networkError": True,
+        },
+    }
+    calls = [
+        {"evaluate": setup_debounce},
+        {"evaluate": "document.getElementById('discover-search-input').value = 'inter';"},
+        {"dispatchEventId": "discover-search-input", "eventType": "input"},
+        {"evaluate": "document.getElementById('discover-search-input').value = 'final';"},
+        {"dispatchEventId": "discover-search-input", "eventType": "input"},
+        {"evaluate": "window.__flushDebounce = function() { window.__scheduledTimers.filter(function(t){ return !t.cleared; }).forEach(function(t){ t.fn(); }); return new Promise(function(r) { origSetTimeout(r, 20); }); };"},
+        {"fn": "window.__flushDebounce", "args": []},
+        {"fn": "setSearch", "args": ["broken"]},
+        {"fn": "setSearch", "args": ["netfail"]},
+        {"evaluate": "window.__trackedUrls", "as": "urls"},
+    ]
+    result = run_harness(tmp_path, "discover.html", calls, fetch=fetch_routes, read={"byId": "project-list"})
+    req_urls = [r.get("url", "") for r in result.get("requests", [])]
+    assert any("search=final" in u for u in req_urls)
+    assert not any("search=inter" in u for u in req_urls)
+    events = [u.split("event_name=")[1].split("&")[0] for u in result["values"]["urls"]]
+    assert events == ["discover_search_completed"]

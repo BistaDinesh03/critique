@@ -28,6 +28,8 @@ _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 CLIENT_TRACKABLE_EVENTS = {
     "page_view",
     "discover_view",
+    "discover_search_completed",
+    "discover_search_zero_results",
     "project_view",
     "feedback_form_viewed",
     "feedback_start",

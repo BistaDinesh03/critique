@@ -246,6 +246,17 @@ def test_incompatible_ratio_populations_are_unavailable_not_percentages(dashboar
     assert ratios["github_auth_method_share"] == "75.0%"
     assert ratios["email_auth_method_share"] == "25.0%"
 
+    # Discover search zero-result ratio is null when denominator is 0, and
+    # computes percentage when completed searches exist.
+    assert ratios["discover_search_zero_results_per_discover_search_completed"] is None
+    dashboard.add_event("discover_search_completed")
+    dashboard.add_event("discover_search_completed")
+    dashboard.add_event("discover_search_zero_results")
+    data = dashboard.client.get("/api/analytics/dashboard").json()
+    assert data["totals"]["discover_search_completed"] == 2
+    assert data["totals"]["discover_search_zero_results"] == 1
+    assert data["event_ratios"]["discover_search_zero_results_per_discover_search_completed"] == "50.0%"
+
 
 def test_zero_denominator_is_unavailable_instead_of_zero_percent(dashboard):
     # Numerator exists, denominator is zero.
@@ -433,7 +444,7 @@ def test_dashboard_response_shape_and_documented_corrections(dashboard):
         "timezone",
     }
     # Ratio keys stay stable for existing consumers; unavailable values are null.
-    assert len(data["event_ratios"]) == 43
+    assert len(data["event_ratios"]) == 44
     assert all(isinstance(key, str) for key in data["event_ratios"])
     assert "event counts" in data["labels"]["event_ratios"].lower()
     assert "not unique-user conversion rates" in data["labels"]["event_ratios"]
