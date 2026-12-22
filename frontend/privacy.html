@@ -245,7 +245,7 @@
                 <ul>
                     <li>The project's title, description, link, screenshot URL, and active feedback question.</li>
                     <li>Total response counts and aggregated rating breakdowns for <code>clarity</code> and <code>would_use</code>.</li>
-                    <li>On the public responses endpoint, each response's <code>clarity</code>, <code>would_use</code>, question ID, and timestamp.</li>
+                    <li>On the public responses endpoint, each response's <code>id</code>, <code>clarity</code>, <code>would_use</code>, question ID, and timestamp.</li>
                 </ul>
                 <p>Your username and email are not displayed next to your rating.</p>
             </section>
@@ -261,7 +261,7 @@
 
             <section class="privacy-section" aria-labelledby="stored-heading">
                 <h2 id="stored-heading">What we store</h2>
-                <p>The database stores only the fields below:</p>
+                <p>The database stores the following main records:</p>
                 <div class="privacy-table-wrap">
                     <table class="privacy-table">
                         <thead>
@@ -277,7 +277,7 @@
                             </tr>
                             <tr>
                                 <td data-label="Record"><strong>Session</strong> (<code>UserSession</code>)</td>
-                                <td data-label="Fields stored">SHA-256 hash of a random session ID, plus created, expires, and revoked timestamps. IP addresses, user agents, and device fingerprints are not stored here.</td>
+                                <td data-label="Fields stored"><code>user_id</code>, SHA-256 hash of a random session ID, plus created, expires, and revoked timestamps. IP addresses, user agents, and device fingerprints are not stored here.</td>
                             </tr>
                             <tr>
                                 <td data-label="Record"><strong>Project &amp; Question</strong></td>
@@ -285,7 +285,7 @@
                             </tr>
                             <tr>
                                 <td data-label="Record"><strong>Feedback</strong> (<code>Response</code>)</td>
-                                <td data-label="Fields stored"><code>clarity</code>, <code>would_use</code>, optional written <code>suggestion</code>, timestamp, optional linked <code>user_id</code> (blank for guests), and <code>ip_hash</code> — an HMAC-SHA-256 hash of the IP address, <strong>not</strong> the raw IP.</td>
+                                <td data-label="Fields stored"><code>question_id</code>, <code>clarity</code>, <code>would_use</code>, optional written <code>suggestion</code>, timestamp, optional linked <code>user_id</code> (blank for guests), and <code>ip_hash</code> — an HMAC-SHA-256 hash of the IP address, <strong>not</strong> the raw IP.</td>
                             </tr>
                             <tr>
                                 <td data-label="Record"><strong>Project view</strong> (<code>ProjectView</code>)</td>
@@ -297,12 +297,32 @@
                             </tr>
                             <tr>
                                 <td data-label="Record"><strong>Email link token</strong> (<code>EmailLoginToken</code>)</td>
-                                <td data-label="Fields stored"><code>email</code>, hashed token (<code>token_hash</code>), expiry/used timestamps, <code>requester_ip_hash</code> (a hash, not the raw IP), purpose (<code>login</code> or <code>notification</code>), and optional return path.</td>
+                                <td data-label="Fields stored"><code>email</code>, hashed token (<code>token_hash</code>), expiry/used timestamps, <code>requester_ip_hash</code> (a hash, not the raw IP), purpose (<code>login</code> or <code>notification</code>), optional <code>user_id</code> (for notification verification), and optional return path.</td>
+                            </tr>
+                            <tr>
+                                <td data-label="Record"><strong>Notification preferences</strong> (<code>MakerNotificationPreference</code>)</td>
+                                <td data-label="Fields stored"><code>user_id</code>, preference flags (<code>feedback_emails_enabled</code>, <code>digest_enabled</code>), the raw random <code>token_nonce</code>, the SHA-256 hash of the derived unsubscribe token (<code>unsubscribe_token_hash</code>), and timestamps.</td>
+                            </tr>
+                            <tr>
+                                <td data-label="Record"><strong>Notification outbox</strong> (<code>MakerNotification</code>)</td>
+                                <td data-label="Fields stored"><code>owner_id</code>, <code>project_id</code>, <code>kind</code>, <code>response_count</code>, <code>window_start</code>, deduplication/idempotency keys, scheduling/status/attempt counts, optional <code>last_error_code</code>, and timestamps (<code>created_at</code>, <code>updated_at</code>, <code>sent_at</code>).</td>
+                            </tr>
+                            <tr>
+                                <td data-label="Record"><strong>Feedback event</strong> (<code>MakerFeedbackEvent</code>)</td>
+                                <td data-label="Fields stored"><code>response_id</code>, <code>project_id</code>, <code>owner_id</code>, optional <code>notification_id</code>, and timestamps (<code>created_at</code>, <code>read_at</code>, <code>notified_at</code>).</td>
+                            </tr>
+                            <tr>
+                                <td data-label="Record"><strong>Delivery attempt</strong> (<code>MakerNotificationAttempt</code>)</td>
+                                <td data-label="Fields stored"><code>notification_id</code>, <code>attempt_number</code>, <code>status</code>, optional <code>error_code</code>, and <code>created_at</code>.</td>
+                            </tr>
+                            <tr>
+                                <td data-label="Record"><strong>Digest ledger</strong> (<code>DigestDeliveredResponse</code>)</td>
+                                <td data-label="Fields stored"><code>owner_id</code>, <code>response_id</code>, and <code>delivered_at</code> timestamp tracking which responses were already included in a weekly digest.</td>
                             </tr>
                         </tbody>
                     </table>
                 </div>
-                <p style="margin-top: var(--space-3);">If email notifications are enabled, Critique also stores notification preference flags, a hashed unsubscribe token nonce, and delivery status records (which do not store the recipient address or feedback text).</p>
+                <p style="margin-top: var(--space-3);">For email unsubscribe links, <code>token_nonce</code> is stored as the raw random nonce (combined with the server secret to derive the link), while the SHA-256 hash of the derived token is stored separately in <code>unsubscribe_token_hash</code>. The raw unsubscribe token itself is never stored. Notification outbox, delivery attempt, and digest ledger records do not store the recipient address or feedback text.</p>
             </section>
 
             <section class="privacy-section" aria-labelledby="why-heading">
@@ -324,7 +344,11 @@
                     <li><code>critique_visitor</code> — a random <code>visitor_id</code> (up to 1 year) used for Critique's own analytics events.</li>
                     <li>Short-lived sign-in cookies (<code>critique_oauth_state</code>, <code>critique_return_to</code>) used only while completing GitHub login.</li>
                 </ul>
-                <p>There are <strong>no third-party analytics scripts</strong> and <strong>no advertising trackers</strong>. Your browser also stores your light/dark theme choice locally in <code>localStorage</code> under <code>critique-theme</code>.</p>
+                <p>There are <strong>no third-party analytics scripts</strong> and <strong>no advertising trackers</strong>. Critique also uses browser storage (data that stays in your browser and is not sent to Critique until you submit a form):</p>
+                <ul>
+                    <li><code>localStorage</code>: stores your light/dark theme choice (<code>critique-theme</code>) and, only when you choose the email sign-in path, a temporary feedback draft including optional <code>suggestion</code> text (<code>critique_feedback_&lt;projectId&gt;_email_fallback</code>, 60-minute TTL).</li>
+                    <li><code>sessionStorage</code> (cleared when the tab closes): stores in-progress feedback drafts including optional <code>suggestion</code> text (<code>critique_feedback_*</code>), project submission drafts (<code>critique_project_draft</code>), submission markers (<code>critique_responded_*</code>), and Discover scroll/page state (<code>critique_discover_scroll</code>, <code>critique_discover_page</code>).</li>
+                </ul>
             </section>
 
             <section class="privacy-section" aria-labelledby="dont-do-heading">
