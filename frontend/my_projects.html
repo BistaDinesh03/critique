@@ -516,6 +516,11 @@
             resize: vertical;
         }
 
+        .title-editor input[aria-invalid="true"],
+        .description-editor textarea[aria-invalid="true"] {
+            border-color: var(--danger);
+        }
+
         .title-editor-error,
         .description-editor-error {
             margin: var(--space-2) 0 0;
@@ -956,7 +961,7 @@
                     html += '<form class="title-editor" id="title-editor-' + p.id + '" data-project="' + p.id + '" data-original-title="' + escapeHtml(p.title) + '" onsubmit="saveProjectTitle(event, ' + p.id + ')" hidden>';
                     html += '<label for="title-input-' + p.id + '">Project title</label>';
                     html += '<input type="text" id="title-input-' + p.id + '" name="title" value="' + escapeHtml(p.title) + '" maxlength="200" autocomplete="off" required>';
-                    html += '<p class="title-editor-error" id="title-error-' + p.id + '" role="alert" hidden></p>';
+                    html += '<p class="title-editor-error" id="title-error-' + p.id + '" role="alert" aria-live="polite" hidden></p>';
                     html += '<div class="title-editor-actions">';
                     html += '<button type="submit" class="btn btn-primary" id="title-save-' + p.id + '">Save</button>';
                     html += '<button type="button" class="btn btn-secondary" onclick="cancelTitleEdit(' + p.id + ')">Cancel</button>';
@@ -966,7 +971,7 @@
                     html += '<form class="description-editor" id="description-editor-' + p.id + '" data-project="' + p.id + '" data-original-description="' + escapeHtml(p.description || '') + '" onsubmit="saveProjectDescription(event, ' + p.id + ')" hidden>';
                     html += '<label for="description-input-' + p.id + '">Project description</label>';
                     html += '<textarea id="description-input-' + p.id + '" name="description" maxlength="5000" rows="4">' + escapeHtml(p.description || '') + '</textarea>';
-                    html += '<p class="description-editor-error" id="description-error-' + p.id + '" role="alert" hidden></p>';
+                    html += '<p class="description-editor-error" id="description-error-' + p.id + '" role="alert" aria-live="polite" hidden></p>';
                     html += '<div class="description-editor-actions">';
                     html += '<button type="submit" class="btn btn-primary" id="description-save-' + p.id + '">Save</button>';
                     html += '<button type="button" class="btn btn-secondary" onclick="cancelDescriptionEdit(' + p.id + ')">Cancel</button>';
@@ -1000,6 +1005,32 @@
                 });
                 content.querySelectorAll('.badge-fallback-input').forEach(function(input) {
                     input.addEventListener('click', function() { if (typeof this.select === 'function') this.select(); });
+                });
+                content.querySelectorAll('input').forEach(function(input) {
+                    var id = input.id || (input.getAttribute && input.getAttribute('id')) || '';
+                    if (id.indexOf('title-input-') !== 0) return;
+                    var projectId = id.slice('title-input-'.length);
+                    if (!projectId) return;
+                    input.addEventListener('blur', function() { validateTitleInput(projectId); });
+                    input.addEventListener('input', function() {
+                        var trimmedLen = String(input.value || '').trim().length;
+                        if (input.getAttribute('aria-invalid') === 'true' || trimmedLen > 200) {
+                            validateTitleInput(projectId);
+                        }
+                    });
+                });
+                content.querySelectorAll('textarea').forEach(function(input) {
+                    var id = input.id || (input.getAttribute && input.getAttribute('id')) || '';
+                    if (id.indexOf('description-input-') !== 0) return;
+                    var projectId = id.slice('description-input-'.length);
+                    if (!projectId) return;
+                    input.addEventListener('blur', function() { validateDescriptionInput(projectId); });
+                    input.addEventListener('input', function() {
+                        var trimmedLen = String(input.value || '').trim().length;
+                        if (input.getAttribute('aria-invalid') === 'true' || trimmedLen > 5000) {
+                            validateDescriptionInput(projectId);
+                        }
+                    });
                 });
             } catch (e) {
                 if (requestId !== latestLoadId) return;
@@ -1163,11 +1194,50 @@
         // ---------------------------------------------------------------
         var activeTitleEditor = null;
 
+        function setAriaDescribedByToken(el, token, include) {
+            if (!el || !token) return;
+            var current = el.getAttribute('aria-describedby') || '';
+            var tokens = current ? current.split(/\s+/).filter(Boolean) : [];
+            var idx = tokens.indexOf(token);
+            if (include && idx === -1) tokens.push(token);
+            if (!include && idx !== -1) tokens.splice(idx, 1);
+            if (tokens.length) el.setAttribute('aria-describedby', tokens.join(' '));
+            else el.removeAttribute('aria-describedby');
+        }
+
+        function setFieldValidationState(input, errorId, message) {
+            var hasError = Boolean(message);
+            if (!input) return;
+            if (hasError) input.setAttribute('aria-invalid', 'true');
+            else input.removeAttribute('aria-invalid');
+            setAriaDescribedByToken(input, errorId, hasError);
+        }
+
         function showTitleError(projectId, message) {
-            var error = document.getElementById('title-error-' + projectId);
-            if (!error) return;
-            error.textContent = message || '';
-            setElementHidden(error, !message);
+            var errorId = 'title-error-' + projectId;
+            var error = document.getElementById(errorId);
+            var input = document.getElementById('title-input-' + projectId);
+            if (error) {
+                error.textContent = message || '';
+                setElementHidden(error, !message);
+            }
+            setFieldValidationState(input, errorId, message);
+        }
+
+        function validateTitleInput(projectId) {
+            var input = document.getElementById('title-input-' + projectId);
+            if (!input) return '';
+            var title = String(input.value || '').trim();
+            if (!title) {
+                showTitleError(projectId, 'Enter a project title.');
+                return 'Enter a project title.';
+            }
+            if (title.length > 200) {
+                showTitleError(projectId, 'Title must be 200 characters or fewer.');
+                return 'Title must be 200 characters or fewer.';
+            }
+            showTitleError(projectId, '');
+            return '';
         }
 
         function setTitleSaving(projectId, saving) {
@@ -1272,13 +1342,7 @@
             if (save && save.disabled) return Promise.resolve();
 
             var title = String(input.value || '').trim();
-            if (!title) {
-                showTitleError(projectId, 'Enter a project title.');
-                input.focus();
-                return Promise.resolve();
-            }
-            if (title.length > 200) {
-                showTitleError(projectId, 'Title must be 200 characters or fewer.');
+            if (validateTitleInput(projectId)) {
                 input.focus();
                 return Promise.resolve();
             }
@@ -1342,10 +1406,26 @@
         var activeDescriptionEditor = null;
 
         function showDescriptionError(projectId, message) {
-            var error = document.getElementById('description-error-' + projectId);
-            if (!error) return;
-            error.textContent = message || '';
-            setElementHidden(error, !message);
+            var errorId = 'description-error-' + projectId;
+            var error = document.getElementById(errorId);
+            var input = document.getElementById('description-input-' + projectId);
+            if (error) {
+                error.textContent = message || '';
+                setElementHidden(error, !message);
+            }
+            setFieldValidationState(input, errorId, message);
+        }
+
+        function validateDescriptionInput(projectId) {
+            var input = document.getElementById('description-input-' + projectId);
+            if (!input) return '';
+            var description = String(input.value || '').trim();
+            if (description.length > 5000) {
+                showDescriptionError(projectId, 'Description must be 5000 characters or fewer.');
+                return 'Description must be 5000 characters or fewer.';
+            }
+            showDescriptionError(projectId, '');
+            return '';
         }
 
         function setDescriptionSaving(projectId, saving) {
@@ -1427,8 +1507,7 @@
             if (save && save.disabled) return Promise.resolve();
 
             var description = String(input.value || '').trim();
-            if (description.length > 5000) {
-                showDescriptionError(projectId, 'Description must be 5000 characters or fewer.');
+            if (validateDescriptionInput(projectId)) {
                 input.focus();
                 return Promise.resolve();
             }
