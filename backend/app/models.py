@@ -116,8 +116,17 @@ class Project(Base):
     last_feedback_at = Column(DateTime, nullable=True)
     last_served_at = Column(DateTime, nullable=True)
     discover_impressions = Column(Integer, default=0, nullable=False)
+    idempotency_key = Column(String(64), nullable=True)
 
     owner_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_id",
+            "idempotency_key",
+            name="uq_projects_owner_idempotency_key",
+        ),
+    )
 
     owner = relationship("User", back_populates="projects")
     questions = relationship("Question", back_populates="project", cascade="all, delete-orphan")
