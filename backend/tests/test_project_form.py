@@ -1178,6 +1178,91 @@ def test_clear_draft_button_resets_fields_counters_storage_and_focus(tmp_path, d
     assert posts(result) == []
 
 
+def test_project_creation_idempotency_replay_and_isolation(auth_client):
+    """Same Idempotency-Key replays existing project & single publish event."""
+    from app.database import SessionLocal
+    from app.models import AnalyticsEvent, Project
+
+    payload = {
+        "project_data": {"title": "Idem App", "description": "Desc"},
+        "question_data": {"text": "Is it clear?"},
+    }
+    headers = {"Idempotency-Key": "idem-key-123"}
+    r1 = auth_client.post("/api/projects/", json=payload, headers=headers)
+    assert r1.status_code == 201
+    p1 = r1.json()
+
+    r2 = auth_client.post("/api/projects/", json=payload, headers=headers)
+    assert r2.status_code == 201
+    p2 = r2.json()
+    assert p2["project"]["id"] == p1["project"]["id"]
+    assert p2["question"]["id"] == p1["question"]["id"]
+
+    r3 = auth_client.post(
+        "/api/projects/",
+        json=payload,
+        headers={"Idempotency-Key": "idem-key-456"},
+    )
+    assert r3.status_code == 201
+    assert r3.json()["project"]["id"] != p1["project"]["id"]
+
+    r_bad = auth_client.post(
+        "/api/projects/",
+        json=payload,
+        headers={"Idempotency-Key": "   "},
+    )
+    assert r_bad.status_code == 400
+
+    db = SessionLocal()
+    try:
+        pub_events = (
+            db.query(AnalyticsEvent)
+            .filter(
+                AnalyticsEvent.event_name == "project_published",
+                AnalyticsEvent.project_id == p1["project"]["id"],
+            )
+            .count()
+        )
+        assert pub_events == 1
+        assert db.query(Project).filter(Project.id == p1["project"]["id"]).count() == 1
+    finally:
+        db.close()
+
+
+def test_project_form_reuses_idempotency_key_on_retry(tmp_path):
+    """Retrying after a network error reuses the exact same Idempotency-Key."""
+    capture_headers = """
+    window.__postKeys = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/projects/') === 0 && opts && opts.method === 'POST') {
+            window.__postKeys.push((opts.headers && opts.headers['Idempotency-Key']) || '');
+        }
+        return origFetch(url, opts);
+    };
+    """
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": capture_headers},
+            *FILL_PROJECT,
+            {"dispatchEventId": "project-form", "eventType": "submit"},
+            {"evaluate": "window.__postKeys", "as": "keys"},
+        ],
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: [
+                {"networkError": True},
+                {"status": 201, "body": {"project": {"id": 99, "title": "My App"}, "question": {"id": 1, "text": "Clear?"}}},
+            ],
+        },
+    )
+    keys = result["values"]["keys"]
+    assert len(keys) == 2
+    assert keys[0] and keys[0] == keys[1]
+
+
 def test_reloading_after_clearing_draft_keeps_fields_and_storage_empty(tmp_path):
     cleared = run(
         tmp_path,
@@ -1286,3 +1371,88 @@ def test_storage_write_failure_shows_unsaved_state_and_clear_still_resets(tmp_pa
     assert "critique_project_draft" not in result["storage"]["session"]
     assert result["focused"] is not None
     assert posts(result) == []
+
+
+def test_project_creation_idempotency_replay_and_isolation(auth_client):
+    """Same Idempotency-Key replays existing project & single publish event."""
+    from app.database import SessionLocal
+    from app.models import AnalyticsEvent, Project
+
+    payload = {
+        "project_data": {"title": "Idem App", "description": "Desc"},
+        "question_data": {"text": "Is it clear?"},
+    }
+    headers = {"Idempotency-Key": "idem-key-123"}
+    r1 = auth_client.post("/api/projects/", json=payload, headers=headers)
+    assert r1.status_code == 201
+    p1 = r1.json()
+
+    r2 = auth_client.post("/api/projects/", json=payload, headers=headers)
+    assert r2.status_code == 201
+    p2 = r2.json()
+    assert p2["project"]["id"] == p1["project"]["id"]
+    assert p2["question"]["id"] == p1["question"]["id"]
+
+    r3 = auth_client.post(
+        "/api/projects/",
+        json=payload,
+        headers={"Idempotency-Key": "idem-key-456"},
+    )
+    assert r3.status_code == 201
+    assert r3.json()["project"]["id"] != p1["project"]["id"]
+
+    r_bad = auth_client.post(
+        "/api/projects/",
+        json=payload,
+        headers={"Idempotency-Key": "   "},
+    )
+    assert r_bad.status_code == 400
+
+    db = SessionLocal()
+    try:
+        pub_events = (
+            db.query(AnalyticsEvent)
+            .filter(
+                AnalyticsEvent.event_name == "project_published",
+                AnalyticsEvent.project_id == p1["project"]["id"],
+            )
+            .count()
+        )
+        assert pub_events == 1
+        assert db.query(Project).filter(Project.id == p1["project"]["id"]).count() == 1
+    finally:
+        db.close()
+
+
+def test_project_form_reuses_idempotency_key_on_retry(tmp_path):
+    """Retrying after a network error reuses the exact same Idempotency-Key."""
+    capture_headers = """
+    window.__postKeys = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/projects/') === 0 && opts && opts.method === 'POST') {
+            window.__postKeys.push((opts.headers && opts.headers['Idempotency-Key']) || '');
+        }
+        return origFetch(url, opts);
+    };
+    """
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": capture_headers},
+            *FILL_PROJECT,
+            {"dispatchEventId": "project-form", "eventType": "submit"},
+            {"evaluate": "window.__postKeys", "as": "keys"},
+        ],
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: [
+                {"networkError": True},
+                {"status": 201, "body": {"project": {"id": 99, "title": "My App"}, "question": {"id": 1, "text": "Clear?"}}},
+            ],
+        },
+    )
+    keys = result["values"]["keys"]
+    assert len(keys) == 2
+    assert keys[0] and keys[0] == keys[1]
