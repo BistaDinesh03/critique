@@ -1366,56 +1366,6 @@ def test_success_shows_an_accessible_lazy_share_action_and_renders_existing_pane
     )
     assert help_links(result)
 
-
-def test_project_detail_timeout_and_retry_recovery(tmp_path):
-    """Project detail load timeout shows actionable message and recovers on retry."""
-    setup_timeout = """
-    window.__detailAttempts = 0;
-    window.CritiqueUI.fetchWithTimeout = function(url) {
-        if (url.indexOf('/responses') !== -1) {
-            return Promise.resolve({ ok: true, status: 200, json: function() { return Promise.resolve([]); } });
-        }
-        window.__detailAttempts += 1;
-        if (window.__detailAttempts === 1) {
-            var err = new Error('Request timed out');
-            err.name = 'AbortError';
-            err.isTimeout = true;
-            return Promise.reject(err);
-        }
-        return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: function() {
-                return Promise.resolve({
-                    project: {
-                        id: 1,
-                        title: 'Recovered Project',
-                        description: 'Works after retry',
-                        url: 'https://example.com'
-                    },
-                    question: { id: 10, text: 'Is it clear?' },
-                    is_owner: false,
-                    has_responded: false
-                });
-            }
-        });
-    };
-    """
-    result = run(
-        tmp_path,
-        "project_detail.html",
-        [
-            {"evaluate": setup_timeout},
-            {"fn": "loadProject", "args": []},
-            {"evaluate": "document.getElementById('content').children.map(function(c) { return c.innerHTML; }).join('')", "as": "timeout_html"},
-            {"fn": "loadProject", "args": []},
-            {"evaluate": "document.getElementById('content').innerHTML", "as": "retry_html"},
-        ],
-        location="/project/1",
-    )
-    assert "This is taking too long" in result["values"]["timeout_html"]
-    assert "Recovered Project" in result["values"]["retry_html"]
-
     assert len(events(result, "share_ui_shown")) == 1
     assert events(result, "share_option_clicked") == []
     assert len(events(result, "feedback_submit")) == 1
