@@ -1438,3 +1438,115 @@ def test_project_form_reuses_idempotency_key_after_reload(tmp_path):
     )
     assert second_load["values"]["keys"] == [first_key]
     assert "critique_project_idempotency_key" not in second_load["storage"]["session"]
+
+
+def test_project_form_clears_idempotency_key_on_draft_reset(tmp_path):
+    """Clearing the draft removes the stored Idempotency-Key so a new project gets a fresh key."""
+    capture_headers = """
+    window.__postKeys = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/projects/') === 0 && opts && opts.method === 'POST') {
+            window.__postKeys.push((opts.headers && opts.headers['Idempotency-Key']) || '');
+        }
+        return origFetch(url, opts);
+    };
+    """
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": capture_headers},
+            *FILL_PROJECT,
+            {"clickId": "clear-project-draft"},
+            {"evaluate": "sessionStorage.getItem('critique_project_idempotency_key')", "as": "after_clear"},
+            *FILL_PROJECT,
+            {"evaluate": "window.__postKeys", "as": "keys"},
+        ],
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: [
+                {"networkError": True},
+                {"status": 201, "body": {"project": {"id": 99, "title": "New App"}, "question": {"id": 1, "text": "Clear?"}}},
+            ],
+        },
+    )
+    assert result["values"]["after_clear"] is None
+    keys = result["values"]["keys"]
+    assert len(keys) == 2
+    assert keys[0] and keys[1] and keys[0] != keys[1]
+
+
+def test_project_form_rotates_idempotency_key_when_edited_after_failure(tmp_path):
+    """Editing the form after a failed submit rotates the Idempotency-Key."""
+    capture_headers = """
+    window.__postKeys = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/projects/') === 0 && opts && opts.method === 'POST') {
+            window.__postKeys.push((opts.headers && opts.headers['Idempotency-Key']) || '');
+        }
+        return origFetch(url, opts);
+    };
+    """
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": capture_headers},
+            *FILL_PROJECT,
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {"dispatchEventId": "project-form", "eventType": "submit"},
+            {"evaluate": "window.__postKeys", "as": "keys"},
+        ],
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: [
+                {"networkError": True},
+                {"status": 201, "body": {"project": {"id": 99, "title": "Edited App"}, "question": {"id": 1, "text": "Clear?"}}},
+            ],
+        },
+    )
+    keys = result["values"]["keys"]
+    assert len(keys) == 2
+    assert keys[0] and keys[1] and keys[0] != keys[1]
+
+
+def test_project_creation_integrity_error_race_replays_existing(auth_client, monkeypatch):
+    """Concurrent IntegrityError on insert rolls back and replays winner's project+question."""
+    from app.models import Project
+    from sqlalchemy.orm import Session
+
+    payload = {
+        "project_data": {"title": "Race App", "description": "Desc"},
+        "question_data": {"text": "Is it clear?"},
+    }
+    headers = {"Idempotency-Key": "race-key-001"}
+    r1 = auth_client.post("/api/projects/", json=payload, headers=headers)
+    assert r1.status_code == 201
+    p1 = r1.json()
+
+    orig_query = Session.query
+    calls = {"n": 0}
+
+    def racing_query(self, *entities, **kwargs):
+        q = orig_query(self, *entities, **kwargs)
+        if entities and entities[0] is Project and calls["n"] == 0:
+            calls["n"] += 1
+
+            class _MissFirst:
+                def filter(self, *a, **kw):
+                    return self
+
+                def first(self):
+                    return None
+
+            return _MissFirst()
+        return q
+
+    monkeypatch.setattr(Session, "query", racing_query)
+    r2 = auth_client.post("/api/projects/", json=payload, headers=headers)
+    assert r2.status_code == 201
+    p2 = r2.json()
+    assert p2["project"]["id"] == p1["project"]["id"]
+    assert p2["question"]["id"] == p1["question"]["id"]
