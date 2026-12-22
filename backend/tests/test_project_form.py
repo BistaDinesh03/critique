@@ -1357,6 +1357,15 @@ def test_project_creation_idempotency_replay_and_isolation(auth_client):
                 app.dependency_overrides.pop(get_current_user, None)
     finally:
         db.close()
+        cleanup_db = SessionLocal()
+        try:
+            from app.models import Question
+            cleanup_db.query(AnalyticsEvent).delete()
+            cleanup_db.query(Question).delete()
+            cleanup_db.query(Project).delete()
+            cleanup_db.commit()
+        finally:
+            cleanup_db.close()
 
 
 def test_project_form_reuses_idempotency_key_on_retry(tmp_path):
@@ -1545,8 +1554,20 @@ def test_project_creation_integrity_error_race_replays_existing(auth_client, mon
         return q
 
     monkeypatch.setattr(Session, "query", racing_query)
-    r2 = auth_client.post("/api/projects/", json=payload, headers=headers)
-    assert r2.status_code == 201
-    p2 = r2.json()
-    assert p2["project"]["id"] == p1["project"]["id"]
-    assert p2["question"]["id"] == p1["question"]["id"]
+    try:
+        r2 = auth_client.post("/api/projects/", json=payload, headers=headers)
+        assert r2.status_code == 201
+        p2 = r2.json()
+        assert p2["project"]["id"] == p1["project"]["id"]
+        assert p2["question"]["id"] == p1["question"]["id"]
+    finally:
+        from app.database import SessionLocal
+        from app.models import AnalyticsEvent, Question
+        cleanup_db = SessionLocal()
+        try:
+            cleanup_db.query(AnalyticsEvent).delete()
+            cleanup_db.query(Question).delete()
+            cleanup_db.query(Project).delete()
+            cleanup_db.commit()
+        finally:
+            cleanup_db.close()
