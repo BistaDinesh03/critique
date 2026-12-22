@@ -128,3 +128,68 @@ def test_analytics_dashboard_date_range_filtering():
             cleanup_db.commit()
         finally:
             cleanup_db.close()
+
+
+def test_discover_search_dashboard_range_filtering():
+    """Discover search totals and zero-result ratio respect date-range filters."""
+    db = SessionLocal()
+    owner = db.query(User).filter(User.username == "BistaDinesh03").first()
+    owner_created = False
+    if not owner:
+        owner = User(github_id=999999998, username="BistaDinesh03")
+        db.add(owner)
+        db.commit()
+        db.refresh(owner)
+        owner_created = True
+    owner_id = owner.id
+
+    now = datetime.utcnow()
+    t_old = now - timedelta(days=10)
+    t_in_1 = now - timedelta(days=3)
+    t_in_2 = now - timedelta(days=2)
+    t_end = now - timedelta(days=1)
+
+    events = [
+        AnalyticsEvent(event_name="discover_search_completed", visitor_id="vs1", created_at=t_old),
+        AnalyticsEvent(event_name="discover_search_completed", visitor_id="vs2", created_at=t_in_1),
+        AnalyticsEvent(event_name="discover_search_completed", visitor_id="vs3", created_at=t_in_2),
+        AnalyticsEvent(event_name="discover_search_zero_results", visitor_id="vs3", created_at=t_in_2),
+    ]
+    db.add_all(events)
+    db.commit()
+    event_ids = [e.id for e in events]
+    db.close()
+
+    db2 = SessionLocal()
+    owner_obj = db2.query(User).filter(User.id == owner_id).first()
+    app.dependency_overrides[get_current_user] = lambda: owner_obj
+
+    try:
+        client = TestClient(app)
+        start_str = (now - timedelta(days=4)).isoformat() + "Z"
+        end_str = t_end.isoformat() + "Z"
+        res = client.get(f"/api/analytics/dashboard?start={start_str}&end={end_str}")
+        assert res.status_code == 200
+        data = res.json()
+        assert data["totals"]["discover_search_completed"] == 2
+        assert data["totals"]["discover_search_zero_results"] == 1
+        assert data["event_ratios"]["discover_search_zero_results_per_discover_search_completed"] == "50.0%"
+
+        empty_end = (now - timedelta(days=11)).isoformat() + "Z"
+        res_empty = client.get(f"/api/analytics/dashboard?end={empty_end}")
+        assert res_empty.status_code == 200
+        data_empty = res_empty.json()
+        assert data_empty["totals"]["discover_search_completed"] == 0
+        assert data_empty["totals"]["discover_search_zero_results"] == 0
+        assert data_empty["event_ratios"]["discover_search_zero_results_per_discover_search_completed"] is None
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        db2.close()
+        cleanup_db = SessionLocal()
+        try:
+            cleanup_db.query(AnalyticsEvent).filter(AnalyticsEvent.id.in_(event_ids)).delete(synchronize_session=False)
+            if owner_created:
+                cleanup_db.query(User).filter(User.id == owner_id).delete()
+            cleanup_db.commit()
+        finally:
+            cleanup_db.close()
