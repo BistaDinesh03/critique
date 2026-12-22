@@ -2637,6 +2637,7 @@
             }
         });
 
+        let currentProjectIdempotencyKey = '';
         document.getElementById('project-form').addEventListener('submit', async function(e) {
             e.preventDefault();
             const msg = document.getElementById('message');
@@ -2665,6 +2666,11 @@
             };
 
             try {
+                if (!currentProjectIdempotencyKey) {
+                    currentProjectIdempotencyKey = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+                        ? crypto.randomUUID()
+                        : ('key-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+                }
                 const submitBtn = document.getElementById('submit-btn');
                 submitBtn.disabled = true;
                 submitBtn.textContent = 'Submitting...';
@@ -2674,11 +2680,13 @@
                     headers: {
                         'Content-Type': 'application/json',
                         'X-CSRF-Token': csrfToken,
+                        'Idempotency-Key': currentProjectIdempotencyKey,
                     },
                     body: JSON.stringify(payload),
                 });
                 const data = await response.json();
                 if (response.ok) {
+                    currentProjectIdempotencyKey = '';
                     safeTrack('project_submit');
                     CritiqueUI.showToast('Project submitted', 'success');
                     clearProjectDraft();
