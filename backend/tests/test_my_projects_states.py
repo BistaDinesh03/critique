@@ -455,13 +455,23 @@ def test_real_fetch_with_timeout_aborts_stalled_body(tmp_path):
         };
     };
     var origSetTimeout = globalThis.setTimeout;
+    var origClearTimeout = globalThis.clearTimeout;
     window.__timerFn = null;
+    window.__timerCleared = false;
     globalThis.setTimeout = function(fn, ms) {
         if (ms === 10000) {
             window.__timerFn = fn;
-            return 1;
+            return 9991;
         }
         return origSetTimeout(fn, ms);
+    };
+    globalThis.clearTimeout = function(id) {
+        if (id === 9991) {
+            window.__timerFn = null;
+            window.__timerCleared = true;
+            return;
+        }
+        return origClearTimeout(id);
     };
     globalThis.fetch = function() {
         return Promise.resolve({
@@ -477,12 +487,14 @@ def test_real_fetch_with_timeout_aborts_stalled_body(tmp_path):
         [
             {"evaluate": setup_stalled_body},
             {
-                "evaluate": "window.CritiqueUI.fetchWithTimeout('/api/projects/my/list').then(function(r) { var p = r.json().catch(function(e) { window.__bodyCaught = { name: e.name, isTimeout: e.isTimeout }; }); window.__timerFn(); return p; })"
+                "evaluate": "window.CritiqueUI.fetchWithTimeout('/api/projects/my/list').then(function(r) { var p = r.json().catch(function(e) { window.__bodyCaught = { name: e.name, isTimeout: e.isTimeout }; }); window.__timerClearedBeforeFire = window.__timerCleared; if (window.__timerFn) window.__timerFn(); return p; })"
             },
+            {"evaluate": "window.__timerClearedBeforeFire", "as": "cleared_before_fire"},
             {"evaluate": "window.__aborted", "as": "aborted"},
             {"evaluate": "window.__bodyCaught", "as": "caught"},
         ],
     )
+    assert result["values"]["cleared_before_fire"] is False
     assert result["values"]["aborted"] is True
     assert result["values"]["caught"] == {"name": "AbortError", "isTimeout": True}
 
