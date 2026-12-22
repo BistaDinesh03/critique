@@ -345,14 +345,16 @@ def test_search_edits_replace_the_history_entry_and_navigation_pushes(tmp_path):
 
 
 def test_discover_search_analytics_privacy_and_dedup(tmp_path):
-    """Discover search emits privacy-safe analytics once per distinct non-empty term."""
-    capture_analytics = """
-    window.__trackedCalls = [];
-    window.CritiqueAnalytics = {
-        trackEvent: function(name, projectId, opts) {
-            window.__trackedCalls.push({ name: name, projectId: projectId, opts: opts || null });
-        },
-        trackPageView: function() {}
+    """Real analytics.js path emits privacy-safe URLs once per distinct non-empty term."""
+    capture_analytics_fetch = """
+    window.__trackedUrls = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/analytics/track') === 0) {
+            window.__trackedUrls.push(url);
+            return Promise.resolve({ ok: true, status: 200, json: function() { return Promise.resolve({ ok: true }); } });
+        }
+        return origFetch(url, opts);
     };
     """
     fetch_routes = {
@@ -374,17 +376,88 @@ def test_discover_search_analytics_privacy_and_dedup(tmp_path):
         },
     }
     calls = [
-        {"evaluate": capture_analytics},
-        {"fn": "setSearch", "args": ["secretterm"]},
+        {"evaluate": capture_analytics_fetch},
+        {"fn": "loadProjects", "args": [1]},
+        {"fn": "loadProjects", "args": [1]},
         {"fn": "changePage", "args": [1]},
         {"fn": "setSearch", "args": ["missingterm"]},
         {"fn": "setSearch", "args": ["   "]},
-        {"evaluate": "window.__trackedCalls", "as": "calls"},
+        {"evaluate": "window.__trackedUrls", "as": "urls"},
+    ]
+    result = run_harness(
+        tmp_path,
+        "discover.html",
+        calls,
+        fetch=fetch_routes,
+        location="/discover?search=secretterm",
+        read={"byId": "project-list"},
+    )
+    urls = result["values"]["urls"]
+    events = [u.split("event_name=")[1].split("&")[0] for u in urls]
+    assert events == [
+        "discover_search_completed",
+        "discover_search_zero_results",
+    ]
+    for u in urls:
+        assert "secretterm" not in u
+        assert "missingterm" not in u
+        param_keys = {p.split("=")[0] for p in u.split("?")[1].split("&")}
+        assert param_keys == {"event_name", "event_key"}
+
+
+def test_discover_search_analytics_debounce_and_failed_loads(tmp_path):
+    """Rapid input debounces to final term; failed loads emit no search events."""
+    setup_debounce = """
+    window.__trackedUrls = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/analytics/track') === 0) {
+            window.__trackedUrls.push(url);
+            return Promise.resolve({ ok: true, status: 200, json: function() { return Promise.resolve({ ok: true }); } });
+        }
+        return origFetch(url, opts);
+    };
+    window.__scheduledTimers = [];
+    var origSetTimeout = setTimeout;
+    var origClearTimeout = clearTimeout;
+    setTimeout = function(fn, ms) {
+        if (ms === 300) {
+            var id = window.__scheduledTimers.length + 1;
+            window.__scheduledTimers.push({ id: id, fn: fn, ms: ms, cleared: false });
+            return id;
+        }
+        return origSetTimeout(fn, ms);
+    };
+    clearTimeout = function(id) {
+        window.__scheduledTimers.forEach(function(t) { if (t.id === id) t.cleared = true; });
+        return origClearTimeout(id);
+    };
+    """
+    fetch_routes = {
+        "/api/projects/?page=1&page_size=9&search=final&track_impression=true": {
+            "status": 200,
+            "body": {"items": [{"id": 1, "title": "Final", "question_text": "Q?"}], "total": 1, "total_pages": 1},
+        },
+        "/api/projects/?page=1&page_size=9&search=broken&track_impression=true": {
+            "status": 500,
+            "body": {},
+        },
+        "/api/projects/?page=1&page_size=9&search=netfail&track_impression=true": {
+            "networkError": True,
+        },
+    }
+    calls = [
+        {"evaluate": setup_debounce},
+        {"evaluate": "document.getElementById('discover-search-input').value = 'inter';"},
+        {"dispatchEventId": "discover-search-input", "eventType": "input"},
+        {"evaluate": "document.getElementById('discover-search-input').value = 'final';"},
+        {"dispatchEventId": "discover-search-input", "eventType": "input"},
+        {"evaluate": "window.__flushDebounce = function() { window.__scheduledTimers.filter(function(t){ return !t.cleared; }).forEach(function(t){ t.fn(); }); return new Promise(function(r) { origSetTimeout(r, 20); }); };"},
+        {"fn": "window.__flushDebounce", "args": []},
+        {"fn": "setSearch", "args": ["broken"]},
+        {"fn": "setSearch", "args": ["netfail"]},
+        {"evaluate": "window.__trackedUrls", "as": "urls"},
     ]
     result = run_harness(tmp_path, "discover.html", calls, fetch=fetch_routes, read={"byId": "project-list"})
-    tracked = result["values"]["calls"]
-    assert tracked == [
-        {"name": "discover_search_completed", "projectId": None, "opts": None},
-        {"name": "discover_search_completed", "projectId": None, "opts": None},
-        {"name": "discover_search_zero_results", "projectId": None, "opts": None},
-    ]
+    events = [u.split("event_name=")[1].split("&")[0] for u in result["values"]["urls"]]
+    assert events == ["discover_search_completed"]
