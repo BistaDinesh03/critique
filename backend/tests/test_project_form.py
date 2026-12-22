@@ -1391,3 +1391,50 @@ def test_project_form_reuses_idempotency_key_on_retry(tmp_path):
     keys = result["values"]["keys"]
     assert len(keys) == 2
     assert keys[0] and keys[0] == keys[1]
+
+
+def test_project_form_reuses_idempotency_key_after_reload(tmp_path):
+    """An Idempotency-Key persisted in sessionStorage is reused after a reload."""
+    capture_headers = """
+    window.__postKeys = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/projects/') === 0 && opts && opts.method === 'POST') {
+            window.__postKeys.push((opts.headers && opts.headers['Idempotency-Key']) || '');
+        }
+        return origFetch(url, opts);
+    };
+    """
+    first_load = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": capture_headers},
+            *FILL_PROJECT,
+            {"evaluate": "window.__postKeys", "as": "keys"},
+        ],
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: {"networkError": True},
+        },
+    )
+    first_key = first_load["values"]["keys"][0]
+    assert first_key
+    assert first_load["storage"]["session"].get("critique_project_idempotency_key") == first_key
+
+    second_load = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": capture_headers},
+            *FILL_PROJECT,
+            {"evaluate": "window.__postKeys", "as": "keys"},
+        ],
+        session=dict(first_load["storage"]["session"]),
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: {"status": 201, "body": {"project": {"id": 99, "title": "My App"}, "question": {"id": 1, "text": "Clear?"}}},
+        },
+    )
+    assert second_load["values"]["keys"] == [first_key]
+    assert "critique_project_idempotency_key" not in second_load["storage"]["session"]
