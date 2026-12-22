@@ -392,6 +392,18 @@ def test_discover_search_analytics_privacy_and_dedup(tmp_path):
         location="/discover?search=secretterm",
         read={"byId": "project-list"},
     )
+    initial_track_urls = [
+        r["url"] for r in result.get("initialRequests", [])
+        if r.get("url", "").startswith("/api/analytics/track")
+        and "discover_search_" in r.get("url", "")
+    ]
+    initial_events = [u.split("event_name=")[1].split("&")[0] for u in initial_track_urls]
+    assert initial_events == ["discover_search_completed"]
+    for u in initial_track_urls:
+        assert "secretterm" not in u
+        param_keys = {p.split("=")[0] for p in u.split("?")[1].split("&")}
+        assert param_keys == {"event_name", "event_key"}
+
     urls = result["values"]["urls"]
     events = [u.split("event_name=")[1].split("&")[0] for u in urls]
     assert events == [
@@ -434,6 +446,10 @@ def test_discover_search_analytics_debounce_and_failed_loads(tmp_path):
     };
     """
     fetch_routes = {
+        "/api/projects/?page=1&page_size=9&search=inter&track_impression=true": {
+            "status": 200,
+            "body": {"items": [{"id": 99, "title": "Inter", "question_text": "Q?"}], "total": 1, "total_pages": 1},
+        },
         "/api/projects/?page=1&page_size=9&search=final&track_impression=true": {
             "status": 200,
             "body": {"items": [{"id": 1, "title": "Final", "question_text": "Q?"}], "total": 1, "total_pages": 1},
@@ -459,5 +475,8 @@ def test_discover_search_analytics_debounce_and_failed_loads(tmp_path):
         {"evaluate": "window.__trackedUrls", "as": "urls"},
     ]
     result = run_harness(tmp_path, "discover.html", calls, fetch=fetch_routes, read={"byId": "project-list"})
+    req_urls = [r.get("url", "") for r in result.get("requests", [])]
+    assert any("search=final" in u for u in req_urls)
+    assert not any("search=inter" in u for u in req_urls)
     events = [u.split("event_name=")[1].split("&")[0] for u in result["values"]["urls"]]
     assert events == ["discover_search_completed"]
