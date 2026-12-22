@@ -5,7 +5,7 @@ is a starting point, not a reservation. Issue state changes quickly, so confirm
 that an issue is open, unassigned, unclaimed in comments, and not attached to an
 open pull request before you start.
 
-**Last checked against the live tracker:** 2026-12-21.
+**Last checked against the live tracker:** 2026-12-22.
 
 - General guidelines: [CONTRIBUTING.md](../CONTRIBUTING.md)
 - Step-by-step walkthrough: [first-contribution.md](first-contribution.md)
@@ -18,7 +18,6 @@ unassigned, and unclaimed when checked. Verify the live state before claiming.
 
 | Issue | What you'll work on | Area |
 |-------|---------------------|------|
-| [#872](https://github.com/BistaDinesh03/critique/issues/872) | Extend the back-to-top control to My Projects and Project Detail | Frontend |
 | [#861](https://github.com/BistaDinesh03/critique/issues/861) | Add `srcset` and `sizes` to project card images | Frontend, performance |
 | [#859](https://github.com/BistaDinesh03/critique/issues/859) | Add client-side form submission validation feedback | Frontend |
 | [#836](https://github.com/BistaDinesh03/critique/issues/836) | Add a public Privacy & Data page | Documentation, security |

@@ -545,8 +545,18 @@
             currentUserId = uid ? String(uid) : null;
         }
 
+        let latestLoadId = 0;
+        let latestResponsesLoadId = 0;
+
+        function fetchWithTimeout(url, options, timeoutMs) {
+            if (window.CritiqueUI && typeof window.CritiqueUI.fetchWithTimeout === 'function') {
+                return window.CritiqueUI.fetchWithTimeout(url, options, timeoutMs);
+            }
+            return fetch(url, options);
+        }
+
         function fetchResponses() {
-            return fetch('/api/projects/' + projectId + '/responses').then(function(res) {
+            return fetchWithTimeout('/api/projects/' + projectId + '/responses').then(function(res) {
                 if (!res.ok) throw new Error('Could not load responses');
                 return res.json();
             }).then(function(list) {
@@ -555,17 +565,29 @@
             });
         }
 
-        function showResponsesError() {
+        function showResponsesError(err) {
             const section = document.getElementById('responses-section');
             if (!section) return;
             section.setAttribute('aria-busy', 'false');
-            section.innerHTML = '<div class="error-state" role="alert"><p>Couldn\'t load written feedback.</p><button type="button" class="btn btn-secondary" id="responses-retry">Retry</button></div>';
+            const isTimeout = Boolean(err && (err.isTimeout || err.name === 'AbortError'));
+            const msg = isTimeout ? 'Written feedback is taking too long to load.' : 'Couldn\'t load written feedback.';
+            section.innerHTML = '<div class="error-state" role="alert"><p>' + msg + '</p><button type="button" class="btn btn-secondary" id="responses-retry">Retry</button></div>';
             const retry = document.getElementById('responses-retry');
             if (retry) retry.addEventListener('click', function() {
+                const responsesRequestId = ++latestResponsesLoadId;
                 retry.disabled = true;
                 retry.textContent = 'Retrying\u2026';
                 section.setAttribute('aria-busy', 'true');
-                fetchResponses().then(renderResponses, showResponsesError);
+                fetchResponses().then(
+                    function(list) {
+                        if (responsesRequestId !== latestResponsesLoadId) return;
+                        renderResponses(list);
+                    },
+                    function(retryErr) {
+                        if (responsesRequestId !== latestResponsesLoadId) return;
+                        showResponsesError(retryErr);
+                    }
+                );
             });
         }
 
@@ -598,28 +620,45 @@
         }
 
         async function loadProject() {
+            const requestId = ++latestLoadId;
+            const responsesRequestId = ++latestResponsesLoadId;
             const content = document.getElementById('content');
             try {
                 // Both requests start together; the page paints as soon as the
                 // project arrives and the list fills in on its own.
-                const projectPromise = fetch('/api/projects/' + projectId);
+                const projectPromise = fetchWithTimeout('/api/projects/' + projectId);
                 const responsesPromise = fetchResponses();
                 // Handled here so a failed project never leaves this one unhandled.
                 responsesPromise.catch(function() {});
                 const projectRes = await projectPromise;
+                if (requestId !== latestLoadId) return;
                 if (!projectRes.ok) throw new Error('Project not found');
                 const projectData = await projectRes.json();
+                if (requestId !== latestLoadId) return;
 
                 renderProject(projectData);
-                responsesPromise.then(renderResponses, showResponsesError);
+                responsesPromise.then(
+                    function(list) {
+                        if (responsesRequestId !== latestResponsesLoadId) return;
+                        renderResponses(list);
+                    },
+                    function(err) {
+                        if (responsesRequestId !== latestResponsesLoadId) return;
+                        showResponsesError(err);
+                    }
+                );
             } catch (e) {
+                if (requestId !== latestLoadId) return;
                 // The placeholder is never the end state: a real message plus a
                 // way to try again if the backend is slow or unreachable.
                 content.innerHTML = '';
                 const box = document.createElement('div');
                 box.className = 'error-state';
                 box.setAttribute('role', 'alert');
-                box.innerHTML = '<p>Something went wrong. Please try again.</p>';
+                const isTimeout = Boolean(e && (e.isTimeout || e.name === 'AbortError'));
+                box.innerHTML = isTimeout
+                    ? '<p>This is taking too long. Check your connection and try again.</p>'
+                    : '<p>Something went wrong. Please try again.</p>';
                 const retry = document.createElement('button');
                 retry.type = 'button';
                 retry.className = 'btn btn-secondary';
@@ -1913,7 +1952,7 @@
         </div>
     </footer>
 
-
+    <button type="button" id="back-to-top" class="back-to-top" aria-label="Back to top" hidden>Back to top</button>
 
     <script>
     (function() {
