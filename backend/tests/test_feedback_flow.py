@@ -1778,3 +1778,113 @@ def test_success_share_action_preserves_links_accessibility_focus_and_dismissal(
         for m in result["createdMeta"]
     )
     assert help_links(result)
+
+
+def test_project_detail_timeout_and_retry_recovery(tmp_path):
+    """Project detail load timeout shows actionable message and recovers on retry."""
+    setup_timeout = """
+    window.__detailAttempts = 0;
+    window.CritiqueUI.fetchWithTimeout = function(url) {
+        if (url.indexOf('/responses') !== -1) {
+            return Promise.resolve({ ok: true, status: 200, json: function() { return Promise.resolve([]); } });
+        }
+        window.__detailAttempts += 1;
+        if (window.__detailAttempts === 1) {
+            var err = new Error('Request timed out');
+            err.name = 'AbortError';
+            err.isTimeout = true;
+            return Promise.reject(err);
+        }
+        return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: function() {
+                return Promise.resolve({
+                    project: {
+                        id: 1,
+                        title: 'Recovered Project',
+                        description: 'Works after retry',
+                        url: 'https://example.com'
+                    },
+                    question: { id: 10, text: 'Is it clear?' },
+                    is_owner: false,
+                    has_responded: false
+                });
+            }
+        });
+    };
+    """
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        [
+            {"evaluate": setup_timeout},
+            {"fn": "loadProject", "args": []},
+            {"evaluate": "document.getElementById('content').children.map(function(c) { return c.innerHTML; }).join('')", "as": "timeout_html"},
+            {"fn": "loadProject", "args": []},
+            {"evaluate": "document.getElementById('content').innerHTML", "as": "retry_html"},
+        ],
+        location="/project/1",
+    )
+    assert "This is taking too long" in result["values"]["timeout_html"]
+    assert "Recovered Project" in result["values"]["retry_html"]
+
+
+def test_project_detail_responses_timeout_and_retry(tmp_path):
+    """Responses timeout shows timeout copy and recovers when Retry is clicked."""
+    setup_responses_timeout = """
+    window.__responsesAttempts = 0;
+    window.CritiqueUI.fetchWithTimeout = function(url) {
+        if (url.indexOf('/responses') === -1) {
+            return Promise.resolve({
+                ok: true,
+                status: 200,
+                json: function() {
+                    return Promise.resolve({
+                        project: {
+                            id: 1,
+                            title: 'Detail Project',
+                            description: 'Desc',
+                            url: 'https://example.com'
+                        },
+                        question: { id: 10, text: 'Is it clear?' },
+                        is_owner: false,
+                        has_responded: false
+                    });
+                }
+            });
+        }
+        window.__responsesAttempts += 1;
+        if (window.__responsesAttempts === 1) {
+            var err = new Error('Request timed out');
+            err.name = 'AbortError';
+            err.isTimeout = true;
+            return Promise.reject(err);
+        }
+        return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: function() {
+                return Promise.resolve([
+                    { clarity: 'very_clear', would_use: 'yes', suggestion: 'Recovered note' }
+                ]);
+            }
+        });
+    };
+    """
+    result = run(
+        tmp_path,
+        "project_detail.html",
+        [
+            {"evaluate": setup_responses_timeout},
+            {"fn": "loadProject", "args": []},
+            {"evaluate": "document.getElementById('responses-section').innerHTML", "as": "timeout_html"},
+            {"dispatchEventId": "responses-retry", "eventType": "click"},
+            {"evaluate": "window.__wait = function() { return new Promise(function(r) { setTimeout(r, 10); }); };"},
+            {"fn": "window.__wait", "args": []},
+            {"evaluate": "document.getElementById('responses-section').innerHTML", "as": "retry_html"},
+        ],
+        location="/project/1",
+    )
+    assert "Written feedback is taking too long to load." in result["values"]["timeout_html"]
+    assert "Recovered note" in result["values"]["retry_html"]

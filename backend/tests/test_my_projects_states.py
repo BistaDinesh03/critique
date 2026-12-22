@@ -345,3 +345,156 @@ def test_my_projects_delete_with_expired_session_shows_sign_in_prompt(tmp_path):
         fetch={MY_PROJECTS_ENDPOINT: {"status": 401, "body": {}}},
     )
     assert content == json.loads(load_result["values"]["content"])
+
+
+def test_my_projects_timeout_shows_retry_and_recovers(tmp_path):
+    """A timed-out load shows an actionable timeout state and recovers on retry."""
+    setup_timeout_stub = """
+    window.__timeoutAttempts = 0;
+    window.CritiqueUI.fetchWithTimeout = function(url) {
+        window.__timeoutAttempts += 1;
+        if (window.__timeoutAttempts === 1) {
+            var err = new Error('Request timed out');
+            err.name = 'AbortError';
+            err.isTimeout = true;
+            return Promise.reject(err);
+        }
+        return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: function() { return Promise.resolve([]); }
+        });
+    };
+    """
+    result = run_harness(
+        tmp_path,
+        [
+            {"evaluate": setup_timeout_stub},
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('content').innerHTML",
+                "as": "timeout_html",
+            },
+            {
+                "evaluate": "document.getElementById('my-projects-status').textContent",
+                "as": "timeout_status",
+            },
+            {"fn": "loadProjects", "args": []},
+            {
+                "evaluate": "document.getElementById('content').innerHTML",
+                "as": "retry_html",
+            },
+            {
+                "evaluate": "window.__timeoutAttempts",
+                "as": "attempts",
+            },
+        ],
+    )
+    assert "Taking too long" in result["values"]["timeout_html"]
+    assert "Try again" in result["values"]["timeout_html"]
+    assert result["values"]["timeout_status"] == "Taking too long to load."
+    assert "No projects yet" in result["values"]["retry_html"]
+    assert result["values"]["attempts"] == 2
+
+
+def test_real_fetch_with_timeout_aborts_and_tags_error(tmp_path):
+    """Real CritiqueUI.fetchWithTimeout aborts via AbortController and sets isTimeout."""
+    setup_real_abort = """
+    window.__aborted = false;
+    globalThis.AbortController = function() {
+        this.signal = { aborted: false };
+        var self = this;
+        this.abort = function() {
+            self.signal.aborted = true;
+            window.__aborted = true;
+        };
+    };
+    var origSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = function(fn, ms) {
+        if (ms === 10000) {
+            fn();
+            return 1;
+        }
+        return origSetTimeout(fn, ms);
+    };
+    globalThis.fetch = function(url, opts) {
+        if (opts && opts.signal && opts.signal.aborted) {
+            var e = new Error('The operation was aborted');
+            e.name = 'AbortError';
+            return Promise.reject(e);
+        }
+        return Promise.resolve({ ok: true, status: 200, json: function() { return Promise.resolve([]); } });
+    };
+    window.__caught = null;
+    """
+    result = run_harness(
+        tmp_path,
+        [
+            {"evaluate": setup_real_abort},
+            {
+                "evaluate": "window.CritiqueUI.fetchWithTimeout('/api/projects/my/list').catch(function(e) { window.__caught = { name: e.name, isTimeout: e.isTimeout }; })"
+            },
+            {"evaluate": "window.__aborted", "as": "aborted"},
+            {"evaluate": "window.__caught", "as": "caught"},
+        ],
+    )
+    assert result["values"]["aborted"] is True
+    assert result["values"]["caught"] == {"name": "AbortError", "isTimeout": True}
+
+
+def test_real_fetch_with_timeout_aborts_stalled_body(tmp_path):
+    """Real CritiqueUI.fetchWithTimeout aborts when headers arrive but body stalls."""
+    setup_stalled_body = """
+    window.__aborted = false;
+    globalThis.AbortController = function() {
+        this.signal = { aborted: false };
+        var self = this;
+        this.abort = function() {
+            self.signal.aborted = true;
+            window.__aborted = true;
+        };
+    };
+    var origSetTimeout = globalThis.setTimeout;
+    var origClearTimeout = globalThis.clearTimeout;
+    window.__timerFn = null;
+    window.__timerCleared = false;
+    globalThis.setTimeout = function(fn, ms) {
+        if (ms === 10000) {
+            window.__timerFn = fn;
+            return 9991;
+        }
+        return origSetTimeout(fn, ms);
+    };
+    globalThis.clearTimeout = function(id) {
+        if (id === 9991) {
+            window.__timerFn = null;
+            window.__timerCleared = true;
+            return;
+        }
+        return origClearTimeout(id);
+    };
+    globalThis.fetch = function() {
+        return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: function() { return new Promise(function() {}); }
+        });
+    };
+    window.__bodyCaught = null;
+    """
+    result = run_harness(
+        tmp_path,
+        [
+            {"evaluate": setup_stalled_body},
+            {
+                "evaluate": "window.CritiqueUI.fetchWithTimeout('/api/projects/my/list').then(function(r) { var p = r.json().catch(function(e) { window.__bodyCaught = { name: e.name, isTimeout: e.isTimeout }; }); window.__timerClearedBeforeFire = window.__timerCleared; if (window.__timerFn) window.__timerFn(); return p; })"
+            },
+            {"evaluate": "window.__timerClearedBeforeFire", "as": "cleared_before_fire"},
+            {"evaluate": "window.__aborted", "as": "aborted"},
+            {"evaluate": "window.__bodyCaught", "as": "caught"},
+        ],
+    )
+    assert result["values"]["cleared_before_fire"] is False
+    assert result["values"]["aborted"] is True
+    assert result["values"]["caught"] == {"name": "AbortError", "isTimeout": True}
+

@@ -1263,6 +1263,84 @@ var CritiqueUI = (function() {
         return /ResizeObserver loop/.test(String(message || ''));
     }
 
+    function fetchWithTimeout(url, options, timeoutMs) {
+        var ms = (typeof timeoutMs === 'number' && timeoutMs > 0) ? timeoutMs : 10000;
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var timedOut = false;
+        var onTimeout = null;
+        var timer = controller ? setTimeout(function() {
+            timedOut = true;
+            controller.abort();
+            if (onTimeout) onTimeout();
+        }, ms) : null;
+
+        function clearTimer() {
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+        }
+
+        function makeTimeoutError(err) {
+            if (err && typeof err === 'object') {
+                err.isTimeout = true;
+                return err;
+            }
+            var timeoutErr = new Error('Request timed out');
+            timeoutErr.name = 'AbortError';
+            timeoutErr.isTimeout = true;
+            return timeoutErr;
+        }
+
+        function wrapBodyReader(res, method) {
+            if (typeof res[method] !== 'function') return undefined;
+            return function() {
+                if (timedOut) {
+                    clearTimer();
+                    return Promise.reject(makeTimeoutError());
+                }
+                return new Promise(function(resolve, reject) {
+                    onTimeout = function() {
+                        reject(makeTimeoutError());
+                    };
+                    Promise.resolve(res[method]()).then(
+                        function(val) {
+                            clearTimer();
+                            resolve(val);
+                        },
+                        function(err) {
+                            clearTimer();
+                            reject(timedOut ? makeTimeoutError(err) : err);
+                        }
+                    );
+                });
+            };
+        }
+
+        var fetchOpts = Object.assign({}, options || {});
+        if (controller) fetchOpts.signal = controller.signal;
+        return fetch(url, fetchOpts).then(
+            function(res) {
+                if (!res || !res.ok) {
+                    clearTimer();
+                    return res;
+                }
+                return {
+                    ok: res.ok,
+                    status: res.status,
+                    headers: res.headers,
+                    json: wrapBodyReader(res, 'json'),
+                    blob: wrapBodyReader(res, 'blob')
+                };
+            },
+            function(err) {
+                clearTimer();
+                if (timedOut) throw makeTimeoutError(err);
+                throw err;
+            }
+        );
+    }
+
     function handleGlobalError(message, err) {
         if (isBenignError(message, err)) return;
         console.error('Unhandled error:', err || message);
@@ -1295,7 +1373,8 @@ var CritiqueUI = (function() {
         initThemeToggle: initThemeToggle,
         toggleTheme: toggleTheme,
         getEffectiveTheme: getEffectiveTheme,
-        formatAge: formatAge
+        formatAge: formatAge,
+        fetchWithTimeout: fetchWithTimeout
     };
 })();
 

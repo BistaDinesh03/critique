@@ -852,14 +852,25 @@
             }
         }
 
+        var latestLoadId = 0;
+
+        function fetchWithTimeout(url, options, timeoutMs) {
+            if (window.CritiqueUI && typeof window.CritiqueUI.fetchWithTimeout === 'function') {
+                return window.CritiqueUI.fetchWithTimeout(url, options, timeoutMs);
+            }
+            return fetch(url, options);
+        }
+
         async function loadProjects() {
+            var requestId = ++latestLoadId;
             setProjectsStatus(true, 'Loading projects...');
             var content = document.getElementById('content');
             // A re-render detaches any open share row along with its buttons.
             activeCardShare = null;
             content.innerHTML = '<div class="projects-grid" aria-hidden="true"><div class="skeleton-card"><div class="skeleton skeleton-img"></div><div class="skeleton-body"><div class="skeleton skeleton-line w-75"></div><div class="skeleton skeleton-line w-100"></div><div class="skeleton skeleton-line w-50"></div></div></div><div class="skeleton-card"><div class="skeleton skeleton-img"></div><div class="skeleton-body"><div class="skeleton skeleton-line w-75"></div><div class="skeleton skeleton-line w-100"></div><div class="skeleton skeleton-line w-50"></div></div></div><div class="skeleton-card"><div class="skeleton skeleton-img"></div><div class="skeleton-body"><div class="skeleton skeleton-line w-75"></div><div class="skeleton skeleton-line w-100"></div><div class="skeleton skeleton-line w-50"></div></div></div></div>';
             try {
-                var response = await fetch('/api/projects/my/list');
+                var response = await fetchWithTimeout('/api/projects/my/list');
+                if (requestId !== latestLoadId) return;
                 if (!response.ok) {
                     hideNotificationStatus();
                     setNavUnreadTotal(0);
@@ -874,6 +885,7 @@
                 }
 
                 var projects = await response.json();
+                if (requestId !== latestLoadId) return;
                 // Only signed-in makers see the notification status; it is
                 // derived from their real saved preferences, not assumed.
                 loadNotificationStatus();
@@ -990,10 +1002,16 @@
                     input.addEventListener('click', function() { if (typeof this.select === 'function') this.select(); });
                 });
             } catch (e) {
+                if (requestId !== latestLoadId) return;
                 hideNotificationStatus();
                 setNavUnreadTotal(0);
-                setProjectsStatus(false, 'Connection problem.');
-                content.innerHTML = '<div class="empty-container" role="alert"><h2>Connection problem</h2><p>Check your connection and try again.</p><button onclick="loadProjects()" class="btn btn-secondary">Try again</button></div>';
+                if (e && (e.isTimeout || e.name === 'AbortError')) {
+                    setProjectsStatus(false, 'Taking too long to load.');
+                    content.innerHTML = '<div class="empty-container" role="alert"><h2>Taking too long</h2><p>This request timed out. Check your connection and try again.</p><button onclick="loadProjects()" class="btn btn-secondary">Try again</button></div>';
+                } else {
+                    setProjectsStatus(false, 'Connection problem.');
+                    content.innerHTML = '<div class="empty-container" role="alert"><h2>Connection problem</h2><p>Check your connection and try again.</p><button onclick="loadProjects()" class="btn btn-secondary">Try again</button></div>';
+                }
             }
         }
 
