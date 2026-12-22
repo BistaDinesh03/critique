@@ -2251,6 +2251,7 @@
         }
 
         function clearProjectDraft() {
+            saveIdempotencyKey('');
             try {
                 sessionStorage.removeItem(projectStorageKey());
                 return true;
@@ -2652,6 +2653,9 @@
                 }
             } catch (e) {}
         }
+        document.getElementById('project-form').addEventListener('input', function() {
+            saveIdempotencyKey('');
+        });
         document.getElementById('project-form').addEventListener('submit', async function(e) {
             e.preventDefault();
             const msg = document.getElementById('message');
