@@ -7,7 +7,8 @@ issue cannot be advertised as available while it is also listed as in progress.
 The live open/closed state is checked against GitHub when the page is refreshed
 (see the "Last checked" line in the document). A unit test must never make a
 network call, so the closed-issue and duplicate guards below use the numbers
-removed during the 2026-11-28, 2026-12-11 and 2026-12-21 refreshes.
+removed during the 2026-11-28, 2026-12-11, 2026-12-21 and 2026-12-22
+refreshes.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ ANY_ISSUE_URL = re.compile(r"https://github\.com/([^/\s)]+)/([^/\s)]+)/issues/(\
 # advertised as available again.
 KNOWN_CLOSED = {
     18, 21, 31, 32, 77, 82, 143, 163, 225, 279, 330, 349, 350, 362, 370,
-    526, 722, 765, 766, 767, 768, 770, 772, 773, 774, 870, 871, 875, 876,
+    526, 722, 765, 766, 767, 768, 770, 772, 773, 774, 870, 871, 872, 875, 876,
     878, 901, 903, 909, 105, 858, 877, 907, 996, 997, 998, 999, 1000,
 }
 
@@ -140,6 +141,14 @@ def test_closed_issue_is_not_advertised_as_available():
     available = set(_available_numbers(text))
     assert 996 not in available
     assert 996 in KNOWN_CLOSED
+
+
+def test_closed_back_to_top_issue_is_not_advertised():
+    """#872 was implemented via #1068 and is closed; it must stay off the list."""
+    text = _read(DOC)
+    available = set(_available_numbers(text))
+    assert 872 not in available
+    assert 872 in KNOWN_CLOSED
 
 
 def test_document_points_to_live_sources():
