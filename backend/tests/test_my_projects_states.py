@@ -441,3 +441,48 @@ def test_real_fetch_with_timeout_aborts_and_tags_error(tmp_path):
     assert result["values"]["aborted"] is True
     assert result["values"]["caught"] == {"name": "AbortError", "isTimeout": True}
 
+
+def test_real_fetch_with_timeout_aborts_stalled_body(tmp_path):
+    """Real CritiqueUI.fetchWithTimeout aborts when headers arrive but body stalls."""
+    setup_stalled_body = """
+    window.__aborted = false;
+    globalThis.AbortController = function() {
+        this.signal = { aborted: false };
+        var self = this;
+        this.abort = function() {
+            self.signal.aborted = true;
+            window.__aborted = true;
+        };
+    };
+    var origSetTimeout = globalThis.setTimeout;
+    window.__timerFn = null;
+    globalThis.setTimeout = function(fn, ms) {
+        if (ms === 10000) {
+            window.__timerFn = fn;
+            return 1;
+        }
+        return origSetTimeout(fn, ms);
+    };
+    globalThis.fetch = function() {
+        return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: function() { return new Promise(function() {}); }
+        });
+    };
+    window.__bodyCaught = null;
+    """
+    result = run_harness(
+        tmp_path,
+        [
+            {"evaluate": setup_stalled_body},
+            {
+                "evaluate": "window.CritiqueUI.fetchWithTimeout('/api/projects/my/list').then(function(r) { var p = r.json().catch(function(e) { window.__bodyCaught = { name: e.name, isTimeout: e.isTimeout }; }); window.__timerFn(); return p; })"
+            },
+            {"evaluate": "window.__aborted", "as": "aborted"},
+            {"evaluate": "window.__bodyCaught", "as": "caught"},
+        ],
+    )
+    assert result["values"]["aborted"] is True
+    assert result["values"]["caught"] == {"name": "AbortError", "isTimeout": True}
+
