@@ -164,6 +164,12 @@ def _migrate_postgresql():
             conn.execute(text("ALTER TABLE projects ADD COLUMN last_served_at TIMESTAMP"))
         if "discover_impressions" not in project_cols:
             conn.execute(text("ALTER TABLE projects ADD COLUMN discover_impressions INTEGER DEFAULT 0 NOT NULL"))
+        if "idempotency_key" not in project_cols:
+            conn.execute(text("ALTER TABLE projects ADD COLUMN idempotency_key VARCHAR(64)"))
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_projects_owner_idempotency_key "
+            "ON projects (owner_id, idempotency_key)"
+        ))
 
     # Check email_login_tokens table (purpose-bound tokens, Phase 2). Existing
     # rows are login tokens, hence the 'login' default: nothing historical is
@@ -396,6 +402,14 @@ def _migrate_sqlite():
                     "ALTER TABLE projects ADD COLUMN discover_impressions "
                     "INTEGER DEFAULT 0 NOT NULL"
                 ))
+            if "idempotency_key" not in project_cols:
+                conn.execute(text(
+                    "ALTER TABLE projects ADD COLUMN idempotency_key VARCHAR(64)"
+                ))
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_projects_owner_idempotency_key "
+                "ON projects (owner_id, idempotency_key)"
+            ))
     except Exception as exc:
         logging.getLogger(__name__).error(
             "FAILED to migrate projects table on SQLite: %s", exc

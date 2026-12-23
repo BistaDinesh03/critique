@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Response as FastAPIResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import case, func, update, or_
+from sqlalchemy.exc import IntegrityError
 from app.database import get_db, in_int64_range
 from app.models import (
     AnalyticsEvent,
@@ -107,6 +108,19 @@ def _latest_active_question_subquery(db: Session):
     )
 
 
+def _parse_idempotency_key(request: Request) -> Optional[str]:
+    raw = request.headers.get("idempotency-key")
+    if raw is None:
+        return None
+    key = raw.strip()
+    if not key or len(key) > 64 or any(ord(c) < 33 or ord(c) > 126 for c in key):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid Idempotency-Key header",
+        )
+    return key
+
+
 @router.post("/", response_model=ProjectWithQuestion, status_code=201)
 def create_project_with_question(
     project_data: ProjectCreate,
@@ -119,26 +133,68 @@ def create_project_with_question(
     __: None = Depends(rate_limit("project_create")),
 ):
     """Create a project with its first question."""
+    idempotency_key = _parse_idempotency_key(request)
+    if idempotency_key:
+        existing = (
+            db.query(Project)
+            .filter(
+                Project.owner_id == user.id,
+                Project.idempotency_key == idempotency_key,
+            )
+            .first()
+        )
+        if existing:
+            existing_q = (
+                db.query(Question)
+                .filter(Question.project_id == existing.id)
+                .order_by(Question.id.asc())
+                .first()
+            )
+            if existing_q:
+                return ProjectWithQuestion(project=existing, question=existing_q)
+
     project = Project(
         title=project_data.title,
         description=project_data.description,
         url=project_data.url,
         image_url=project_data.image_url,
         owner_id=user.id,
+        idempotency_key=idempotency_key,
         feedback_count=0,
         discover_impressions=0,
     )
     db.add(project)
-    db.commit()
+    try:
+        db.flush()
+        question = Question(
+            text=question_data.text,
+            project_id=project.id,
+            is_active=True,
+        )
+        db.add(question)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if idempotency_key:
+            existing = (
+                db.query(Project)
+                .filter(
+                    Project.owner_id == user.id,
+                    Project.idempotency_key == idempotency_key,
+                )
+                .first()
+            )
+            if existing:
+                existing_q = (
+                    db.query(Question)
+                    .filter(Question.project_id == existing.id)
+                    .order_by(Question.id.asc())
+                    .first()
+                )
+                if existing_q:
+                    return ProjectWithQuestion(project=existing, question=existing_q)
+        raise
     db.refresh(project)
-
-    question = Question(
-        text=question_data.text,
-        project_id=project.id,
-        is_active=True,
-    )
-    db.add(question)
-    db.commit()
     db.refresh(question)
 
     # Authoritative server-side publication event. Emitted only after the

@@ -1286,3 +1286,288 @@ def test_storage_write_failure_shows_unsaved_state_and_clear_still_resets(tmp_pa
     assert "critique_project_draft" not in result["storage"]["session"]
     assert result["focused"] is not None
     assert posts(result) == []
+
+
+def test_project_creation_idempotency_replay_and_isolation(auth_client):
+    """Same Idempotency-Key replays existing project & single publish event."""
+    from app.database import SessionLocal
+    from app.models import AnalyticsEvent, Project
+
+    payload = {
+        "project_data": {"title": "Idem App", "description": "Desc"},
+        "question_data": {"text": "Is it clear?"},
+    }
+    headers = {"Idempotency-Key": "idem-key-123"}
+    r1 = auth_client.post("/api/projects/", json=payload, headers=headers)
+    assert r1.status_code == 201
+    p1 = r1.json()
+
+    r2 = auth_client.post("/api/projects/", json=payload, headers=headers)
+    assert r2.status_code == 201
+    p2 = r2.json()
+    assert p2["project"]["id"] == p1["project"]["id"]
+    assert p2["question"]["id"] == p1["question"]["id"]
+
+    r3 = auth_client.post(
+        "/api/projects/",
+        json=payload,
+        headers={"Idempotency-Key": "idem-key-456"},
+    )
+    assert r3.status_code == 201
+    assert r3.json()["project"]["id"] != p1["project"]["id"]
+
+    r_bad = auth_client.post(
+        "/api/projects/",
+        json=payload,
+        headers={"Idempotency-Key": "   "},
+    )
+    assert r_bad.status_code == 400
+
+    db = SessionLocal()
+    try:
+        pub_events = (
+            db.query(AnalyticsEvent)
+            .filter(
+                AnalyticsEvent.event_name == "project_published",
+                AnalyticsEvent.project_id == p1["project"]["id"],
+            )
+            .count()
+        )
+        assert pub_events == 1
+        assert db.query(Project).filter(Project.id == p1["project"]["id"]).count() == 1
+
+        from app.auth import get_current_user
+        from app.main import app
+        from app.models import User
+
+        other = User(github_id=888002, username="other_maker")
+        db.add(other)
+        db.commit()
+        db.refresh(other)
+        prev_override = app.dependency_overrides.get(get_current_user)
+        app.dependency_overrides[get_current_user] = lambda: other
+        try:
+            r_other = auth_client.post("/api/projects/", json=payload, headers=headers)
+            assert r_other.status_code == 201
+            assert r_other.json()["project"]["id"] != p1["project"]["id"]
+        finally:
+            if prev_override is not None:
+                app.dependency_overrides[get_current_user] = prev_override
+            else:
+                app.dependency_overrides.pop(get_current_user, None)
+    finally:
+        db.close()
+        cleanup_db = SessionLocal()
+        try:
+            from app.models import Question
+            cleanup_db.query(AnalyticsEvent).delete()
+            cleanup_db.query(Question).delete()
+            cleanup_db.query(Project).delete()
+            cleanup_db.commit()
+        finally:
+            cleanup_db.close()
+
+
+def test_project_form_reuses_idempotency_key_on_retry(tmp_path):
+    """Retrying after a network error reuses the exact same Idempotency-Key."""
+    capture_headers = """
+    window.__postKeys = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/projects/') === 0 && opts && opts.method === 'POST') {
+            window.__postKeys.push((opts.headers && opts.headers['Idempotency-Key']) || '');
+        }
+        return origFetch(url, opts);
+    };
+    """
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": capture_headers},
+            *FILL_PROJECT,
+            {"dispatchEventId": "project-form", "eventType": "submit"},
+            {"evaluate": "window.__postKeys", "as": "keys"},
+        ],
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: [
+                {"networkError": True},
+                {"status": 201, "body": {"project": {"id": 99, "title": "My App"}, "question": {"id": 1, "text": "Clear?"}}},
+            ],
+        },
+    )
+    keys = result["values"]["keys"]
+    assert len(keys) == 2
+    assert keys[0] and keys[0] == keys[1]
+
+
+def test_project_form_reuses_idempotency_key_after_reload(tmp_path):
+    """An Idempotency-Key persisted in sessionStorage is reused after a reload."""
+    capture_headers = """
+    window.__postKeys = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/projects/') === 0 && opts && opts.method === 'POST') {
+            window.__postKeys.push((opts.headers && opts.headers['Idempotency-Key']) || '');
+        }
+        return origFetch(url, opts);
+    };
+    """
+    first_load = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": capture_headers},
+            *FILL_PROJECT,
+            {"evaluate": "window.__postKeys", "as": "keys"},
+        ],
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: {"networkError": True},
+        },
+    )
+    first_key = first_load["values"]["keys"][0]
+    assert first_key
+    assert first_load["storage"]["session"].get("critique_project_idempotency_key") == first_key
+
+    second_load = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": capture_headers},
+            *FILL_PROJECT,
+            {"evaluate": "window.__postKeys", "as": "keys"},
+        ],
+        session=dict(first_load["storage"]["session"]),
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: {"status": 201, "body": {"project": {"id": 99, "title": "My App"}, "question": {"id": 1, "text": "Clear?"}}},
+        },
+    )
+    assert second_load["values"]["keys"] == [first_key]
+    assert "critique_project_idempotency_key" not in second_load["storage"]["session"]
+
+
+def test_project_form_clears_idempotency_key_on_draft_reset(tmp_path):
+    """Clearing the draft removes the stored Idempotency-Key so a new project gets a fresh key."""
+    capture_headers = """
+    window.__postKeys = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/projects/') === 0 && opts && opts.method === 'POST') {
+            window.__postKeys.push((opts.headers && opts.headers['Idempotency-Key']) || '');
+        }
+        return origFetch(url, opts);
+    };
+    """
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": capture_headers},
+            *FILL_PROJECT,
+            {"clickId": "clear-project-draft"},
+            {"evaluate": "sessionStorage.getItem('critique_project_idempotency_key')", "as": "after_clear"},
+            *FILL_PROJECT,
+            {"evaluate": "window.__postKeys", "as": "keys"},
+        ],
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: [
+                {"networkError": True},
+                {"status": 201, "body": {"project": {"id": 99, "title": "New App"}, "question": {"id": 1, "text": "Clear?"}}},
+            ],
+        },
+    )
+    assert result["values"]["after_clear"] is None
+    keys = result["values"]["keys"]
+    assert len(keys) == 2
+    assert keys[0] and keys[1] and keys[0] != keys[1]
+
+
+def test_project_form_rotates_idempotency_key_when_edited_after_failure(tmp_path):
+    """Editing the form after a failed submit rotates the Idempotency-Key."""
+    capture_headers = """
+    window.__postKeys = [];
+    var origFetch = globalThis.fetch;
+    globalThis.fetch = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/projects/') === 0 && opts && opts.method === 'POST') {
+            window.__postKeys.push((opts.headers && opts.headers['Idempotency-Key']) || '');
+        }
+        return origFetch(url, opts);
+    };
+    """
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": capture_headers},
+            *FILL_PROJECT,
+            {"dispatchEventId": "project-form", "eventType": "input"},
+            {"dispatchEventId": "project-form", "eventType": "submit"},
+            {"evaluate": "window.__postKeys", "as": "keys"},
+        ],
+        fetch={
+            HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}},
+            SUBMIT_URL: [
+                {"networkError": True},
+                {"status": 201, "body": {"project": {"id": 99, "title": "Edited App"}, "question": {"id": 1, "text": "Clear?"}}},
+            ],
+        },
+    )
+    keys = result["values"]["keys"]
+    assert len(keys) == 2
+    assert keys[0] and keys[1] and keys[0] != keys[1]
+
+
+def test_project_creation_integrity_error_race_replays_existing(auth_client, monkeypatch):
+    """Concurrent IntegrityError on insert rolls back and replays winner's project+question."""
+    from app.models import Project
+    from sqlalchemy.orm import Session
+
+    payload = {
+        "project_data": {"title": "Race App", "description": "Desc"},
+        "question_data": {"text": "Is it clear?"},
+    }
+    headers = {"Idempotency-Key": "race-key-001"}
+    r1 = auth_client.post("/api/projects/", json=payload, headers=headers)
+    assert r1.status_code == 201
+    p1 = r1.json()
+
+    orig_query = Session.query
+    calls = {"n": 0}
+
+    def racing_query(self, *entities, **kwargs):
+        q = orig_query(self, *entities, **kwargs)
+        if entities and entities[0] is Project and calls["n"] == 0:
+            calls["n"] += 1
+
+            class _MissFirst:
+                def filter(self, *a, **kw):
+                    return self
+
+                def first(self):
+                    return None
+
+            return _MissFirst()
+        return q
+
+    monkeypatch.setattr(Session, "query", racing_query)
+    try:
+        r2 = auth_client.post("/api/projects/", json=payload, headers=headers)
+        assert r2.status_code == 201
+        p2 = r2.json()
+        assert p2["project"]["id"] == p1["project"]["id"]
+        assert p2["question"]["id"] == p1["question"]["id"]
+    finally:
+        from app.database import SessionLocal
+        from app.models import AnalyticsEvent, Question
+        cleanup_db = SessionLocal()
+        try:
+            cleanup_db.query(AnalyticsEvent).delete()
+            cleanup_db.query(Question).delete()
+            cleanup_db.query(Project).delete()
+            cleanup_db.commit()
+        finally:
+            cleanup_db.close()

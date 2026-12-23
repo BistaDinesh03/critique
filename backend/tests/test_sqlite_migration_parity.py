@@ -103,6 +103,32 @@ def test_sqlite_migration_upgrades_legacy_schema():
     init_db()
 
 
+def test_sqlite_migration_adds_project_idempotency_key_and_unique_index():
+    """Legacy SQLite DB gets projects.idempotency_key and owner-scoped unique index."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+
+    _drop_all()
+    _legacy_schema()
+    _migrate_sqlite()
+
+    insp = inspect(engine)
+    proj_cols = {c["name"] for c in insp.get_columns("projects")}
+    assert "idempotency_key" in proj_cols
+    indexes = {idx["name"]: idx for idx in insp.get_indexes("projects")}
+    assert "uq_projects_owner_idempotency_key" in indexes
+    assert indexes["uq_projects_owner_idempotency_key"]["unique"]
+
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO users (id, github_id, username) VALUES (1, 101, 'u1')"))
+        conn.execute(text("INSERT INTO projects (id, title, owner_id, idempotency_key) VALUES (1, 'A', 1, NULL)"))
+        conn.execute(text("INSERT INTO projects (id, title, owner_id, idempotency_key) VALUES (2, 'B', 1, NULL)"))
+        conn.execute(text("INSERT INTO projects (id, title, owner_id, idempotency_key) VALUES (3, 'C', 1, 'k1')"))
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            conn.execute(text("INSERT INTO projects (id, title, owner_id, idempotency_key) VALUES (4, 'D', 1, 'k1')"))
+
+
 def test_sqlite_migration_is_idempotent():
     """Running the migration twice must not raise or change anything."""
     init_db()
