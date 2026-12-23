@@ -483,3 +483,5 @@ optional and has no effect on issue assignment, reviews, or merging.
 ## License
 
 By contributing, you agree your work will be licensed under the MIT License.
+
+For new routes, follow [Adding an API endpoint](docs/adding-api-endpoints.md).
