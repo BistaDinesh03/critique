@@ -164,6 +164,17 @@ def _migrate_postgresql():
             conn.execute(text("ALTER TABLE projects ADD COLUMN last_served_at TIMESTAMP"))
         if "discover_impressions" not in project_cols:
             conn.execute(text("ALTER TABLE projects ADD COLUMN discover_impressions INTEGER DEFAULT 0 NOT NULL"))
+        conn.execute(text(
+            "CREATE TABLE IF NOT EXISTS analytics_identity_links ("
+            "id SERIAL PRIMARY KEY, "
+            "visitor_id VARCHAR(64) NOT NULL, "
+            "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+            "linked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+        ))
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_analytics_identity_links_visitor_user "
+            "ON analytics_identity_links (visitor_id, user_id)"
+        ))
         if "idempotency_key" not in project_cols:
             conn.execute(text("ALTER TABLE projects ADD COLUMN idempotency_key VARCHAR(64)"))
         conn.execute(text(
@@ -402,6 +413,17 @@ def _migrate_sqlite():
                     "ALTER TABLE projects ADD COLUMN discover_impressions "
                     "INTEGER DEFAULT 0 NOT NULL"
                 ))
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS analytics_identity_links ("
+                "id INTEGER PRIMARY KEY, "
+                "visitor_id VARCHAR(64) NOT NULL, "
+                "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+                "linked_at DATETIME NOT NULL)"
+            ))
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_analytics_identity_links_visitor_user "
+                "ON analytics_identity_links (visitor_id, user_id)"
+            ))
             if "idempotency_key" not in project_cols:
                 conn.execute(text(
                     "ALTER TABLE projects ADD COLUMN idempotency_key VARCHAR(64)"
