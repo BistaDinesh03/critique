@@ -10,6 +10,7 @@ def test_default_database_pool_settings():
     assert settings.DB_MAX_OVERFLOW == 10
     assert settings.DB_POOL_TIMEOUT == 30
     assert settings.DB_POOL_RECYCLE == 1800
+    assert settings.DB_POOL_IDLE_TIMEOUT_SECONDS == 240
 
 
 def test_custom_database_pool_settings_from_env():
@@ -19,6 +20,7 @@ def test_custom_database_pool_settings_from_env():
         "DB_MAX_OVERFLOW": "50",
         "DB_POOL_TIMEOUT": "60",
         "DB_POOL_RECYCLE": "3600",
+        "DB_POOL_IDLE_TIMEOUT_SECONDS": "120",
     }
     with patch.dict(os.environ, env):
         custom_settings = Settings()
@@ -26,6 +28,11 @@ def test_custom_database_pool_settings_from_env():
         assert custom_settings.DB_MAX_OVERFLOW == 50
         assert custom_settings.DB_POOL_TIMEOUT == 60
         assert custom_settings.DB_POOL_RECYCLE == 3600
+        assert custom_settings.DB_POOL_IDLE_TIMEOUT_SECONDS == 120
+
+    with patch.dict(os.environ, {"DB_POOL_IDLE_TIMEOUT_SECONDS": "0"}):
+        disabled_settings = Settings()
+        assert disabled_settings.DB_POOL_IDLE_TIMEOUT_SECONDS == 0
 
 
 def test_get_engine_kwargs_for_sqlite_vs_postgresql():

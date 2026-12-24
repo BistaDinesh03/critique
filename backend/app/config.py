@@ -53,6 +53,9 @@ class Settings:
     DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "10"))
     DB_POOL_TIMEOUT: int = int(os.getenv("DB_POOL_TIMEOUT", "30"))
     DB_POOL_RECYCLE: int = int(os.getenv("DB_POOL_RECYCLE", "1800"))
+    DB_POOL_IDLE_TIMEOUT_SECONDS: int = int(
+        os.getenv("DB_POOL_IDLE_TIMEOUT_SECONDS", "240")
+    )
 
     # GitHub OAuth
     GITHUB_CLIENT_ID: str = os.getenv("GITHUB_CLIENT_ID", "")
@@ -95,6 +98,9 @@ class Settings:
         self.DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "10"))
         self.DB_POOL_TIMEOUT = int(os.getenv("DB_POOL_TIMEOUT", "30"))
         self.DB_POOL_RECYCLE = int(os.getenv("DB_POOL_RECYCLE", "1800"))
+        self.DB_POOL_IDLE_TIMEOUT_SECONDS = int(
+            os.getenv("DB_POOL_IDLE_TIMEOUT_SECONDS", "240")
+        )
         self.GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID", "")
         self.GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET", "")
         self.GITHUB_REDIRECT_URI = os.getenv("GITHUB_REDIRECT_URI", "http://127.0.0.1:8000/auth/callback")

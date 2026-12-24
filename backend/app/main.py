@@ -18,7 +18,13 @@ from app.auth import router as auth_router
 from app.auth import session_cookie_is_valid
 from app.config import settings
 from app.csrf import CSRF_COOKIE_NAME, generate_csrf_token, set_csrf_cookie
-from app.database import get_db, in_int64_range, init_db
+from app.database import (
+    get_db,
+    in_int64_range,
+    init_db,
+    start_database_pool_reaper,
+    stop_database_pool_reaper,
+)
 from app.models import Project
 from app.notifications import start_notification_dispatcher, stop_notification_dispatcher
 from app.rate_limit import rate_limit_headers_for
@@ -149,11 +155,14 @@ async def lifespan(app: FastAPI):
     """Initialize database, run the single outbox loop, and shut down cleanly."""
     init_db()
     dispatcher_task = None
+    pool_reaper_task = None
     try:
         dispatcher_task = await start_notification_dispatcher()
+        pool_reaper_task = await start_database_pool_reaper()
         yield
     finally:
         await stop_notification_dispatcher(dispatcher_task)
+        await stop_database_pool_reaper(pool_reaper_task)
         # Graceful shutdown: release database pool connections
         try:
             from app.database import engine
