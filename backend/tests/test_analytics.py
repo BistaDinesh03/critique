@@ -373,7 +373,7 @@ def test_dashboard_response_contract_with_zero_denominators():
 
         # The complete top-level contract. A key added, removed or renamed in
         # either branch fails here.
-        assert set(data.keys()) == {"totals", "event_ratios", "range", "labels"}
+        assert set(data.keys()) == {"totals", "event_ratios", "range", "labels", "maker_return_cohort"}
         assert data["range"] == {
             "start": None,
             "end": None,
