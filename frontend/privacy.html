@@ -347,7 +347,7 @@
                 <p>There are <strong>no third-party analytics scripts</strong> and <strong>no advertising trackers</strong>. Critique also uses browser storage (data that stays in your browser and is not sent to Critique until you submit a form):</p>
                 <ul>
                     <li><code>localStorage</code>: stores your light/dark theme choice (<code>critique-theme</code>) and, only when you choose the email sign-in path, a temporary feedback draft including optional <code>suggestion</code> text (<code>critique_feedback_&lt;projectId&gt;_email_fallback</code>, 60-minute TTL).</li>
-                    <li><code>sessionStorage</code> (cleared when the tab closes): stores in-progress feedback drafts including optional <code>suggestion</code> text (<code>critique_feedback_*</code>), project submission drafts (<code>critique_project_draft</code>), submission markers (<code>critique_responded_*</code>), and Discover scroll/page state (<code>critique_discover_scroll</code>, <code>critique_discover_page</code>).</li>
+                    <li><code>sessionStorage</code> (cleared when the tab closes): stores in-progress feedback drafts including optional <code>suggestion</code> text (<code>critique_feedback_*</code>), project submission drafts (<code>critique_project_draft</code>), project submission retry idempotency keys (<code>critique_project_idempotency_key</code>, cleared when you edit the form), submission markers (<code>critique_responded_*</code>), a one-load session retry flag (<code>critique_session_retry</code>, cleared on the next page load), and Discover scroll/page state (<code>critique_discover_scroll</code>, <code>critique_discover_page</code>).</li>
                 </ul>
             </section>
 
