@@ -47,11 +47,13 @@ def _compute_maker_return_cohort(
         if uid not in first_publish_by_user or ev.created_at < first_publish_by_user[uid]:
             first_publish_by_user[uid] = ev.created_at
 
+    start_cmp = start_dt.replace(tzinfo=None) if start_dt else None
+    end_cmp = end_dt.replace(tzinfo=None) if end_dt else None
     cohort_users = {}
     for uid, pub_at in first_publish_by_user.items():
-        if start_dt and pub_at < start_dt:
+        if start_cmp and pub_at < start_cmp:
             continue
-        if end_dt and pub_at >= end_dt:
+        if end_cmp and pub_at >= end_cmp:
             continue
         cohort_users[uid] = pub_at
 
