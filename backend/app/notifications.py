@@ -21,7 +21,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlalchemy import func, or_, update
+from sqlalchemy import case, func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -220,24 +220,26 @@ def _archive_dedup_key(kind: str, project_id: int, notification_id: int) -> str:
 
 def _eligible_count_for_digest(db: Session, project_id: int) -> int:
     """Count unnotified events not already owned by a live outbox row."""
-    live_statuses = {"pending", "processing"}
-    events = (
-        db.query(MakerFeedbackEvent)
+    live_statuses = ("pending", "processing")
+    return (
+        db.query(func.count(MakerFeedbackEvent.id))
+        .outerjoin(
+            MakerNotification,
+            MakerNotification.id == MakerFeedbackEvent.notification_id,
+        )
         .filter(
             MakerFeedbackEvent.project_id == project_id,
             MakerFeedbackEvent.notified_at.is_(None),
+            or_(
+                MakerFeedbackEvent.notification_id.is_(None),
+                MakerNotification.id.is_(None),
+                MakerNotification.status.is_(None),
+                MakerNotification.status.notin_(live_statuses),
+            ),
         )
-        .all()
+        .scalar()
+        or 0
     )
-    count = 0
-    for event in events:
-        if event.notification_id is None:
-            count += 1
-            continue
-        notification = db.get(MakerNotification, event.notification_id)
-        if notification is None or notification.status not in live_statuses:
-            count += 1
-    return count
 
 
 def schedule_feedback_notification(
@@ -415,34 +417,31 @@ def mark_feedback_read(db: Session, project_id: int, user_id: int) -> dict:
     if project.owner_id != user_id:
         raise PermissionError("Only the project owner can mark feedback as read")
 
-    unread = (
-        db.query(MakerFeedbackEvent)
+    read_count, total_count = (
+        db.query(
+            func.count(case((MakerFeedbackEvent.read_at.is_not(None), 1))),
+            func.count(MakerFeedbackEvent.id),
+        )
         .filter(
             MakerFeedbackEvent.project_id == project_id,
             MakerFeedbackEvent.owner_id == user_id,
-            MakerFeedbackEvent.read_at.is_(None),
         )
-        .all()
+        .one()
     )
-    if not unread:
+    unread_count = (total_count or 0) - (read_count or 0)
+    if unread_count == 0:
         return {"marked_read": 0, "unread_count": 0, "event_name": None}
 
-    prior_read = (
-        db.query(MakerFeedbackEvent.id)
-        .filter(
-            MakerFeedbackEvent.project_id == project_id,
-            MakerFeedbackEvent.owner_id == user_id,
-            MakerFeedbackEvent.read_at.is_not(None),
-        )
-        .first()
-    )
-    event_name = "maker_returned_to_feedback" if prior_read else "maker_feedback_viewed"
+    event_name = "maker_returned_to_feedback" if read_count else "maker_feedback_viewed"
     now = _utcnow()
-    for event in unread:
-        event.read_at = now
+    db.query(MakerFeedbackEvent).filter(
+        MakerFeedbackEvent.project_id == project_id,
+        MakerFeedbackEvent.owner_id == user_id,
+        MakerFeedbackEvent.read_at.is_(None),
+    ).update({MakerFeedbackEvent.read_at: now}, synchronize_session=False)
     db.commit()
     _record_event(event_name, user_id, project_id)
-    return {"marked_read": len(unread), "unread_count": 0, "event_name": event_name}
+    return {"marked_read": unread_count, "unread_count": 0, "event_name": event_name}
 
 
 # ===== outbox dispatcher =====

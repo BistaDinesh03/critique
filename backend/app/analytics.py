@@ -52,9 +52,12 @@ def track_event(
     user_id: int = None,
     project_id: int = None,
     event_key: str = None,
+    project_verified: bool = False,
 ) -> bool:
-    # Validate project_id refers to an existing project when provided.
-    if project_id is not None:
+    # Validate project_id refers to an existing project when provided. Callers
+    # that have already verified the project in this transaction may skip the
+    # duplicate lookup.
+    if project_id is not None and not project_verified:
         exists = db.query(Project.id).filter(Project.id == project_id).first()
         if exists is None:
             return False
