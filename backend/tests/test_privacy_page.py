@@ -125,7 +125,9 @@ def test_privacy_page_contains_accurate_sections():
         "critique_feedback_&lt;projectId&gt;_email_fallback",
         "60-minute TTL",
         "critique_project_draft",
+        "critique_project_idempotency_key",
         "critique_responded_*",
+        "critique_session_retry",
         "critique_discover_scroll",
         "critique_discover_page",
     ):
