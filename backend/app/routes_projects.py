@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import case, func, update, or_
 from sqlalchemy.exc import IntegrityError
 from app.database import get_db, in_int64_range
+from app.notifications import wake_notification_dispatcher
 from app.models import (
     AnalyticsEvent,
     MakerFeedbackEvent,
@@ -688,4 +689,8 @@ def delete_project(
 
     db.delete(project)
     db.commit()
+    if notification_ids:
+        # The transaction removed pending work; wake a sleeping dispatcher so
+        # it does not keep a stale timer for a deleted project.
+        wake_notification_dispatcher()
 
