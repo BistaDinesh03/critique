@@ -483,3 +483,5 @@ optional and has no effect on issue assignment, reviews, or merging.
 ## License
 
 By contributing, you agree your work will be licensed under the MIT License.
+
+After installing dependencies, run `python scripts/verify_setup.py` from the repository root to check your local setup.
