@@ -627,7 +627,10 @@ def test_pool_idle_release_tracks_activity_and_closes_checked_in_connections(
     assert engine.pool.checkedout() == 0
 
     last_idle = db_module._pool_last_activity
-    assert db_module.release_idle_pool_connections(now=last_idle + 240) is True
+    # Avoid exact float equality at the 240s boundary: on platforms where
+    # time.monotonic() is large, (last_idle + 240) - last_idle can round to
+    # 239.99999999999994 and fail the elapsed check by one ULP.
+    assert db_module.release_idle_pool_connections(now=last_idle + 240.5) is True
     assert len(dispose_calls) == 1
     assert engine.pool.checkedin() == 0
     assert db_module._pool_last_activity is None
