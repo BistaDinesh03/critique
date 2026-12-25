@@ -10,7 +10,12 @@ from sqlalchemy.exc import IntegrityError
 from app.config import settings
 from app.database import get_db
 from app.models import User, UserSession
-from app.analytics import get_or_create_visitor_id, set_visitor_cookie, track_event
+from app.analytics import (
+    get_or_create_visitor_id,
+    link_visitor_to_user,
+    set_visitor_cookie,
+    track_event,
+)
 from app.csrf import CSRF_COOKIE_NAME, generate_csrf_token, set_csrf_cookie, require_csrf
 from app.rate_limit import rate_limit
 from app.ip_hash import hash_ip as _shared_hash_ip
@@ -749,6 +754,7 @@ async def github_callback(
     if account_created:
         _track_auth_event(db, "account_created", visitor_id, user_id)
     _track_auth_event(db, "login_succeeded", visitor_id, user_id)
+    link_visitor_to_user(db, visitor_id, user_id)
 
     # Determine redirect target from safe return_to cookie
     redirect_target = "/"
@@ -1239,6 +1245,7 @@ async def email_verify(
     if account_created:
         _track_auth_event(db, "account_created", visitor_id, user_id)
     _track_auth_event(db, "login_succeeded", visitor_id, user_id)
+    link_visitor_to_user(db, visitor_id, user_id)
 
     response = RedirectResponse(redirect_target)
     _set_session_cookies(response, session_token, csrf_token)

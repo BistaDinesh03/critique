@@ -1,18 +1,95 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from app.analytics import resolve_event_person_id
 from app.auth import get_current_user
 from app.config import settings
 from app.database import get_db
-from app.models import AnalyticsEvent, User
+from app.models import AnalyticsEvent, AnalyticsIdentityLink, User
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
 # Owner usernames allowed to view dashboard
 OWNER_USERNAMES = settings.ANALYTICS_OWNER_USERNAMES
+
+
+_SERVER_LIFECYCLE_EVENTS = {
+    "first_feedback_received",
+    "feedback_notification_queued",
+    "feedback_notification_sent",
+    "feedback_notification_failed",
+}
+
+
+def _compute_maker_return_cohort(
+    db: Session,
+    start_dt: Optional[datetime],
+    end_dt: Optional[datetime],
+) -> dict:
+    """Compute 7-13 day maker return cohort for users publishing in range."""
+    links = db.query(AnalyticsIdentityLink.visitor_id, AnalyticsIdentityLink.user_id).all()
+    visitor_to_user = {v: u for v, u in links}
+
+    pub_events = (
+        db.query(AnalyticsEvent)
+        .filter(AnalyticsEvent.event_name == "project_published")
+        .order_by(AnalyticsEvent.created_at.asc())
+        .all()
+    )
+    first_publish_by_user = {}
+    for ev in pub_events:
+        uid = resolve_event_person_id(ev, visitor_to_user)
+        if uid is None:
+            continue
+        if uid not in first_publish_by_user or ev.created_at < first_publish_by_user[uid]:
+            first_publish_by_user[uid] = ev.created_at
+
+    start_cmp = start_dt.replace(tzinfo=None) if start_dt else None
+    end_cmp = end_dt.replace(tzinfo=None) if end_dt else None
+    cohort_users = {}
+    for uid, pub_at in first_publish_by_user.items():
+        if start_cmp and pub_at < start_cmp:
+            continue
+        if end_cmp and pub_at >= end_cmp:
+            continue
+        cohort_users[uid] = pub_at
+
+    cohort_size = len(cohort_users)
+    if cohort_size == 0:
+        return {
+            "cohort_size": 0,
+            "returning_users": 0,
+            "return_rate_pct": None,
+            "is_mature": False,
+        }
+
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    latest_pub = max(cohort_users.values())
+    is_mature = now_naive >= latest_pub + timedelta(days=14)
+
+    all_events = (
+        db.query(AnalyticsEvent)
+        .filter(~AnalyticsEvent.event_name.in_(_SERVER_LIFECYCLE_EVENTS))
+        .all()
+    )
+    returning_users = set()
+    for ev in all_events:
+        uid = resolve_event_person_id(ev, visitor_to_user)
+        if uid not in cohort_users:
+            continue
+        delta = ev.created_at - cohort_users[uid]
+        if timedelta(days=7) <= delta < timedelta(days=14):
+            returning_users.add(uid)
+
+    return {
+        "cohort_size": cohort_size,
+        "returning_users": len(returning_users),
+        "return_rate_pct": _pct(len(returning_users), cohort_size) if is_mature else None,
+        "is_mature": is_mature,
+    }
 
 
 def _parse_iso_datetime(value: Optional[str], param_name: str) -> Optional[datetime]:
@@ -424,7 +501,15 @@ def get_analytics_dashboard(
                 total_discover_search_completed,
             ),
         },
+        "maker_return_cohort": _compute_maker_return_cohort(db, start_dt, end_dt),
         "labels": {
+            "maker_return_cohort": (
+                "Users whose first project_published falls in the selected range, "
+                "and who have authenticated or linked-visitor activity 7 to 13 days "
+                "after that publication (excluding server lifecycle events). "
+                "return_rate_pct is null until the 14-day observation window is mature "
+                "for all cohort members; anonymous/unlinked traffic is excluded."
+            ),
             "event_ratios": (
                 "Event counts divided by event counts within the selected range. "
                 "These are not unique-user conversion rates. A null value means the "

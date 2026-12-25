@@ -435,7 +435,7 @@ def test_phase0_legacy_and_reason_error_reconciliation_is_preserved(dashboard):
 def test_dashboard_response_shape_and_documented_corrections(dashboard):
     dashboard.add_event("page_view")
     data = dashboard.client.get("/api/analytics/dashboard").json()
-    assert set(data.keys()) == {"totals", "event_ratios", "range", "labels"}
+    assert set(data.keys()) == {"totals", "event_ratios", "range", "labels", "maker_return_cohort"}
     assert set(data["range"].keys()) == {
         "start",
         "end",
@@ -449,3 +449,59 @@ def test_dashboard_response_shape_and_documented_corrections(dashboard):
     assert "event counts" in data["labels"]["event_ratios"].lower()
     assert "not unique-user conversion rates" in data["labels"]["event_ratios"]
     assert "null value means the ratio is unavailable" in data["labels"]["event_ratios"]
+
+
+def test_identity_link_and_maker_return_cohort_boundaries(dashboard):
+    """Identity linking and 7-13 day maker return cohort boundaries work end-to-end."""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from app.analytics import link_visitor_to_user, resolve_event_person_id
+    from app.database import SessionLocal
+    from app.models import AnalyticsEvent, AnalyticsIdentityLink, User
+
+    db = SessionLocal()
+    try:
+        u1 = User(github_id=910001, username="cohort_u1")
+        u2 = User(github_id=910002, username="cohort_u2")
+        u3 = User(github_id=910003, username="cohort_u3")
+        u4 = User(github_id=910004, username="cohort_u4")
+        db.add_all([u1, u2, u3, u4])
+        db.commit()
+        for u in (u1, u2, u3, u4):
+            db.refresh(u)
+
+        v1 = "a" * 32
+        assert link_visitor_to_user(db, "invalid", u1.id) is False
+        assert link_visitor_to_user(db, v1, u1.id) is True
+        assert link_visitor_to_user(db, v1, u1.id) is True
+        assert db.query(AnalyticsIdentityLink).filter(AnalyticsIdentityLink.visitor_id == v1).count() == 1
+
+        assert resolve_event_person_id(SimpleNamespace(user_id=u2.id, visitor_id="b" * 32), {v1: u1.id}) == u2.id
+        assert resolve_event_person_id(SimpleNamespace(user_id=None, visitor_id=v1), {v1: u1.id}) == u1.id
+        assert resolve_event_person_id(SimpleNamespace(user_id=None, visitor_id="c" * 32), {v1: u1.id}) is None
+
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        pub_at = now - timedelta(days=20)
+        for u in (u1, u2, u3, u4):
+            db.add(AnalyticsEvent(event_name="project_published", visitor_id="d" * 32, user_id=u.id, created_at=pub_at))
+
+        # u1: day 6 (excluded) and day 14 (excluded) -> not returning
+        db.add(AnalyticsEvent(event_name="page_view", visitor_id=v1, user_id=None, created_at=pub_at + timedelta(days=6)))
+        db.add(AnalyticsEvent(event_name="page_view", visitor_id=v1, user_id=None, created_at=pub_at + timedelta(days=14)))
+        # u2: day 7 (included) -> returning
+        db.add(AnalyticsEvent(event_name="page_view", visitor_id="e" * 32, user_id=u2.id, created_at=pub_at + timedelta(days=7)))
+        # u3: day 13 (included) -> returning
+        db.add(AnalyticsEvent(event_name="page_view", visitor_id="f" * 32, user_id=u3.id, created_at=pub_at + timedelta(days=13)))
+        # u4: server lifecycle event on day 8 (excluded) -> not returning
+        db.add(AnalyticsEvent(event_name="first_feedback_received", visitor_id="1" * 32, user_id=u4.id, created_at=pub_at + timedelta(days=8)))
+        db.commit()
+    finally:
+        db.close()
+
+    res = dashboard.client.get("/api/analytics/dashboard")
+    assert res.status_code == 200
+    cohort = res.json()["maker_return_cohort"]
+    assert cohort["cohort_size"] == 4
+    assert cohort["returning_users"] == 2
+    assert cohort["is_mature"] is True
+    assert cohort["return_rate_pct"] == "50.0%"
