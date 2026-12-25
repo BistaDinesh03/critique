@@ -1,8 +1,18 @@
-import os
+import asyncio
 from contextlib import contextmanager
+import logging
+import time
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+# Idle pooled connections are released at this interval after the last checked
+# out/in connection. This check is local only and executes no SQL.
+POOL_REAP_INTERVAL_SECONDS = 30.0
+_pool_last_activity = None
+
 
 def get_engine_kwargs(database_url: str = None, config=None) -> dict:
     """Return engine keyword arguments based on the database URL and config settings."""
@@ -35,6 +45,98 @@ else:
         settings.DATABASE_URL,
         **get_engine_kwargs(settings.DATABASE_URL),
     )
+
+
+def _record_pool_activity(*_args) -> None:
+    """Track pool use in process memory only; never runs SQL."""
+    global _pool_last_activity
+    _pool_last_activity = time.monotonic()
+
+
+event.listen(engine, "checkout", _record_pool_activity)
+event.listen(engine, "checkin", _record_pool_activity)
+
+
+def release_idle_pool_connections(now: float | None = None) -> bool:
+    """Dispose idle pooled connections once the pool has been quiet long enough.
+
+    ``engine.dispose()`` closes checked-in connections and replaces the pool;
+    any connection checked out concurrently stays usable and closes when it is
+    returned. The reaper never runs a query and skips active pools. Returns
+    True only when a disposal ran successfully.
+    """
+    global _pool_last_activity
+
+    timeout = int(getattr(settings, "DB_POOL_IDLE_TIMEOUT_SECONDS", 240))
+    if timeout <= 0:
+        return False
+    last_activity = _pool_last_activity
+    if last_activity is None:
+        return False
+    current = time.monotonic() if now is None else now
+    if current - last_activity < timeout:
+        return False
+    try:
+        checkedout = engine.pool.checkedout()
+    except (AttributeError, NotImplementedError):
+        checkedout = 0
+    if checkedout > 0:
+        return False
+    try:
+        engine.dispose()
+    except Exception:
+        logger.exception("could not dispose idle database pool")
+        return False
+    if _pool_last_activity == last_activity:
+        _pool_last_activity = None
+    return True
+
+
+async def start_database_pool_reaper() -> asyncio.Task | None:
+    """Start the query-free idle pool reaper for PostgreSQL deployments."""
+    if settings.DATABASE_URL.startswith("sqlite"):
+        return None
+    if int(getattr(settings, "DB_POOL_IDLE_TIMEOUT_SECONDS", 240)) <= 0:
+        return None
+
+    stop_event = asyncio.Event()
+
+    async def _loop() -> None:
+        while not stop_event.is_set():
+            try:
+                release_idle_pool_connections()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("database pool idle reaper failed")
+            try:
+                await asyncio.wait_for(
+                    stop_event.wait(), timeout=POOL_REAP_INTERVAL_SECONDS
+                )
+            except asyncio.TimeoutError:
+                continue
+
+    task = asyncio.create_task(_loop(), name="database-pool-idle-reaper")
+    task._critique_stop_event = stop_event  # type: ignore[attr-defined]
+    return task
+
+
+async def stop_database_pool_reaper(task: asyncio.Task | None) -> None:
+    """Signal and wait for the idle pool reaper to stop."""
+    if task is None:
+        return
+    stop_event = getattr(task, "_critique_stop_event", None)
+    if stop_event is not None:
+        stop_event.set()
+    if not task.done():
+        task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        logger.exception("database pool idle reaper shutdown failed")
+
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
@@ -164,6 +266,12 @@ def _migrate_postgresql():
             conn.execute(text("ALTER TABLE projects ADD COLUMN last_served_at TIMESTAMP"))
         if "discover_impressions" not in project_cols:
             conn.execute(text("ALTER TABLE projects ADD COLUMN discover_impressions INTEGER DEFAULT 0 NOT NULL"))
+        if "idempotency_key" not in project_cols:
+            conn.execute(text("ALTER TABLE projects ADD COLUMN idempotency_key VARCHAR(64)"))
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_projects_owner_idempotency_key "
+            "ON projects (owner_id, idempotency_key)"
+        ))
 
     # Check email_login_tokens table (purpose-bound tokens, Phase 2). Existing
     # rows are login tokens, hence the 'login' default: nothing historical is
@@ -396,6 +504,14 @@ def _migrate_sqlite():
                     "ALTER TABLE projects ADD COLUMN discover_impressions "
                     "INTEGER DEFAULT 0 NOT NULL"
                 ))
+            if "idempotency_key" not in project_cols:
+                conn.execute(text(
+                    "ALTER TABLE projects ADD COLUMN idempotency_key VARCHAR(64)"
+                ))
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_projects_owner_idempotency_key "
+                "ON projects (owner_id, idempotency_key)"
+            ))
     except Exception as exc:
         logging.getLogger(__name__).error(
             "FAILED to migrate projects table on SQLite: %s", exc

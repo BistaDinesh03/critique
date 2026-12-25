@@ -35,9 +35,10 @@ older links, and links expire after
   never enables delivery.
 - A signed-in maker sees a clear disclosure on `/my-projects` with a link to
   `/email-preferences`. The disclosure is hidden for signed-out visitors.
-- Opting out is immediate: pending work is cancelled the next time it is
-  claimed, and a disabled type is never sent. Eligibility is also re-checked
-  immediately before any provider call.
+- Opting out is immediate: saving a preference cancels pending work in the
+  same transaction and wakes a sleeping dispatcher, and a disabled type is
+  never sent. Eligibility is also re-checked immediately before any provider
+  call.
 - **GitHub-only makers participate via verified-email capture or manual
   verification.** At GitHub sign-in a *verified* GitHub address (primary
   preferred) is attached for notifications — never a public-profile or
@@ -106,6 +107,17 @@ attempts, 60/120/240 seconds, cap 1 hour), and the final failure records a
 key prevents a duplicate email if a row is somehow delivered twice. No Redis,
 Celery, external queue, persistent disk, or new service is required.
 
+The dispatcher is event-driven rather than a fixed poller. After a startup
+dispatch pass it sleeps until the earliest `scheduled_for` /
+`next_attempt_at` of any pending or processing row; when the outbox is empty it
+waits indefinitely without querying PostgreSQL. Scheduling a new notification,
+canceling pending work through preferences, or deleting a project wakes a
+sleeping dispatcher after commit via a thread-safe in-process signal, so newly
+due work is delivered without waiting for a poll. With no database activity the
+Neon compute can reach its normal five-minute scale-to-zero window while the
+Render process is idle. Only an unexpected dispatcher/database error retries
+on the fixed interval; it is not an idle polling loop.
+
 ## Configuration
 
 Add these environment variables through the existing Render service and local
@@ -115,9 +127,10 @@ Add these environment variables through the existing Render service and local
 |---|---|---|
 | `NOTIFICATIONS_EMAIL_FROM` | empty | Verified dedicated sender, e.g. `Critique <notifications@critique.page>`. Required before any send. |
 | `FEEDBACK_NOTIFICATIONS_ENABLED` | `true` locally; `false` in `render.yaml` | Email/outbox switch. Unread tracking always stays active; disabled feedback is marked as not needing email so it cannot be digested later. |
-| `NOTIFICATION_DISPATCH_INTERVAL_SECONDS` | `30` | Dispatcher poll interval (minimum 5). |
+| `NOTIFICATION_DISPATCH_INTERVAL_SECONDS` | `30` | Retry delay after an unexpected dispatcher/database error (minimum 5). It is not an idle poll interval; normal sleeps follow the next due time or wake signal. |
 | `NOTIFICATION_MAX_ATTEMPTS` | `4` | Failed-send attempts before a row becomes `dead`. |
 | `NOTIFICATION_PREFERENCE_TOKEN_MAX_AGE_DAYS` | `365` | Maximum age of an emailed preference link. |
+| `DB_POOL_IDLE_TIMEOUT_SECONDS` | `240` | Release pooled PostgreSQL connections after this many seconds without pool activity (minimum useful value is above the reaper interval; `0` disables). The release uses no SQL queries and skips connections currently checked out. SQLite tests have no reaper. |
 
 `RESEND_API_KEY` is reused. Magic-link sign-in continues to use `EMAIL_FROM`
 and its existing template; `NOTIFICATIONS_EMAIL_FROM` is deliberately separate.
