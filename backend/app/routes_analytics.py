@@ -126,6 +126,7 @@ def track(
             user_id=user_id,
             project_id=project_id,
             event_key=event_key,
+            project_verified=project_id is not None,
         )
         # A write that failed is not acknowledged: 503 tells the client to retry.
         status = 200 if success else 503

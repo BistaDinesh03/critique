@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, select
 from urllib.parse import urlparse
 import time
 from app.database import get_db
@@ -81,10 +81,14 @@ def get_stats(db: Session = Depends(get_db)):
     if _stats_cache["data"] is not None and now < _stats_cache["expires_at"]:
         return _stats_cache["data"]
 
-    total_builders = db.query(func.count(User.id)).scalar() or 0
-    total_projects = db.query(func.count(Project.id)).scalar() or 0
-    total_questions = db.query(func.count(Question.id)).scalar() or 0
-    total_responses = db.query(func.count(Response.id)).scalar() or 0
+    total_builders, total_projects, total_questions, total_responses = db.execute(
+        select(
+            select(func.count(User.id)).scalar_subquery(),
+            select(func.count(Project.id)).scalar_subquery(),
+            select(func.count(Question.id)).scalar_subquery(),
+            select(func.count(Response.id)).scalar_subquery(),
+        )
+    ).one()
 
     # Most recent builders. Every builder is returned: one with an avatar URL
     # (GitHub) renders that image, one without renders the local fallback.
