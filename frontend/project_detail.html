@@ -281,6 +281,20 @@
             margin: 0;
         }
 
+        .field-error {
+            margin: var(--space-2) 0 0;
+            color: var(--danger);
+            font-size: var(--text-sm);
+        }
+
+        .field-error[hidden] {
+            display: none;
+        }
+
+        .form-textarea[aria-invalid="true"] {
+            border-color: var(--danger);
+        }
+
         /* A finished feedback area states what happened; it never borrows the
            red error treatment, because nothing went wrong. */
         .response-done {
@@ -892,19 +906,19 @@
                     } else {
                         // Three short, numbered steps: the form reads as a task
                         // with an end rather than an open-ended questionnaire.
-                        html += '<div class="response-form-card"><p class="feedback-effort-note">No account needed \u2014 two quick ratings and an optional private suggestion for the maker.</p><form id="response-form">';
+                        html += '<div class="response-form-card"><p class="feedback-effort-note">No account needed \u2014 two quick ratings and an optional private suggestion for the maker.</p><form id="response-form" novalidate>';
                         html += '<div class="feedback-progress-indicator" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="2" aria-valuetext="0 of 2 required questions answered" aria-describedby="progress-label" aria-label="Feedback progress"><div class="progress-track" style="height:4px;background:var(--border);border-radius:2px;overflow:hidden;margin-bottom:var(--space-2);"><div class="progress-fill" id="progress-fill" style="width:0%;height:100%;background:var(--accent);transition:width 0.2s ease;"></div></div><div class="progress-label" id="progress-label" style="font-size:var(--text-xs);color:var(--text-secondary);margin-bottom:var(--space-4);">0 of 2 required questions answered</div></div>';
-                        html += '<fieldset class="form-section"><legend>1. How clear is it?</legend><div class="radio-cards">';
+                        html += '<fieldset class="form-section" id="clarity-fieldset"><legend>1. How clear is it?</legend><div class="radio-cards">';
                         html += '<label class="radio-card"><input type="radio" id="c1" name="clarity" value="very_clear" required><span class="radio-card-label"><span class="radio-card-title">Very clear</span><span class="radio-card-desc">I understood the project quickly.</span></span></label>';
                         html += '<label class="radio-card"><input type="radio" id="c2" name="clarity" value="mostly_clear"><span class="radio-card-label"><span class="radio-card-title">Mostly clear</span><span class="radio-card-desc">I understood it, but needed some explanation.</span></span></label>';
                         html += '<label class="radio-card"><input type="radio" id="c3" name="clarity" value="confusing"><span class="radio-card-label"><span class="radio-card-title">Confusing</span><span class="radio-card-desc">I was not sure what it does.</span></span></label>';
-                        html += '</div></fieldset>';
-                        html += '<fieldset class="form-section"><legend>2. Would you use it?</legend><div class="radio-cards">';
+                        html += '</div><p class="field-error" id="clarity-error" role="alert" aria-live="polite" hidden></p></fieldset>';
+                        html += '<fieldset class="form-section" id="would-use-fieldset"><legend>2. Would you use it?</legend><div class="radio-cards">';
                         html += '<label class="radio-card"><input type="radio" id="u1" name="would_use" value="yes" required><span class="radio-card-label"><span class="radio-card-title">Yes</span><span class="radio-card-desc">I would use this.</span></span></label>';
                         html += '<label class="radio-card"><input type="radio" id="u2" name="would_use" value="maybe"><span class="radio-card-label"><span class="radio-card-title">Maybe</span><span class="radio-card-desc">I might use this in some cases.</span></span></label>';
                         html += '<label class="radio-card"><input type="radio" id="u3" name="would_use" value="no"><span class="radio-card-label"><span class="radio-card-title">No</span><span class="radio-card-desc">I would not use this.</span></span></label>';
-                        html += '</div></fieldset>';
-                        html += '<div class="form-section"><h3 id="suggestion-heading"><span id="suggestion-heading-text">3. What would you change?</span> <span style="font-weight:400;color:var(--text-muted);">(optional)</span></h3><p id="suggestion-privacy-note" class="form-helper" style="margin-top:0;margin-bottom:var(--space-2);">Your written feedback is shared privately with the maker. Other visitors see your ratings only, not your name or written feedback.</p><p id="suggestion-followup-hint" class="form-helper" aria-live="polite" hidden style="margin-top:0;margin-bottom:var(--space-2);white-space:pre-line;"></p><textarea class="form-textarea" id="suggestion" maxlength="2000" placeholder="Your honest feedback..." aria-labelledby="suggestion-heading" aria-describedby="suggestion-privacy-note suggestion-followup-hint" aria-keyshortcuts="Control+Enter Meta+Enter"></textarea><p class="form-helper" style="font-size:var(--text-xs);color:var(--text-muted);margin-top:var(--space-1);">Press <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to submit</p><div id="suggestion-char-count" style="font-size:12px;color:var(--text-muted);text-align:right;margin-top:4px;">0 / 2000</div></div>';
+                        html += '</div><p class="field-error" id="would-use-error" role="alert" aria-live="polite" hidden></p></fieldset>';
+                        html += '<div class="form-section"><h3 id="suggestion-heading"><span id="suggestion-heading-text">3. What would you change?</span> <span style="font-weight:400;color:var(--text-muted);">(optional)</span></h3><p id="suggestion-privacy-note" class="form-helper" style="margin-top:0;margin-bottom:var(--space-2);">Your written feedback is shared privately with the maker. Other visitors see your ratings only, not your name or written feedback.</p><p id="suggestion-followup-hint" class="form-helper" aria-live="polite" hidden style="margin-top:0;margin-bottom:var(--space-2);white-space:pre-line;"></p><textarea class="form-textarea" id="suggestion" maxlength="2000" placeholder="Your honest feedback..." aria-labelledby="suggestion-heading" aria-describedby="suggestion-privacy-note suggestion-followup-hint" aria-keyshortcuts="Control+Enter Meta+Enter"></textarea><p class="form-helper" style="font-size:var(--text-xs);color:var(--text-muted);margin-top:var(--space-1);">Press <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to submit</p><div id="suggestion-char-count" style="font-size:12px;color:var(--text-muted);text-align:right;margin-top:4px;">0 / 2000</div><p class="field-error" id="suggestion-error" role="alert" aria-live="polite" hidden></p></div>';
                         html += '<p id="feedback-draft-status" class="feedback-draft-status" role="status" aria-live="polite" aria-atomic="true"></p>';
                         html += '<button type="submit" class="btn btn-primary" id="submit-btn" style="width:100%;" aria-keyshortcuts="Control+Enter Meta+Enter">Submit feedback</button>';
                         html += '<div class="message" id="message" role="alert" aria-live="polite"></div></form></div>';
@@ -1003,6 +1017,8 @@
                 // is captured, not just pointer clicks.
                 form.addEventListener('change', function(e) {
                     if (e.target && (e.target.name === 'clarity' || e.target.name === 'would_use')) {
+                        if (e.target.name === 'clarity') validateClarityField();
+                        if (e.target.name === 'would_use') validateWouldUseField();
                         trackFeedbackStart();
                         updateStep3Prompt();
                     }
@@ -1014,14 +1030,27 @@
                 // debounce, everything else (the ratings) immediately.
                 form.addEventListener('input', function(e) {
                     if (e.target && (e.target.name === 'suggestion' || e.target.id === 'suggestion')) {
+                        validateSuggestionField();
                         scheduleFeedbackDraftSave();
                     } else {
                         saveFeedbackDraft();
                     }
                 });
+                const clarityIds = ['c1', 'c2', 'c3'];
+                for (let i = 0; i < clarityIds.length; i++) {
+                    const radio = document.getElementById(clarityIds[i]);
+                    if (radio) radio.addEventListener('blur', validateClarityField);
+                }
+                const wouldUseIds = ['u1', 'u2', 'u3'];
+                for (let i = 0; i < wouldUseIds.length; i++) {
+                    const radio = document.getElementById(wouldUseIds[i]);
+                    if (radio) radio.addEventListener('blur', validateWouldUseField);
+                }
                 const feedbackSuggestion = form.querySelector('textarea[name="suggestion"]') || document.getElementById('suggestion');
                 if (feedbackSuggestion) {
                     feedbackSuggestion.addEventListener('input', trackFeedbackStart);
+                    feedbackSuggestion.addEventListener('input', validateSuggestionField);
+                    feedbackSuggestion.addEventListener('blur', validateSuggestionField);
                 }
             }
             if (form && !feedbackFormViewedTracked) {
@@ -1046,6 +1075,93 @@
             syncSuggestionCharCount();
             updateFeedbackProgress();
             updateStep3Prompt();
+        }
+
+        function setAriaDescribedByToken(el, token, include) {
+            if (!el || !token || typeof el.getAttribute !== 'function') return;
+            var current = el.getAttribute('aria-describedby') || '';
+            var tokens = current ? current.split(/\s+/).filter(Boolean) : [];
+            var idx = tokens.indexOf(token);
+            if (include && idx === -1) tokens.push(token);
+            if (!include && idx !== -1) tokens.splice(idx, 1);
+            if (tokens.length) {
+                if (typeof el.setAttribute === 'function') el.setAttribute('aria-describedby', tokens.join(' '));
+            } else if (typeof el.removeAttribute === 'function') {
+                el.removeAttribute('aria-describedby');
+            }
+        }
+
+        function setInlineFieldError(errorId, message, targets) {
+            var errorEl = document.getElementById(errorId);
+            if (errorEl) {
+                errorEl.textContent = message || '';
+                if (message) errorEl.removeAttribute('hidden');
+                else errorEl.setAttribute('hidden', '');
+            }
+            var hasError = Boolean(message);
+            for (var i = 0; i < targets.length; i++) {
+                var target = targets[i];
+                if (!target) continue;
+                if (hasError) {
+                    if (typeof target.setAttribute === 'function') target.setAttribute('aria-invalid', 'true');
+                } else if (typeof target.removeAttribute === 'function') {
+                    target.removeAttribute('aria-invalid');
+                }
+                setAriaDescribedByToken(target, errorId, hasError);
+            }
+        }
+
+        function radioGroupTargets(fieldsetId, radioIds, name) {
+            var targets = [];
+            var fieldset = document.getElementById(fieldsetId);
+            if (fieldset) targets.push(fieldset);
+            var foundById = false;
+            for (var i = 0; i < radioIds.length; i++) {
+                var r = document.getElementById(radioIds[i]);
+                if (r) {
+                    targets.push(r);
+                    foundById = true;
+                }
+            }
+            if (!foundById) {
+                var radios = document.querySelectorAll('input[name="' + name + '"]');
+                for (var j = 0; j < radios.length; j++) targets.push(radios[j]);
+            }
+            return targets;
+        }
+
+        function validateClarityField() {
+            var selected = document.querySelector('input[name="clarity"]:checked');
+            var targets = radioGroupTargets('clarity-fieldset', ['c1', 'c2', 'c3'], 'clarity');
+            if (!selected) {
+                setInlineFieldError('clarity-error', 'Please rate how clear the project is.', targets);
+                return false;
+            }
+            setInlineFieldError('clarity-error', '', targets);
+            return true;
+        }
+
+        function validateWouldUseField() {
+            var selected = document.querySelector('input[name="would_use"]:checked');
+            var targets = radioGroupTargets('would-use-fieldset', ['u1', 'u2', 'u3'], 'would_use');
+            if (!selected) {
+                setInlineFieldError('would-use-error', 'Please indicate whether you would use this project.', targets);
+                return false;
+            }
+            setInlineFieldError('would-use-error', '', targets);
+            return true;
+        }
+
+        function validateSuggestionField() {
+            var input = document.getElementById('suggestion');
+            if (!input) return true;
+            var value = input.value || '';
+            if (value.length > 2000) {
+                setInlineFieldError('suggestion-error', 'Suggestion must be 2000 characters or fewer.', [input]);
+                return false;
+            }
+            setInlineFieldError('suggestion-error', '', [input]);
+            return true;
         }
 
         function updateFeedbackProgress() {
@@ -1681,19 +1797,27 @@
             msg.textContent = '';
 
             // Validate required fields before submitting.
-            const clarityEl = document.querySelector('input[name="clarity"]:checked');
-            const wouldUseEl = document.querySelector('input[name="would_use"]:checked');
-            if (!clarityEl || !wouldUseEl) {
+            const clarityValid = validateClarityField();
+            const wouldUseValid = validateWouldUseField();
+            const suggestionValid = validateSuggestionField();
+            if (!clarityValid || !wouldUseValid || !suggestionValid) {
                 trackSubmitEvent('feedback_submit_validation_failed', null);
                 msg.className = 'alert alert-error';
                 msg.setAttribute('role', 'alert');
-                msg.textContent = 'Please answer both required questions before submitting.';
-                if (!clarityEl) {
+                if (!clarityValid || !wouldUseValid) {
+                    msg.textContent = 'Please answer both required questions before submitting.';
+                } else {
+                    msg.textContent = 'Suggestion must be 2000 characters or fewer.';
+                }
+                if (!clarityValid) {
                     const firstClarity = document.querySelector('input[name="clarity"]');
                     if (firstClarity) firstClarity.focus();
-                } else if (!wouldUseEl) {
+                } else if (!wouldUseValid) {
                     const firstWouldUse = document.querySelector('input[name="would_use"]');
                     if (firstWouldUse) firstWouldUse.focus();
+                } else {
+                    const suggestionEl = document.getElementById('suggestion');
+                    if (suggestionEl) suggestionEl.focus();
                 }
                 return;
             }

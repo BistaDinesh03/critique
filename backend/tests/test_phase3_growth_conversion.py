@@ -148,7 +148,7 @@ def test_visitor_form_states_no_account_needed_and_keeps_privacy(tmp_path):
     assert (
         '<div class="response-form-card"><p class="feedback-effort-note">'
         "No account needed \u2014 two quick ratings and an optional private "
-        "suggestion for the maker.</p><form id=\"response-form\">"
+        'suggestion for the maker.</p><form id="response-form" novalidate>'
     ) in html
     assert "shared privately with the maker" in html
     assert "Other visitors see your ratings only" in html
