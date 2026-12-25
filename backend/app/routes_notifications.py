@@ -11,6 +11,7 @@ from app.notifications import (
     get_preferences_by_token,
     rotate_preference_token,
     usable_email,
+    wake_notification_dispatcher,
 )
 from app.rate_limit import rate_limit
 from app.schemas import (
@@ -71,6 +72,10 @@ def update_my_notification_preferences(
     elif not update.digest_enabled:
         canceled += cancel_pending_notifications_for_user(db, user.id, {"digest"})
     token = rotate_preference_token(db, user.id)
+    if canceled:
+        # rotate_preference_token committed the cancellation; now let a
+        # sleeping dispatcher drop any stale due-time timer.
+        wake_notification_dispatcher()
     return TokenPreferencesOut(
         feedback_emails_enabled=bool(pref.feedback_emails_enabled),
         digest_enabled=bool(pref.digest_enabled),
@@ -114,11 +119,14 @@ def update_token_notification_preferences(
 
     pref.feedback_emails_enabled = update.feedback_emails_enabled
     pref.digest_enabled = update.digest_enabled
+    canceled = 0
     if not update.feedback_emails_enabled:
-        cancel_pending_notifications_for_user(db, pref.user_id)
+        canceled = cancel_pending_notifications_for_user(db, pref.user_id)
     elif not update.digest_enabled:
-        cancel_pending_notifications_for_user(db, pref.user_id, {"digest"})
+        canceled = cancel_pending_notifications_for_user(db, pref.user_id, {"digest"})
     token = rotate_preference_token(db, pref.user_id)
+    if canceled:
+        wake_notification_dispatcher()
     user = db.get(User, pref.user_id)
     return TokenPreferencesOut(
         feedback_emails_enabled=bool(pref.feedback_emails_enabled),

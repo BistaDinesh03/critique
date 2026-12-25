@@ -14,14 +14,16 @@ Design constraints:
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 import hashlib
 import hmac
 import logging
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlalchemy import func, or_, update
+from sqlalchemy import case, func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -45,6 +47,21 @@ CLAIM_LEASE = timedelta(minutes=5)
 DISPATCH_BATCH_SIZE = 10
 FIRST_NOTIFICATION_DELAY = timedelta(seconds=2)
 MAX_BACKOFF = timedelta(hours=1)
+MIN_DISPATCH_RETRY_SECONDS = 5
+
+
+@dataclass
+class _DispatcherState:
+    """Process-local wake state for the single outbox dispatcher."""
+
+    loop: asyncio.AbstractEventLoop
+    stop_event: asyncio.Event
+    wake_event: asyncio.Event
+    task: Optional[asyncio.Task] = None
+
+
+_dispatcher_state: Optional[_DispatcherState] = None
+_dispatcher_state_lock = threading.Lock()
 
 
 def _utcnow() -> datetime:
@@ -257,8 +274,9 @@ def schedule_feedback_notification(
     # outbox row is created, so a staged rollout cannot build a backlog that
     # would later email real makers before the sender/test is approved.
     created_at = _as_utc(created_at)
+    result: dict
     try:
-        return _schedule_in_session(
+        result = _schedule_in_session(
             response_id=response_id,
             project_id=project_id,
             owner_id=owner_id,
@@ -269,7 +287,7 @@ def schedule_feedback_notification(
         # Two concurrent first responses can race on the unique first/digest
         # dedup key. The loser joins the winner's pending notification.
         try:
-            return _schedule_in_session(
+            result = _schedule_in_session(
                 response_id=response_id,
                 project_id=project_id,
                 owner_id=owner_id,
@@ -282,6 +300,16 @@ def schedule_feedback_notification(
     except Exception:
         logger.exception("feedback notification scheduling failed")
         return {"status": "error"}
+
+    # The outbox row is committed before this wake. The signal is best-effort:
+    # if the dispatcher is not running (flag off, tests, or another process),
+    # startup dispatch and due leases still recover the row.
+    if result.get("status") == "queued":
+        try:
+            wake_notification_dispatcher()
+        except Exception:
+            logger.exception("could not wake notification dispatcher")
+    return result
 
 
 def _schedule_in_session(
@@ -398,7 +426,6 @@ def cancel_pending_notifications_for_user(
     if kinds is not None:
         query = query.filter(MakerNotification.kind.in_(sorted(kinds)))
     rows = query.all()
-    now = _utcnow()
     for row in rows:
         row.status = "skipped"
         row.last_error_code = "preferences_disabled"
@@ -446,6 +473,35 @@ def mark_feedback_read(db: Session, project_id: int, user_id: int) -> dict:
 
 
 # ===== outbox dispatcher =====
+
+def next_notification_due_at() -> Optional[datetime]:
+    """Return when the earliest pending/processing outbox row becomes due.
+
+    The claim predicate needs both ``scheduled_for <= now`` and
+    ``next_attempt_at <= now`` (when set), so the row's effective due time is
+    the later of those two timestamps. Returning ``None`` means there is no
+    live outbox work and the dispatcher can wait without touching the DB.
+    """
+    effective_due = case(
+        (
+            or_(
+                MakerNotification.next_attempt_at.is_(None),
+                MakerNotification.next_attempt_at <= MakerNotification.scheduled_for,
+            ),
+            MakerNotification.scheduled_for,
+        ),
+        else_=MakerNotification.next_attempt_at,
+    )
+    with db_session() as db:
+        due = (
+            db.query(effective_due)
+            .filter(MakerNotification.status.in_(["pending", "processing"]))
+            .order_by(effective_due.asc())
+            .limit(1)
+            .scalar()
+        )
+    return _as_utc(due) if due is not None else None
+
 
 def claim_due_notifications(limit: int = DISPATCH_BATCH_SIZE) -> list[int]:
     """Atomically lease due outbox rows. Crash-left leases expire automatically.
@@ -686,42 +742,159 @@ def _record_delivery_result(
     return "sent" if delivered else "failed"
 
 
-async def start_notification_dispatcher() -> Optional[asyncio.Task]:
-    """Start the single in-process outbox loop."""
-    if not settings.FEEDBACK_NOTIFICATIONS_ENABLED:
-        return None
-    stop_event = asyncio.Event()
+def wake_notification_dispatcher() -> bool:
+    """Interrupt the in-process dispatcher wait and recompute due work.
 
-    async def _loop() -> None:
-        interval = max(5, settings.NOTIFICATION_DISPATCH_INTERVAL_SECONDS)
+    Safe to call from synchronous FastAPI worker threads, idle when no
+    dispatcher is active, and never raises into request handling. Returns
+    whether a wake callback was successfully scheduled on the event loop.
+    """
+    with _dispatcher_state_lock:
+        state = _dispatcher_state
+    if state is None:
+        return False
+    loop = state.loop
+    if loop.is_closed():
+        return False
+    try:
+        loop.call_soon_threadsafe(state.wake_event.set)
+        return True
+    except RuntimeError:
+        # The loop closed between the check and the callback enqueue.
+        return False
+
+
+def _dispatcher_retry_delay_seconds() -> float:
+    """Delay before retrying after an unexpected dispatcher/database error."""
+    return float(
+        max(MIN_DISPATCH_RETRY_SECONDS, settings.NOTIFICATION_DISPATCH_INTERVAL_SECONDS)
+    )
+
+
+async def _run_notification_dispatcher(state: _DispatcherState) -> None:
+    """Dispatch due work, then sleep until the next due time or a wake signal."""
+    global _dispatcher_state
+
+    stop_event = state.stop_event
+    wake_event = state.wake_event
+    try:
         while not stop_event.is_set():
+            # Clear before touching the outbox so a schedule/wake that happens
+            # during dispatch or next-due lookup leaves the event set and
+            # prevents a lost wake-up before we sleep.
+            wake_event.clear()
+            retry_delay: Optional[float] = None
             try:
                 await dispatch_due_notifications()
+                next_due = next_notification_due_at()
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("notification dispatcher batch failed")
+                logger.exception("notification dispatcher iteration failed")
+                next_due = None
+                retry_delay = _dispatcher_retry_delay_seconds()
+
+            if stop_event.is_set():
+                break
+
+            if retry_delay is not None:
+                timeout: Optional[float] = retry_delay
+            elif next_due is None:
+                timeout = None
+            else:
+                timeout = max(0.0, (next_due - _utcnow()).total_seconds())
+                if timeout == 0.0:
+                    continue
+
             try:
-                await asyncio.wait_for(stop_event.wait(), timeout=interval)
+                if timeout is None:
+                    await wake_event.wait()
+                else:
+                    await asyncio.wait_for(wake_event.wait(), timeout=timeout)
             except asyncio.TimeoutError:
                 continue
+    finally:
+        with _dispatcher_state_lock:
+            if _dispatcher_state is state:
+                _dispatcher_state = None
 
-    task = asyncio.create_task(_loop(), name="maker-notification-dispatcher")
-    task._critique_stop_event = stop_event  # type: ignore[attr-defined]
+
+async def start_notification_dispatcher() -> Optional[asyncio.Task]:
+    """Start the single in-process outbox loop.
+
+    The loop dispatches immediately, then waits until the earliest outbox due
+    time. With no pending work it waits for an explicit wake (newly scheduled
+    or cancelled work) instead of polling PostgreSQL.
+    """
+    global _dispatcher_state
+
+    if not settings.FEEDBACK_NOTIFICATIONS_ENABLED:
+        return None
+
+    loop = asyncio.get_running_loop()
+    with _dispatcher_state_lock:
+        existing = _dispatcher_state
+        if existing is not None and existing.task is not None and not existing.task.done():
+            if existing.loop is loop:
+                return existing.task
+            raise RuntimeError(
+                "notification dispatcher is already running on another event loop"
+            )
+        state = _DispatcherState(
+            loop=loop,
+            stop_event=asyncio.Event(),
+            wake_event=asyncio.Event(),
+        )
+        _dispatcher_state = state
+
+    task = asyncio.create_task(
+        _run_notification_dispatcher(state),
+        name="maker-notification-dispatcher",
+    )
+    state.task = task
+    task._critique_stop_event = state.stop_event  # type: ignore[attr-defined]
+    task._critique_wake_event = state.wake_event  # type: ignore[attr-defined]
+    task._critique_dispatcher_state = state  # type: ignore[attr-defined]
+    # A task cancelled before its coroutine ever starts never reaches the
+    # coroutine's finally block, so clear our registration when the task ends.
+    task.add_done_callback(_clear_dispatcher_state_on_done)
     return task
+
+
+def _clear_dispatcher_state_on_done(task: asyncio.Task) -> None:
+    """Drop dispatcher registration once its task is done (identity-safe)."""
+    global _dispatcher_state
+    state = getattr(task, "_critique_dispatcher_state", None)
+    if state is None:
+        return
+    with _dispatcher_state_lock:
+        if _dispatcher_state is state:
+            _dispatcher_state = None
 
 
 async def stop_notification_dispatcher(task: Optional[asyncio.Task]) -> None:
     """Signal the loop and wait for it to finish cleanly."""
+    global _dispatcher_state
+
     if task is None:
         return
     stop_event = getattr(task, "_critique_stop_event", None)
+    wake_event = getattr(task, "_critique_wake_event", None)
+    state = getattr(task, "_critique_dispatcher_state", None)
     if stop_event is not None:
         stop_event.set()
-    task.cancel()
+    if wake_event is not None:
+        wake_event.set()
+    if not task.done():
+        task.cancel()
     try:
         await task
     except asyncio.CancelledError:
         pass
     except Exception:
         logger.exception("notification dispatcher shutdown failed")
+    finally:
+        if state is not None:
+            with _dispatcher_state_lock:
+                if _dispatcher_state is state:
+                    _dispatcher_state = None
