@@ -40,3 +40,16 @@ Before merging workflow-touching or fork pull requests, verify the merge mechani
 - [ ] If the PR modifies `.github/workflows/*`, ensure your `gh` token has `workflow` scope (`gh auth refresh -h github.com -s workflow`) to avoid 403 `BLOCKED`.
 - [ ] If the PR is from a fork, approve any first-time CI run held in `action_required` (`gh api -X POST repos/BistaDinesh03/critique/actions/runs/<id>/approve`) so the required `test` check runs.
 - [ ] If branch protection reports `BEHIND` (`strict: true`), follow the update branch → approve run → wait for green `test` on the new head → merge sequence.
+
+## Labeling a good first issue
+
+Use the label only when all of these are true:
+
+- The change fits in one or two files or one clearly bounded test.
+- The issue names the relevant files and gives a reproducible starting point.
+- Acceptance criteria describe observable results.
+- A contributor can run a focused check locally without production access.
+- The work needs no prior architectural decisions and should take under two hours.
+- No one has claimed the issue and no open PR already addresses it.
+
+A missing API parameter in a reference table is a good fit. A new authentication system or a change requiring a migration across services is not. Split larger work into independently verifiable issues before labeling it.

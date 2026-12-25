@@ -2251,6 +2251,7 @@
         }
 
         function clearProjectDraft() {
+            saveIdempotencyKey('');
             try {
                 sessionStorage.removeItem(projectStorageKey());
                 return true;
@@ -2637,6 +2638,24 @@
             }
         });
 
+        const PROJECT_IDEMPOTENCY_STORAGE_KEY = 'critique_project_idempotency_key';
+        let currentProjectIdempotencyKey = '';
+        try {
+            currentProjectIdempotencyKey = sessionStorage.getItem(PROJECT_IDEMPOTENCY_STORAGE_KEY) || '';
+        } catch (e) {}
+        function saveIdempotencyKey(key) {
+            currentProjectIdempotencyKey = key;
+            try {
+                if (key) {
+                    sessionStorage.setItem(PROJECT_IDEMPOTENCY_STORAGE_KEY, key);
+                } else {
+                    sessionStorage.removeItem(PROJECT_IDEMPOTENCY_STORAGE_KEY);
+                }
+            } catch (e) {}
+        }
+        document.getElementById('project-form').addEventListener('input', function() {
+            saveIdempotencyKey('');
+        });
         document.getElementById('project-form').addEventListener('submit', async function(e) {
             e.preventDefault();
             const msg = document.getElementById('message');
@@ -2665,6 +2684,13 @@
             };
 
             try {
+                if (!currentProjectIdempotencyKey) {
+                    saveIdempotencyKey(
+                        (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+                            ? crypto.randomUUID()
+                            : ('key-' + Date.now() + '-' + Math.random().toString(16).slice(2))
+                    );
+                }
                 const submitBtn = document.getElementById('submit-btn');
                 submitBtn.disabled = true;
                 submitBtn.textContent = 'Submitting...';
@@ -2674,11 +2700,13 @@
                     headers: {
                         'Content-Type': 'application/json',
                         'X-CSRF-Token': csrfToken,
+                        'Idempotency-Key': currentProjectIdempotencyKey,
                     },
                     body: JSON.stringify(payload),
                 });
                 const data = await response.json();
                 if (response.ok) {
+                    saveIdempotencyKey('');
                     safeTrack('project_submit');
                     CritiqueUI.showToast('Project submitted', 'success');
                     clearProjectDraft();
