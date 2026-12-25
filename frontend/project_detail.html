@@ -473,7 +473,7 @@
             <ol class="breadcrumbs">
                 <li><a href="/">Home</a></li>
                 <li aria-hidden="true" class="breadcrumb-separator">/</li>
-                <li><a href="/discover">Discover</a></li>
+                <li><a href="/discover" id="breadcrumb-discover">Discover</a></li>
                 <li aria-hidden="true" class="breadcrumb-separator">/</li>
                 <li aria-current="page"><span id="breadcrumb-current">Project</span></li>
             </ol>
@@ -618,6 +618,18 @@
             }
             return html;
         }
+
+        function syncDiscoverBreadcrumb() {
+            const link = document.getElementById('breadcrumb-discover');
+            if (!link) return;
+            try {
+                const ret = sessionStorage.getItem('critique_discover_return') || '';
+                if (ret.startsWith('/discover') && !ret.startsWith('//') && ret.indexOf('\\') === -1) {
+                    link.setAttribute('href', ret);
+                }
+            } catch (e) {}
+        }
+        syncDiscoverBreadcrumb();
 
         async function loadProject() {
             const requestId = ++latestLoadId;
