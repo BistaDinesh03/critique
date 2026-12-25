@@ -1560,6 +1560,14 @@ img {
     line-height: 1.5;
 }
 
+.footer-links {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-4);
+    flex-wrap: wrap;
+}
+
+.footer-link,
 .footer-github {
     display: inline-flex;
     align-items: center;
@@ -1571,10 +1579,12 @@ img {
     transition: color var(--transition-fast);
 }
 
+.footer-link:hover,
 .footer-github:hover {
     color: var(--text-primary);
 }
 
+.footer-link:focus-visible,
 .footer-github:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
