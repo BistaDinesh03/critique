@@ -487,3 +487,5 @@ By contributing, you agree your work will be licensed under the MIT License.
 After installing dependencies, run `python scripts/verify_setup.py` from the repository root to check your local setup.
 
 See the [frontend JavaScript conventions](docs/frontend-style-guide.md) before changing browser behavior.
+
+For new routes, follow [Adding an API endpoint](docs/adding-api-endpoints.md).
