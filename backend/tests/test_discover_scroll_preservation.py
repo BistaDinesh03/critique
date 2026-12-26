@@ -1,5 +1,18 @@
 """Tests for discover feed scroll preservation on navigation."""
+import json
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
+
+pytestmark = [
+    pytest.mark.frontend_render,
+    pytest.mark.skipif(
+        shutil.which("node") is None,
+        reason="node is required for rendering",
+    ),
+]
 
 
 def test_discover_html_includes_scroll_preservation_logic():
@@ -16,16 +29,9 @@ def test_discover_html_includes_scroll_preservation_logic():
 
 
 def test_project_detail_breadcrumb_restores_discover_return(tmp_path):
-    import json
-    import shutil
-    import subprocess
-    import pytest
-
-    if shutil.which("node") is None:
-        pytest.skip("node is required to run the frontend rendering harness")
-
     harness = Path(__file__).resolve().parent / "frontend_render_harness.js"
     detail_page = Path(__file__).resolve().parents[2] / "frontend" / "project_detail.html"
+    assert '<a href="/discover" id="breadcrumb-discover">Discover</a>' in detail_page.read_text(encoding="utf-8")
 
     def run_detail(session=None):
         scenario = {
@@ -42,5 +48,7 @@ def test_project_detail_breadcrumb_restores_discover_return(tmp_path):
         return json.loads(proc.stdout)["values"]["href"]
 
     assert run_detail() is None
-    assert run_detail({"critique_discover_return": "/discover?search=landing&page=2"}) == "/discover?search=landing&page=2"
+    encoded_url = "/discover?search=landing%20page&page=2&hide_answered=1"
+    assert run_detail({"critique_discover_return": encoded_url}) == encoded_url
     assert run_detail({"critique_discover_return": "//evil.example/discover"}) is None
+    assert run_detail({"critique_discover_return": "/discover-evil"}) is None
