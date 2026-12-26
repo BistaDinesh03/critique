@@ -624,7 +624,7 @@
             if (!link) return;
             try {
                 const ret = sessionStorage.getItem('critique_discover_return') || '';
-                if (ret.startsWith('/discover') && !ret.startsWith('//') && ret.indexOf('\\') === -1) {
+                if (/^\/discover([?#]|$)/.test(ret) && ret.indexOf('\\') === -1) {
                     link.setAttribute('href', ret);
                 }
             } catch (e) {}
