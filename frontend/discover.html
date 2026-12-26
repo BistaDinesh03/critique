@@ -1121,6 +1121,7 @@
                 try {
                     sessionStorage.setItem('critique_discover_scroll', window.scrollY.toString());
                     sessionStorage.setItem('critique_discover_page', currentPage.toString());
+                    sessionStorage.setItem('critique_discover_return', window.location.pathname + window.location.search);
                 } catch (err) {}
             }
         });
