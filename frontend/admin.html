@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Admin Moderation — Critique</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="stylesheet" href="/static/shared.css">
+    <style>
+        .admin-section { margin-bottom: var(--space-8); }
+        .admin-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-4); margin-bottom: var(--space-6); }
+        .metric-card { background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: var(--space-4); }
+        .metric-value { font-size: var(--text-2xl); font-weight: 700; color: var(--text-primary); }
+        .metric-label { font-size: var(--text-sm); color: var(--text-secondary); }
+        .admin-table { width: 100%; border-collapse: collapse; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-md); overflow: hidden; }
+        .admin-table th, .admin-table td { text-align: left; padding: var(--space-3); border-bottom: 1px solid var(--border-color); font-size: var(--text-sm); }
+        .admin-table th { color: var(--text-secondary); font-weight: 600; }
+    </style>
+</head>
+<body>
+    <header class="navbar">
+        <div class="navbar-inner">
+            <a href="/" class="navbar-brand">
+                <img src="/static/logo.svg" alt="" width="24" height="24">
+                <span>Critique</span>
+            </a>
+            <nav class="navbar-nav" aria-label="Main navigation">
+                <a href="/discover">Discover</a>
+                <a href="/my-projects">My Projects</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="container" style="padding-top: var(--space-8); padding-bottom: var(--space-10);">
+        <h1>Admin Moderation</h1>
+        <div id="admin-content" role="status">Loading moderation overview...</div>
+    </main>
+
+    <script src="/static/ui.js"></script>
+    <script>
+        function escapeHtml(v) {
+            return String(v == null ? '' : v)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+        function getCsrfToken() {
+            var m = document.cookie.match(/(?:^|;\s*)critique_csrf=([^;]+)/);
+            return m ? decodeURIComponent(m[1]) : '';
+        }
+        async function adminAction(method, url) {
+            var res = await fetch(url, {
+                method: method,
+                credentials: 'same-origin',
+                headers: { 'X-CSRF-Token': getCsrfToken() }
+            });
+            if (!res.ok) {
+                var err = await res.json().catch(function() { return {}; });
+                CritiqueUI.showToast(err.detail || 'Action failed', 'error');
+                return;
+            }
+            CritiqueUI.showToast('Action completed', 'success');
+            loadOverview();
+        }
+        async function loadOverview() {
+            var el = document.getElementById('admin-content');
+            try {
+                var res = await fetch('/api/admin/overview', { credentials: 'same-origin' });
+                if (!res.ok) {
+                    el.innerHTML = '<div class="error-state" role="alert"><p>Admin access required.</p></div>';
+                    return;
+                }
+                var data = await res.json();
+                var html = '<div class="admin-metrics">' +
+                    '<div class="metric-card"><div class="metric-value">' + data.metrics.users + '</div><div class="metric-label">Users</div></div>' +
+                    '<div class="metric-card"><div class="metric-value">' + data.metrics.projects + '</div><div class="metric-label">Projects</div></div>' +
+                    '<div class="metric-card"><div class="metric-value">' + data.metrics.responses + '</div><div class="metric-label">Responses</div></div>' +
+                    '</div>';
+
+                html += '<section class="admin-section"><h2>Projects</h2><table class="admin-table"><thead><tr><th>ID</th><th>Title</th><th>Owner</th><th>Feedback</th><th>Action</th></tr></thead><tbody>';
+                data.projects.forEach(function(p) {
+                    html += '<tr><td>' + p.id + '</td><td>' + escapeHtml(p.title) + '</td><td>' + p.owner_id + '</td><td>' + p.feedback_count + '</td>' +
+                        '<td><button type="button" class="btn btn-secondary" onclick="adminAction(\'DELETE\', \'/api/admin/projects/' + p.id + '\')">Delete project</button></td></tr>';
+                });
+                html += '</tbody></table></section>';
+
+                html += '<section class="admin-section"><h2>Users</h2><table class="admin-table"><thead><tr><th>ID</th><th>Username</th><th>Action</th></tr></thead><tbody>';
+                data.users.forEach(function(u) {
+                    html += '<tr><td>' + u.id + '</td><td>' + escapeHtml(u.username) + '</td>' +
+                        '<td><button type="button" class="btn btn-secondary" onclick="adminAction(\'POST\', \'/api/admin/users/' + u.id + '/ban\')">Ban user</button></td></tr>';
+                });
+                html += '</tbody></table></section>';
+
+                html += '<section class="admin-section"><h2>Feedback</h2><table class="admin-table"><thead><tr><th>ID</th><th>Question</th><th>Clarity</th><th>Suggestion</th><th>Action</th></tr></thead><tbody>';
+                data.responses.forEach(function(r) {
+                    html += '<tr><td>' + r.id + '</td><td>' + r.question_id + '</td><td>' + escapeHtml(r.clarity) + '</td><td>' + escapeHtml(r.suggestion || '') + '</td>' +
+                        '<td><button type="button" class="btn btn-secondary" onclick="adminAction(\'DELETE\', \'/api/admin/responses/' + r.id + '\')">Remove feedback</button></td></tr>';
+                });
+                html += '</tbody></table></section>';
+
+                el.innerHTML = html;
+            } catch (e) {
+                el.innerHTML = '<div class="error-state" role="alert"><p>Could not load moderation overview.</p></div>';
+            }
+        }
+        loadOverview();
+    </script>
+</body>
+</html>
