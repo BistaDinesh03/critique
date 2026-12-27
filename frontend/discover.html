@@ -905,7 +905,7 @@
                 }
                 const screenshotHtml = project.image_url
                     ? '<a href="/project/' + escapeHtml(project.id) + '" tabindex="-1" aria-hidden="true">' +
-                      '<img class="project-screenshot" src="' + escapeHtml(project.image_url) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'"></a>'
+                      '<img class="project-screenshot" src="/api/projects/' + escapeHtml(project.id) + '/screenshot" alt="" loading="lazy" onerror="this.style.display=\'none\'"></a>'
                     : '';
 
                 // Scannable order: what it is, what it does, the one question
