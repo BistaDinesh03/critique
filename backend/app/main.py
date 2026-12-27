@@ -37,6 +37,7 @@ from app.routes_projects import router as projects_router
 from app.routes_responses import router as responses_router
 from app.routes_results import router as results_router
 from app.routes_seo import router as seo_router, site_url
+from app.routes_admin import router as admin_router, require_admin
 from app.routes_stats import router as stats_router
 
 
@@ -194,6 +195,7 @@ app.include_router(analytics_dashboard_router)
 app.include_router(notifications_router)
 app.include_router(digests_router)
 app.include_router(seo_router)
+app.include_router(admin_router)
 
 mimetypes.add_type("image/webp", ".webp")
 
@@ -352,6 +354,11 @@ def homepage(request: Request):
 @app.get("/my-projects", response_class=HTMLResponse)
 def my_projects_page(request: Request):
     return _page_response(request, "my_projects.html")
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin_page(request: Request, _: User = Depends(require_admin)):
+    return _page_response(request, "admin.html")
 
 
 @app.get("/email-preferences", response_class=HTMLResponse)
