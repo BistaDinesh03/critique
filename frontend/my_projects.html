@@ -910,7 +910,7 @@
 
                     html += '<div class="project-card">';
                     if (p.image_url) {
-                        html += '<img class="project-image" src="' + escapeHtml(p.image_url) + '" alt="Screenshot of ' + escapeHtml(p.title) + '" loading="lazy">';
+                        html += '<img class="project-image" src="/api/projects/' + escapeHtml(p.id) + '/screenshot" alt="Screenshot of ' + escapeHtml(p.title) + '" loading="lazy">';
                     }
                     html += '<div class="project-info">';
                     html += '<h2 class="project-title">' + escapeHtml(p.title) + '</h2>';
