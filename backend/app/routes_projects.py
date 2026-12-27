@@ -694,3 +694,103 @@ def delete_project(
         # it does not keep a stale timer for a deleted project.
         wake_notification_dispatcher()
 
+
+_SCREENSHOT_CACHE_MAX = 128
+_SCREENSHOT_MAX_BYTES = 5 * 1024 * 1024
+_SCREENSHOT_MAX_REDIRECTS = 3
+_SCREENSHOT_CACHE: dict[tuple[int, str], tuple[bytes, str]] = {}
+
+
+def _validate_screenshot_url(raw_url: str) -> str:
+    """Validate that a screenshot URL is https, credential-free, and resolves publicly."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    parsed = urlparse(raw_url)
+    if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Invalid screenshot URL")
+    try:
+        addr_infos = socket.getaddrinfo(parsed.hostname, None)
+    except OSError as exc:
+        raise ValueError("Unresolvable screenshot host") from exc
+    if not addr_infos:
+        raise ValueError("Unresolvable screenshot host")
+    for info in addr_infos:
+        ip_str = info[4][0].split("%")[0]
+        ip_obj = ipaddress.ip_address(ip_str)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise ValueError("Blocked non-public screenshot IP")
+    return raw_url
+
+
+def _fetch_screenshot_bytes(url: str) -> tuple[bytes, str]:
+    """Fetch an external screenshot safely with SSRF checks, redirect limit, and size cap."""
+    import httpx
+    from urllib.parse import urljoin
+
+    current_url = _validate_screenshot_url(url)
+    with httpx.Client(timeout=5.0, follow_redirects=False) as client:
+        for _ in range(_SCREENSHOT_MAX_REDIRECTS + 1):
+            with client.stream("GET", current_url) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location")
+                    if not location:
+                        raise ValueError("Redirect without location")
+                    current_url = _validate_screenshot_url(urljoin(current_url, location))
+                    continue
+                if resp.status_code != 200:
+                    raise ValueError(f"Upstream status {resp.status_code}")
+                content_type = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+                if not content_type.startswith("image/"):
+                    raise ValueError("Non-image content type")
+                chunks = []
+                total = 0
+                for chunk in resp.iter_bytes():
+                    total += len(chunk)
+                    if total > _SCREENSHOT_MAX_BYTES:
+                        raise ValueError("Screenshot too large")
+                    chunks.append(chunk)
+                return b"".join(chunks), content_type
+    raise ValueError("Too many redirects")
+
+
+@router.get("/{project_id}/screenshot")
+def get_project_screenshot(project_id: str, db: Session = Depends(get_db)):
+    """Serve a project's screenshot from same-origin with SSRF protection and caching."""
+    try:
+        parsed_id = int(project_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Screenshot not found") from None
+    if not in_int64_range(parsed_id):
+        raise HTTPException(status_code=404, detail="Screenshot not found")
+    project = db.query(Project).filter(Project.id == parsed_id).first()
+    if not project or not project.image_url:
+        raise HTTPException(status_code=404, detail="Screenshot not found")
+
+    cache_key = (project.id, project.image_url)
+    cached = _SCREENSHOT_CACHE.get(cache_key)
+    if cached is None:
+        try:
+            data, media_type = _fetch_screenshot_bytes(project.image_url)
+        except Exception:
+            raise HTTPException(status_code=404, detail="Screenshot unavailable") from None
+        if len(_SCREENSHOT_CACHE) >= _SCREENSHOT_CACHE_MAX:
+            _SCREENSHOT_CACHE.pop(next(iter(_SCREENSHOT_CACHE)))
+        _SCREENSHOT_CACHE[cache_key] = (data, media_type)
+    else:
+        data, media_type = cached
+
+    return FastAPIResponse(
+        content=data,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
