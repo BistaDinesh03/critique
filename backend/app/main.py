@@ -357,7 +357,7 @@ def my_projects_page(request: Request):
 
 
 @app.get("/admin", response_class=HTMLResponse)
-def admin_page(request: Request, _: User = Depends(require_admin)):
+def admin_page(request: Request, _=Depends(require_admin)):
     return _page_response(request, "admin.html")
 
 
