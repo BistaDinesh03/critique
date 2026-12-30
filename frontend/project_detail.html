@@ -857,7 +857,7 @@
                 const projectTitle = p.title || 'project';
                 const escapedTitle = escapeHtml(projectTitle);
                 const escapedImage = escapeHtml(p.image_url);
-                html += '<img id="project-screenshot" class="project-screenshot" src="' + escapedImage + '" alt="Screenshot of ' + escapedTitle + '" loading="lazy">';
+                html += '<img id="project-screenshot" class="project-screenshot" src="' + escapedImage + '" srcset="' + escapedImage + ' 1x, ' + escapedImage + ' 2x" sizes="(max-width: 768px) 100vw, 800px" alt="Screenshot of ' + escapedTitle + '" loading="lazy">';
                 html += '<a id="project-screenshot-link" class="project-screenshot-link" href="' + escapedImage + '" target="_blank" rel="noopener noreferrer">View full image \u2197</a>';
             } else {
                 html += '<p class="form-helper project-screenshot-fallback" role="status">No screenshot available</p>';
