@@ -460,6 +460,8 @@ def test_identity_link_and_maker_return_cohort_boundaries(dashboard):
     from app.models import AnalyticsEvent, AnalyticsIdentityLink, User
 
     db = SessionLocal()
+    created_user_ids = []
+    v1 = "a" * 32
     try:
         u1 = User(github_id=910001, username="cohort_u1")
         u2 = User(github_id=910002, username="cohort_u2")
@@ -469,8 +471,8 @@ def test_identity_link_and_maker_return_cohort_boundaries(dashboard):
         db.commit()
         for u in (u1, u2, u3, u4):
             db.refresh(u)
+            created_user_ids.append(u.id)
 
-        v1 = "a" * 32
         assert link_visitor_to_user(db, "invalid", u1.id) is False
         assert link_visitor_to_user(db, v1, u1.id) is True
         assert link_visitor_to_user(db, v1, u1.id) is True
@@ -495,13 +497,22 @@ def test_identity_link_and_maker_return_cohort_boundaries(dashboard):
         # u4: server lifecycle event on day 8 (excluded) -> not returning
         db.add(AnalyticsEvent(event_name="first_feedback_received", visitor_id="1" * 32, user_id=u4.id, created_at=pub_at + timedelta(days=8)))
         db.commit()
-    finally:
-        db.close()
 
-    res = dashboard.client.get("/api/analytics/dashboard")
-    assert res.status_code == 200
-    cohort = res.json()["maker_return_cohort"]
-    assert cohort["cohort_size"] == 4
-    assert cohort["returning_users"] == 2
-    assert cohort["is_mature"] is True
-    assert cohort["return_rate_pct"] == "50.0%"
+        res = dashboard.client.get("/api/analytics/dashboard")
+        assert res.status_code == 200
+        cohort = res.json()["maker_return_cohort"]
+        assert cohort["cohort_size"] == 4
+        assert cohort["returning_users"] == 2
+        assert cohort["is_mature"] is True
+        assert cohort["return_rate_pct"] == "50.0%"
+    finally:
+        if created_user_ids:
+            db.query(AnalyticsEvent).filter(
+                (AnalyticsEvent.user_id.in_(created_user_ids)) | (AnalyticsEvent.visitor_id == v1)
+            ).delete(synchronize_session=False)
+            db.query(AnalyticsIdentityLink).filter(
+                AnalyticsIdentityLink.user_id.in_(created_user_ids)
+            ).delete(synchronize_session=False)
+            db.query(User).filter(User.id.in_(created_user_ids)).delete(synchronize_session=False)
+            db.commit()
+        db.close()

@@ -29,26 +29,40 @@ def _compute_maker_return_cohort(
     start_dt: Optional[datetime],
     end_dt: Optional[datetime],
 ) -> dict:
-    """Compute 7-13 day maker return cohort for users publishing in range."""
-    links = db.query(AnalyticsIdentityLink.visitor_id, AnalyticsIdentityLink.user_id).all()
-    visitor_to_user = {v: u for v, u in links}
+    """Compute 7-13 day maker return cohort for users publishing in range.
 
-    pub_events = (
-        db.query(AnalyticsEvent)
-        .filter(AnalyticsEvent.event_name == "project_published")
-        .order_by(AnalyticsEvent.created_at.asc())
+    Attribution prefers ``event.user_id`` and falls back to the lowest
+    ``user_id`` identity link for a ``visitor_id``.
+    """
+    links = (
+        db.query(AnalyticsIdentityLink.visitor_id, AnalyticsIdentityLink.user_id)
+        .order_by(AnalyticsIdentityLink.user_id.asc())
         .all()
     )
-    first_publish_by_user = {}
-    for ev in pub_events:
-        uid = resolve_event_person_id(ev, visitor_to_user)
-        if uid is None:
-            continue
-        if uid not in first_publish_by_user or ev.created_at < first_publish_by_user[uid]:
-            first_publish_by_user[uid] = ev.created_at
+    visitor_to_user = {}
+    for v, u in links:
+        visitor_to_user.setdefault(v, u)
 
     start_cmp = start_dt.replace(tzinfo=None) if start_dt else None
     end_cmp = end_dt.replace(tzinfo=None) if end_dt else None
+
+    pub_query = db.query(
+        AnalyticsEvent.user_id,
+        AnalyticsEvent.visitor_id,
+        AnalyticsEvent.created_at,
+    ).filter(AnalyticsEvent.event_name == "project_published")
+    if end_cmp:
+        pub_query = pub_query.filter(AnalyticsEvent.created_at < end_cmp)
+    pub_events = pub_query.order_by(AnalyticsEvent.created_at.asc()).all()
+
+    first_publish_by_user = {}
+    for uid_raw, vid, created_at in pub_events:
+        uid = uid_raw if uid_raw is not None else visitor_to_user.get(vid)
+        if uid is None:
+            continue
+        if uid not in first_publish_by_user or created_at < first_publish_by_user[uid]:
+            first_publish_by_user[uid] = created_at
+
     cohort_users = {}
     for uid, pub_at in first_publish_by_user.items():
         if start_cmp and pub_at < start_cmp:
@@ -67,20 +81,31 @@ def _compute_maker_return_cohort(
         }
 
     now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    earliest_pub = min(cohort_users.values())
     latest_pub = max(cohort_users.values())
     is_mature = now_naive >= latest_pub + timedelta(days=14)
 
+    window_start = earliest_pub + timedelta(days=7)
+    window_end = latest_pub + timedelta(days=14)
     all_events = (
-        db.query(AnalyticsEvent)
-        .filter(~AnalyticsEvent.event_name.in_(_SERVER_LIFECYCLE_EVENTS))
+        db.query(
+            AnalyticsEvent.user_id,
+            AnalyticsEvent.visitor_id,
+            AnalyticsEvent.created_at,
+        )
+        .filter(
+            ~AnalyticsEvent.event_name.in_(_SERVER_LIFECYCLE_EVENTS),
+            AnalyticsEvent.created_at >= window_start,
+            AnalyticsEvent.created_at < window_end,
+        )
         .all()
     )
     returning_users = set()
-    for ev in all_events:
-        uid = resolve_event_person_id(ev, visitor_to_user)
+    for uid_raw, vid, created_at in all_events:
+        uid = uid_raw if uid_raw is not None else visitor_to_user.get(vid)
         if uid not in cohort_users:
             continue
-        delta = ev.created_at - cohort_users[uid]
+        delta = created_at - cohort_users[uid]
         if timedelta(days=7) <= delta < timedelta(days=14):
             returning_users.add(uid)
 
