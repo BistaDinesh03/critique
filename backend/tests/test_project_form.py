@@ -1571,3 +1571,48 @@ def test_project_creation_integrity_error_race_replays_existing(auth_client, mon
             cleanup_db.commit()
         finally:
             cleanup_db.close()
+
+def test_project_form_timeout_shows_message_and_reuses_key(tmp_path):
+    """Project submit timeout shows timeout copy, re-enables button, and keeps Idempotency-Key."""
+    setup_timeout = """
+    window.__submitKeys = [];
+    window.__submitAttempts = 0;
+    window.CritiqueUI.fetchWithTimeout = function(url, opts) {
+        if (typeof url === 'string' && url.indexOf('/api/projects/') === 0 && opts && opts.method === 'POST') {
+            window.__submitKeys.push((opts.headers && opts.headers['Idempotency-Key']) || '');
+            window.__submitAttempts += 1;
+            if (window.__submitAttempts === 1) {
+                var err = new Error('Request timed out');
+                err.name = 'AbortError';
+                err.isTimeout = true;
+                return Promise.reject(err);
+            }
+            return Promise.resolve({
+                ok: true,
+                status: 201,
+                json: function() {
+                    return Promise.resolve({ project: { id: 99, title: 'My App' }, question: { id: 1, text: 'Clear?' } });
+                }
+            });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: function() { return Promise.resolve({ total: 0, items: [] }); } });
+    };
+    """
+    result = run(
+        tmp_path,
+        "index.html",
+        [
+            {"evaluate": setup_timeout},
+            *FILL_PROJECT,
+            {"evaluate": "document.getElementById('message').textContent", "as": "timeout_msg"},
+            {"evaluate": "document.getElementById('submit-btn').disabled", "as": "btn_disabled"},
+            {"dispatchEventId": "project-form", "eventType": "submit"},
+            {"evaluate": "window.__submitKeys", "as": "keys"},
+        ],
+        fetch={HOMEPAGE_URL: {"status": 200, "body": {"total": 0, "items": []}}},
+    )
+    assert "taking too long" in result["values"]["timeout_msg"]
+    assert result["values"]["btn_disabled"] is False
+    keys = result["values"]["keys"]
+    assert len(keys) == 2 and keys[0] and keys[0] == keys[1]
+
