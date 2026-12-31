@@ -141,6 +141,13 @@ def test_screenshot_proxy_rejects_http_and_non_image_and_oversize_and_timeout(mo
     monkeypatch.setattr(httpx, "Client", _make_client(resp_obj=_HtmlResp()))
     assert client.get(f"/api/projects/{pid_html}/screenshot").status_code == 404
 
+    class _SvgResp(_HtmlResp):
+        headers = {"content-type": "image/svg+xml"}
+
+    pid_svg = _seed_project("https://cdn.example.com/xss.svg")
+    monkeypatch.setattr(httpx, "Client", _make_client(resp_obj=_SvgResp()))
+    assert client.get(f"/api/projects/{pid_svg}/screenshot").status_code == 404
+
     pid_huge = _seed_project("https://cdn.example.com/huge.png")
     monkeypatch.setattr(httpx, "Client", _make_client(resp_obj=_HugeResp()))
     assert client.get(f"/api/projects/{pid_huge}/screenshot").status_code == 404

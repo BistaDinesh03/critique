@@ -465,7 +465,7 @@ def test_stored_payload_from_api_renders_safely(tmp_path, auth_client):
     )
     parsed = parse(html)
     assert_markup_is_safe(parsed, allowed_handlers={"this.style.display='none'"})
-    assert get_attr(parsed, "img", "src") == "/api/projects/1/screenshot"
+    assert get_attr(parsed, "img", "src") == f"/api/projects/{project_id}/screenshot"
     assert get_attr(parsed, "img", "alt") == ""
     assert "Give feedback on " + PAYLOAD_TITLE in [
         value
