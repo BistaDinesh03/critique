@@ -11,6 +11,7 @@ from app.csrf import require_csrf
 from app.database import get_db
 from app.models import (
     AnalyticsEvent,
+    EmailLoginToken,
     MakerFeedbackEvent,
     MakerNotification,
     MakerNotificationAttempt,
@@ -172,7 +173,27 @@ def admin_ban_user(
     ]
     for pid in project_ids:
         _delete_project_cascade(db, pid)
-    db.query(Response).filter(Response.user_id == user_id).delete(synchronize_session=False)
+    user_responses = db.query(Response).filter(Response.user_id == user_id).all()
+    if user_responses:
+        resp_ids = [r.id for r in user_responses]
+        db.query(MakerFeedbackEvent).filter(
+            MakerFeedbackEvent.response_id.in_(resp_ids)
+        ).delete(synchronize_session=False)
+        for r in user_responses:
+            q = db.query(Question).filter(Question.id == r.question_id).first()
+            if q:
+                proj = db.query(Project).filter(Project.id == q.project_id).first()
+                if proj and proj.feedback_count > 0:
+                    proj.feedback_count -= 1
+        db.query(Response).filter(Response.id.in_(resp_ids)).delete(
+            synchronize_session=False
+        )
+    db.query(AnalyticsEvent).filter(AnalyticsEvent.user_id == user_id).update(
+        {AnalyticsEvent.user_id: None}, synchronize_session=False
+    )
+    db.query(EmailLoginToken).filter(EmailLoginToken.user_id == user_id).update(
+        {EmailLoginToken.user_id: None}, synchronize_session=False
+    )
     db.query(ProjectView).filter(ProjectView.user_id == user_id).delete(synchronize_session=False)
     db.delete(target)
     db.commit()
