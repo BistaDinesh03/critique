@@ -102,3 +102,68 @@ def test_admin_moderation_actions_and_audit_logging(caplog):
             cleanup_db.commit()
         finally:
             cleanup_db.close()
+
+
+def test_admin_ban_cleans_nullable_fks_and_other_owner_feedback_count():
+    from app.models import AnalyticsEvent, EmailLoginToken, MakerFeedbackEvent
+
+    db = SessionLocal()
+    db.expire_on_commit = False
+    try:
+        admin = db.query(User).filter(User.username == "BistaDinesh03").first()
+        if not admin:
+            admin = User(github_id=980002, username="BistaDinesh03")
+            db.add(admin)
+            db.flush()
+        other_owner = User(github_id=980010, username="innocent_maker")
+        banned = User(github_id=980011, username="bad_reviewer")
+        db.add_all([other_owner, banned])
+        db.flush()
+
+        proj = Project(title="Other Project", description="D", owner_id=other_owner.id, feedback_count=1)
+        db.add(proj)
+        db.flush()
+        q = Question(text="Q?", project_id=proj.id, is_active=True)
+        db.add(q)
+        db.flush()
+        resp = Response(
+            clarity="very_clear",
+            would_use="yes",
+            suggestion="Bad",
+            question_id=q.id,
+            user_id=banned.id,
+            ip_hash="h1",
+        )
+        db.add(resp)
+        db.flush()
+        db.add(MakerFeedbackEvent(response_id=resp.id, project_id=proj.id, owner_id=other_owner.id, created_at=q.created_at))
+        ev = AnalyticsEvent(event_name="page_view", visitor_id="a" * 32, user_id=banned.id)
+        tok = EmailLoginToken(
+            email="bad@example.com",
+            token_hash="t" * 64,
+            expires_at=q.created_at,
+            purpose="login",
+            requester_ip_hash="h2",
+            user_id=banned.id,
+        )
+        db.add_all([ev, tok])
+        db.commit()
+        proj_id, resp_id, ev_id, tok_id, banned_id = proj.id, resp.id, ev.id, tok.id, banned.id
+    finally:
+        db.close()
+
+    client = _make_client_for(admin)
+    try:
+        res = client.post(f"/api/admin/users/{banned_id}/ban")
+        assert res.status_code == 200
+
+        check_db = SessionLocal()
+        try:
+            assert check_db.query(Project).filter(Project.id == proj_id).first().feedback_count == 0
+            assert check_db.query(MakerFeedbackEvent).filter(MakerFeedbackEvent.response_id == resp_id).count() == 0
+            assert check_db.query(AnalyticsEvent).filter(AnalyticsEvent.id == ev_id).first().user_id is None
+            assert check_db.query(EmailLoginToken).filter(EmailLoginToken.id == tok_id).first().user_id is None
+        finally:
+            check_db.close()
+    finally:
+        app.dependency_overrides.clear()
