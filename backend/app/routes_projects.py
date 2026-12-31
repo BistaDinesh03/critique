@@ -696,9 +696,12 @@ def delete_project(
 
 
 _SCREENSHOT_CACHE_MAX = 128
+_SCREENSHOT_CACHE_MAX_BYTES = 32 * 1024 * 1024
 _SCREENSHOT_MAX_BYTES = 5 * 1024 * 1024
 _SCREENSHOT_MAX_REDIRECTS = 3
+_ALLOWED_SCREENSHOT_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 _SCREENSHOT_CACHE: dict[tuple[int, str], tuple[bytes, str]] = {}
+_SCREENSHOT_CACHE_BYTES = 0
 
 
 def _validate_screenshot_url(raw_url: str) -> str:
@@ -749,8 +752,8 @@ def _fetch_screenshot_bytes(url: str) -> tuple[bytes, str]:
                 if resp.status_code != 200:
                     raise ValueError(f"Upstream status {resp.status_code}")
                 content_type = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
-                if not content_type.startswith("image/"):
-                    raise ValueError("Non-image content type")
+                if content_type not in _ALLOWED_SCREENSHOT_TYPES:
+                    raise ValueError("Unsupported image content type")
                 chunks = []
                 total = 0
                 for chunk in resp.iter_bytes():
@@ -763,7 +766,11 @@ def _fetch_screenshot_bytes(url: str) -> tuple[bytes, str]:
 
 
 @router.get("/{project_id}/screenshot")
-def get_project_screenshot(project_id: str, db: Session = Depends(get_db)):
+def get_project_screenshot(
+    project_id: str,
+    db: Session = Depends(get_db),
+    _: None = Depends(rate_limit("project_detail")),
+):
     """Serve a project's screenshot from same-origin with SSRF protection and caching."""
     try:
         parsed_id = int(project_id)
@@ -775,6 +782,7 @@ def get_project_screenshot(project_id: str, db: Session = Depends(get_db)):
     if not project or not project.image_url:
         raise HTTPException(status_code=404, detail="Screenshot not found")
 
+    global _SCREENSHOT_CACHE_BYTES
     cache_key = (project.id, project.image_url)
     cached = _SCREENSHOT_CACHE.get(cache_key)
     if cached is None:
@@ -782,15 +790,24 @@ def get_project_screenshot(project_id: str, db: Session = Depends(get_db)):
             data, media_type = _fetch_screenshot_bytes(project.image_url)
         except Exception:
             raise HTTPException(status_code=404, detail="Screenshot unavailable") from None
-        if len(_SCREENSHOT_CACHE) >= _SCREENSHOT_CACHE_MAX:
-            _SCREENSHOT_CACHE.pop(next(iter(_SCREENSHOT_CACHE)))
+        while _SCREENSHOT_CACHE and (
+            len(_SCREENSHOT_CACHE) >= _SCREENSHOT_CACHE_MAX
+            or _SCREENSHOT_CACHE_BYTES + len(data) > _SCREENSHOT_CACHE_MAX_BYTES
+        ):
+            evicted_key = next(iter(_SCREENSHOT_CACHE))
+            evicted_data, _ = _SCREENSHOT_CACHE.pop(evicted_key)
+            _SCREENSHOT_CACHE_BYTES -= len(evicted_data)
         _SCREENSHOT_CACHE[cache_key] = (data, media_type)
+        _SCREENSHOT_CACHE_BYTES += len(data)
     else:
         data, media_type = cached
 
     return FastAPIResponse(
         content=data,
         media_type=media_type,
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
