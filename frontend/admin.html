@@ -52,6 +52,9 @@
             return m ? decodeURIComponent(m[1]) : '';
         }
         async function adminAction(method, url) {
+            if (typeof window.confirm === 'function' && !window.confirm('Are you sure? This moderation action cannot be undone.')) {
+                return;
+            }
             var res = await fetch(url, {
                 method: method,
                 credentials: 'same-origin',
