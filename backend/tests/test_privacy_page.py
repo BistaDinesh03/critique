@@ -16,6 +16,7 @@ PAGES_WITH_FOOTER = [
     "my_projects.html",
     "project_detail.html",
     "project_results.html",
+    "email_preferences.html",
     "404.html",
     "privacy.html",
 ]
