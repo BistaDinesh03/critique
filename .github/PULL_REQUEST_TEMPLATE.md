@@ -29,3 +29,5 @@
 ## Notes for Reviewers
 
 <!-- Anything reviewers should pay special attention to? -->
+
+For frontend changes, review the [JavaScript conventions](../docs/frontend-style-guide.md).
