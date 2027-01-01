@@ -56,6 +56,7 @@ def sitemap_xml(db: Session = Depends(get_db)):
     urls = []
     urls.append("  <url>\n    <loc>" + site_url() + "/</loc>\n    <lastmod>" + today + "</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>")
     urls.append("  <url>\n    <loc>" + site_url() + "/discover</loc>\n    <lastmod>" + today + "</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.9</priority>\n  </url>")
+    urls.append("  <url>\n    <loc>" + site_url() + "/privacy</loc>\n    <lastmod>" + today + "</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.3</priority>\n  </url>")
 
     for project_id, created_at in projects:
         lastmod = created_at.date().isoformat() if created_at else today
