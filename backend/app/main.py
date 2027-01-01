@@ -365,6 +365,11 @@ def discover_page(request: Request):
     return _page_response(request, "discover.html")
 
 
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_page(request: Request):
+    return _page_response(request, "privacy.html")
+
+
 @app.get("/project/{project_id}", response_class=HTMLResponse)
 def project_detail_page(request: Request, project_id: str, db: Annotated[Session, Depends(get_db)]):
     project = _require_project(project_id, db)
