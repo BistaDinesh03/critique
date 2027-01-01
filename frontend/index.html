@@ -1842,9 +1842,16 @@
             return parts.join(' \u00b7 ') + (project.has_responded ? ' <span class="badge badge-success">Feedback given</span>' : '');
         }
 
+        function fetchWithTimeout(url, options, timeoutMs) {
+            if (window.CritiqueUI && typeof window.CritiqueUI.fetchWithTimeout === 'function') {
+                return window.CritiqueUI.fetchWithTimeout(url, options, timeoutMs);
+            }
+            return fetch(url, options);
+        }
+
         async function checkAuth() {
             try {
-                const response = await fetch('/auth/check', { credentials: 'same-origin' });
+                const response = await fetchWithTimeout('/auth/check', { credentials: 'same-origin' });
                 if (response.status === 200) {
                     document.getElementById('login-btn').style.display = 'none';
                     document.getElementById('logout-btn').style.display = 'inline';
@@ -2695,7 +2702,7 @@
                 submitBtn.disabled = true;
                 submitBtn.textContent = 'Submitting...';
 
-                const response = await fetch('/api/projects/', {
+                const response = await fetchWithTimeout('/api/projects/', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -2757,7 +2764,10 @@
                 saveProjectDraft();
                 msg.className = 'alert alert-error';
                 msg.setAttribute('role', 'alert');
-                msg.textContent = 'Network error. Your answers are still here.';
+                const isTimeout = Boolean(error && (error.isTimeout || error.name === 'AbortError'));
+                msg.textContent = isTimeout
+                    ? 'This is taking too long. Your answers are still here — please try again.'
+                    : 'Network error. Your answers are still here.';
             } finally {
                 const submitBtn = document.getElementById('submit-btn');
                 submitBtn.disabled = false;
