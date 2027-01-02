@@ -183,6 +183,20 @@ def test_dashboard_shows_enabled_feedback_email_status_from_preferences(tmp_path
     assert "Feedback emails are on by default" not in source
 
 
+def test_dashboard_status_dot_is_centered_with_the_title_row(tmp_path):
+    """The dot and title share a centered flex row instead of a margin hack."""
+    source = (FRONTEND_DIR / "my_projects.html").read_text(encoding="utf-8")
+
+    assert 'class="notification-status-heading"' in source
+    assert (
+        ".notification-status-heading {\n"
+        "            display: inline-flex;\n"
+        "            align-items: center;"
+    ) in source
+    assert ".notification-status-dot {\n            align-self: start;" not in source
+    assert "margin-top: 6px;" not in source
+
+
 def test_dashboard_reports_digests_off_accurately(tmp_path):
     result = load_dashboard_with_preferences(
         tmp_path,

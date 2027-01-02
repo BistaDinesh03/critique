@@ -304,6 +304,10 @@
             line-height: 1.5;
         }
 
+        .email-form .form-input[aria-invalid="true"] {
+            border-color: var(--danger-border);
+        }
+
         .email-actions {
             display: flex;
             flex-wrap: wrap;
@@ -463,7 +467,7 @@
                 <div id="email-address-section" class="settings-section email-section" aria-labelledby="email-address-title" hidden>
                     <div class="section-heading">
                         <h2 id="email-address-title">Notification email address</h2>
-                        <p>Use a verified email address to receive your Critique notifications.</p>
+                        <p id="email-address-description">Use a verified email address to receive your Critique notifications.</p>
                     </div>
 
                     <div class="email-status-panel">
@@ -471,10 +475,10 @@
                         <p id="email-address-status" class="email-status-text" role="status" aria-live="polite" aria-atomic="true">Checking your email address…</p>
                     </div>
 
-                    <form id="email-address-form" class="email-form">
+                    <form id="email-address-form" class="email-form" novalidate>
                         <div class="form-group">
-                            <label for="notification-email" class="form-label">Email address</label>
-                            <input type="email" id="notification-email" name="email" class="form-input" required autocomplete="email" inputmode="email" autocapitalize="none" placeholder="you@example.com" aria-describedby="email-address-hint">
+                            <label for="notification-email" class="form-label" id="email-address-label">Email address</label>
+                            <input type="email" id="notification-email" name="email" class="form-input" required autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="you@example.com" aria-describedby="email-address-hint">
                             <p class="form-helper" id="email-address-hint">We will email you a confirmation link. Feedback emails start only once the address is verified.</p>
                         </div>
                         <div class="email-actions">
@@ -541,9 +545,17 @@
         var emailInput = document.getElementById('notification-email');
         var emailFeedback = document.getElementById('email-address-feedback');
         var emailHint = document.getElementById('email-address-hint');
+        var emailDescription = document.getElementById('email-address-description');
+        var emailLabel = document.getElementById('email-address-label');
+        var sendVerificationButton = document.getElementById('send-verification-btn');
 
         var savedState = null;
         var hasUsableEmail = true;
+        var emailState = {
+            hasEmail: false,
+            emailVerified: false,
+            hasUsableEmail: false
+        };
         var savingPreferences = false;
         var verificationSending = false;
         var verificationSent = false;
@@ -643,6 +655,24 @@
             badge.className = 'status-badge' + (kind ? ' ' + kind : '');
         }
 
+        function verificationActionLabel() {
+            return 'Send verification link';
+        }
+
+        function markEmailInvalid() {
+            if (emailInput) emailInput.setAttribute('aria-invalid', 'true');
+        }
+
+        function clearEmailInvalid() {
+            if (emailInput) emailInput.removeAttribute('aria-invalid');
+        }
+
+        function setEmailBusy(busy) {
+            if (emailForm) emailForm.setAttribute('aria-busy', busy ? 'true' : 'false');
+            var button = sendVerificationButton || (emailForm ? emailForm.querySelector('button[type="submit"]') : null);
+            if (button) button.textContent = busy ? 'Sending…' : verificationActionLabel();
+        }
+
         function renderEmailAddressState(prefs) {
             if (!emailSection) return;
             if (token) {
@@ -650,17 +680,52 @@
                 return;
             }
             emailSection.hidden = false;
+            emailState.hasEmail = !!prefs.has_email;
+            emailState.emailVerified = !!prefs.email_verified;
+            emailState.hasUsableEmail = !!prefs.has_usable_email;
+            if (sendVerificationButton && !verificationSending) {
+                sendVerificationButton.textContent = verificationActionLabel();
+            }
             if (prefs.email_verified) {
                 setEmailBadge('Verified', 'is-verified');
-                emailStatus.textContent = 'A verified email address is connected to your account. Feedback notifications are sent there.';
+                var verifiedStatus = 'A verified email address is connected to your account.';
+                if (prefs.feedback_emails_enabled) {
+                    verifiedStatus += prefs.digest_enabled
+                        ? ' New feedback notifications and digest summaries are sent there.'
+                        : ' New feedback notifications are sent there; digest summaries are off.';
+                } else {
+                    verifiedStatus += ' Feedback emails are currently off, so nothing is sent there.';
+                }
+                emailStatus.textContent = verifiedStatus;
+                if (emailDescription) {
+                    emailDescription.textContent = 'Your account has a verified email address. Enter a new address below to replace it.';
+                }
+                if (emailLabel) emailLabel.textContent = 'New email address';
+                if (emailInput) emailInput.placeholder = 'new@example.com';
                 if (emailHint) emailHint.textContent = 'Verified. Add a different address to replace it; we will send a new confirmation link.';
             } else if (prefs.has_email) {
                 setEmailBadge('Not verified', 'is-pending');
-                emailStatus.textContent = 'An email address is connected but not verified yet. Feedback emails are paused until you verify it.';
-                if (emailHint) emailHint.textContent = 'Enter the address again to send a new verification link. It expires in 24 hours.';
+                emailStatus.textContent = prefs.feedback_emails_enabled
+                    ? 'An email address is connected but not verified yet. Feedback emails are paused until you verify it.'
+                    : 'An email address is connected but not verified yet. Feedback emails are off; verify this address before turning them on.';
+                if (emailDescription) {
+                    emailDescription.textContent = 'Your saved email address is not active yet. Verify it below, or enter a different address to replace it.';
+                }
+                if (emailLabel) emailLabel.textContent = 'Email address';
+                if (emailInput) emailInput.placeholder = 'you@example.com';
+                if (emailHint) emailHint.textContent = 'Enter the address again, or enter a different one to replace it, to send a new verification link. It expires in 24 hours.';
             } else {
                 setEmailBadge('No email connected', 'is-none');
-                emailStatus.textContent = 'No email address is connected. Add and verify one to start receiving feedback notifications.';
+                emailStatus.textContent = prefs.feedback_emails_enabled
+                    ? 'No email address is connected. Add and verify one to start receiving feedback notifications.'
+                    : 'No email address is connected. Feedback emails are off; add and verify one before turning them on.';
+                if (emailDescription) {
+                    emailDescription.textContent = prefs.feedback_emails_enabled
+                        ? 'Add a verified email address to receive feedback notifications.'
+                        : 'Add a verified email address before turning feedback emails on.';
+                }
+                if (emailLabel) emailLabel.textContent = 'Email address';
+                if (emailInput) emailInput.placeholder = 'you@example.com';
                 if (emailHint) emailHint.textContent = 'We will email you a confirmation link. Feedback emails start only once the address is verified.';
             }
         }
@@ -791,9 +856,10 @@
                     verificationSent = false;
                     setEmailFeedback('', '');
                 }
-                if (!verificationSending) {
-                    var emailButton = document.getElementById('send-verification-btn');
-                    if (emailButton) emailButton.disabled = false;
+                clearEmailInvalid();
+                if (!verificationSending && sendVerificationButton) {
+                    sendVerificationButton.disabled = false;
+                    sendVerificationButton.textContent = verificationActionLabel();
                 }
             });
         }
@@ -803,17 +869,20 @@
                 event.preventDefault();
                 if (verificationSending) return;
                 var address = emailInput ? emailInput.value.trim() : '';
+                var button = sendVerificationButton || emailForm.querySelector('button[type="submit"]');
                 if (!address) {
                     if (!verificationSent) {
+                        markEmailInvalid();
                         setEmailFeedback('Enter an email address first.', 'error');
+                        if (emailInput) emailInput.focus();
                     }
                     return;
                 }
-                var button = document.getElementById('send-verification-btn');
-                if (!button) button = emailForm.querySelector('button[type="submit"]');
                 verificationSending = true;
                 verificationSent = false;
+                clearEmailInvalid();
                 if (button) button.disabled = true;
+                setEmailBusy(true);
                 setEmailFeedback('Sending verification link…', '');
                 try {
                     var response = await fetch('/auth/email/verification/start', {
@@ -839,13 +908,16 @@
                     if (!response.ok) throw new Error('verification request failed');
                     verificationSent = true;
                     if (emailInput) emailInput.value = '';
-                    setEmailFeedback('Check your inbox. If that address can be used for your account, a verification link is on its way. It expires in 24 hours.', 'success');
+                    clearEmailInvalid();
+                    setEmailFeedback('Check your inbox. If that address can be used for your account, a verification link is on its way. If this is already your verified address, you\'re all set. The link expires in 24 hours.', 'success');
                     // Keep the button disabled until a new address is entered, so
                     // the same request cannot be sent repeatedly by double-clicking.
                 } catch (error) {
                     if (button) button.disabled = false;
                     if (error && error.message === 'invalid-email') {
+                        markEmailInvalid();
                         setEmailFeedback('Enter a valid email address and try again.', 'error');
+                        if (emailInput) emailInput.focus();
                     } else if (error && error.message === 'rate-limited') {
                         setEmailFeedback('Too many verification requests. Wait a moment, then try again.', 'error');
                     } else {
@@ -853,6 +925,7 @@
                     }
                 } finally {
                     verificationSending = false;
+                    setEmailBusy(false);
                 }
             });
         }

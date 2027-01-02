@@ -610,6 +610,61 @@ def test_notification_email_address_states(
     assert values["note_hidden"] is note_hidden
 
 
+@pytest.mark.parametrize(
+    ("prefs", "expected_status", "expected_label", "expected_button"),
+    [
+        (
+            {**PREFS_ON, "has_usable_email": True, "has_email": True, "email_verified": True},
+            "New feedback notifications and digest summaries are sent there.",
+            "New email address",
+            "Send verification link",
+        ),
+        (
+            {**PREFS_ON, "digest_enabled": False, "has_usable_email": True, "has_email": True, "email_verified": True},
+            "New feedback notifications are sent there; digest summaries are off.",
+            "New email address",
+            "Send verification link",
+        ),
+        (
+            {**PREFS_ON, "feedback_emails_enabled": False, "has_usable_email": True, "has_email": True, "email_verified": True},
+            "Feedback emails are currently off, so nothing is sent there.",
+            "New email address",
+            "Send verification link",
+        ),
+        (
+            {**PREFS_ON, "feedback_emails_enabled": False, "has_usable_email": False, "has_email": True, "email_verified": False},
+            "Feedback emails are off; verify this address before turning them on.",
+            "Email address",
+            "Send verification link",
+        ),
+        (
+            {**PREFS_ON, "feedback_emails_enabled": False, "has_usable_email": False, "has_email": False, "email_verified": False},
+            "No email address is connected. Feedback emails are off; add and verify one before turning them on.",
+            "Email address",
+            "Send verification link",
+        ),
+    ],
+)
+def test_email_address_copy_reflects_saved_delivery_state(
+    tmp_path, prefs, expected_status, expected_label, expected_button
+):
+    result = run_harness(
+        tmp_path,
+        [
+            {"fn": "loadPreferences", "args": []},
+            evaluate("document.getElementById('email-address-status').textContent", "status"),
+            evaluate("document.getElementById('email-address-label').textContent", "label"),
+            evaluate("document.getElementById('send-verification-btn').textContent", "button"),
+        ],
+        fetch={"/api/notifications/preferences": {"status": 200, "body": prefs}},
+    )
+    values = result["values"]
+
+    assert expected_status in values["status"]
+    assert values["label"] == expected_label
+    assert values["button"] == expected_button
+
+
 def test_requirement_note_appears_when_feedback_is_toggled_on_without_a_usable_email(tmp_path):
     prefs = {
         "feedback_emails_enabled": False,
@@ -699,6 +754,8 @@ def test_verification_pending_state_disables_the_button_and_blocks_resends(tmp_p
             evaluate("document.getElementById('email-address-feedback').textContent", "feedback"),
             evaluate("document.getElementById('email-address-feedback').className", "feedback_class"),
             evaluate("document.getElementById('send-verification-btn').disabled", "button_disabled"),
+            evaluate("document.getElementById('send-verification-btn').textContent", "button_text"),
+            evaluate("document.getElementById('email-address-form').getAttribute('aria-busy')", "busy"),
             *submit_form("email-address-form"),
         ],
         fetch=fetch,
@@ -709,6 +766,8 @@ def test_verification_pending_state_disables_the_button_and_blocks_resends(tmp_p
     assert "Sending verification link" in values["feedback"]
     assert values["feedback_class"] == "form-status"
     assert values["button_disabled"] is True
+    assert values["button_text"] == "Sending…"
+    assert values["busy"] == "true"
 
 
 @pytest.mark.parametrize(
@@ -807,6 +866,7 @@ def test_empty_verification_submit_is_blocked_locally(tmp_path):
             *submit_form("email-address-form"),
             evaluate("document.getElementById('email-address-feedback').textContent", "feedback"),
             evaluate("document.getElementById('email-address-feedback').className", "feedback_class"),
+            evaluate("document.getElementById('notification-email').getAttribute('aria-invalid')", "invalid"),
         ],
         fetch=fetch,
     )
@@ -814,7 +874,36 @@ def test_empty_verification_submit_is_blocked_locally(tmp_path):
 
     assert values["feedback"] == "Enter an email address first."
     assert "is-error" in values["feedback_class"]
+    assert values["invalid"] == "true"
     assert requests_for(result, "POST", "/auth/email/verification/start") == []
+
+
+def test_invalid_verification_response_marks_the_input_and_restores_the_button(tmp_path):
+    fetch = {
+        "/api/notifications/preferences": {"status": 200, "body": PREFS},
+        "/auth/email/verification/start": {"status": 422, "body": {"detail": "nope"}},
+    }
+    result = run_harness(
+        tmp_path,
+        [
+            {"fn": "loadPreferences", "args": []},
+            *type_email("not-an-email"),
+            *submit_form("email-address-form"),
+            evaluate("document.getElementById('email-address-feedback').textContent", "feedback"),
+            evaluate("document.getElementById('notification-email').getAttribute('aria-invalid')", "invalid"),
+            evaluate("document.getElementById('send-verification-btn').disabled", "button_disabled"),
+            evaluate("document.getElementById('send-verification-btn').textContent", "button_text"),
+            evaluate("document.getElementById('email-address-form').getAttribute('aria-busy')", "busy"),
+        ],
+        fetch=fetch,
+    )
+    values = result["values"]
+
+    assert "Enter a valid email address" in values["feedback"]
+    assert values["invalid"] == "true"
+    assert values["button_disabled"] is False
+    assert values["button_text"] == "Send verification link"
+    assert values["busy"] == "false"
 
 
 def test_login_returns_to_email_preferences_and_logout_starts_hidden():
