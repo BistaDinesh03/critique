@@ -2040,7 +2040,7 @@
                 data.items.forEach(function(project) {
                     const screenshot = project.image_url
                         ? '<a href="/project/' + escapeHtml(project.id) + '" tabindex="-1" aria-hidden="true">' +
-                          '<img class="project-screenshot" src="' + escapeHtml(project.image_url) + '" alt="" loading="lazy"></a>'
+                          '<img class="project-screenshot" src="' + escapeHtml(project.image_url) + '" srcset="' + escapeHtml(project.image_url) + ' 1x, ' + escapeHtml(project.image_url) + ' 2x" sizes="(max-width: 768px) 100vw, 33vw" alt="" loading="lazy"></a>'
                         : '';
                     const question = project.question_text || 'No question';
                     const description = project.description

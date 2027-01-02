@@ -167,7 +167,9 @@ def test_image_url_cannot_create_onerror_attribute(tmp_path):
         "class",
         "loading",
         "onerror",
+        "sizes",
         "src",
+        "srcset",
     ]
     # The payload round-trips as data instead of breaking out of the attribute.
     assert get_attr(parsed, "img", "src") == PAYLOAD_IMAGE
