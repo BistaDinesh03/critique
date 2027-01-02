@@ -66,8 +66,11 @@ def test_screenshot_proxy_serves_and_caches_valid_image(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def stream(self, method, url):
+        def stream(self, method, url, **kwargs):
             calls["n"] += 1
+            assert "93.184.216.34" in url
+            assert kwargs.get("headers", {}).get("Host") == "cdn.example.com"
+            assert kwargs.get("extensions", {}).get("sni_hostname") == "cdn.example.com"
             return _FakeResp()
 
     monkeypatch.setattr(httpx, "Client", _FakeClient)
@@ -130,7 +133,7 @@ def test_screenshot_proxy_rejects_http_and_non_image_and_oversize_and_timeout(mo
             def __exit__(self, *a):
                 return False
 
-            def stream(self, method, url):
+            def stream(self, method, url, **kwargs):
                 if exc:
                     raise exc
                 return resp_obj
@@ -188,7 +191,7 @@ def test_screenshot_proxy_blocks_redirect_to_private_ip(monkeypatch):
         def __exit__(self, *a):
             return False
 
-        def stream(self, method, url):
+        def stream(self, method, url, **kwargs):
             return _RedirResp()
 
     monkeypatch.setattr(httpx, "Client", _C)

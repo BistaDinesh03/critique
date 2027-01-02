@@ -704,8 +704,12 @@ _SCREENSHOT_CACHE: dict[tuple[int, str], tuple[bytes, str]] = {}
 _SCREENSHOT_CACHE_BYTES = 0
 
 
-def _validate_screenshot_url(raw_url: str) -> str:
-    """Validate that a screenshot URL is https, credential-free, and resolves publicly."""
+def _validate_screenshot_url(raw_url: str) -> tuple[str, str, str]:
+    """Validate that a screenshot URL is https, credential-free, and resolves publicly.
+
+    Returns (hostname, pinned_ip, raw_url) so the caller can pin the connection
+    to the validated IP and prevent DNS-rebinding/TOCTOU SSRF.
+    """
     import ipaddress
     import socket
     from urllib.parse import urlparse
@@ -719,6 +723,7 @@ def _validate_screenshot_url(raw_url: str) -> str:
         raise ValueError("Unresolvable screenshot host") from exc
     if not addr_infos:
         raise ValueError("Unresolvable screenshot host")
+    pinned_ip = None
     for info in addr_infos:
         ip_str = info[4][0].split("%")[0]
         ip_obj = ipaddress.ip_address(ip_str)
@@ -731,23 +736,37 @@ def _validate_screenshot_url(raw_url: str) -> str:
             or ip_obj.is_unspecified
         ):
             raise ValueError("Blocked non-public screenshot IP")
-    return raw_url
+        if pinned_ip is None:
+            pinned_ip = ip_str
+    return parsed.hostname, pinned_ip, raw_url
 
 
 def _fetch_screenshot_bytes(url: str) -> tuple[bytes, str]:
-    """Fetch an external screenshot safely with SSRF checks, redirect limit, and size cap."""
+    """Fetch an external screenshot safely with SSRF checks, IP pinning, redirect limit, and size cap."""
     import httpx
-    from urllib.parse import urljoin
+    from urllib.parse import urljoin, urlparse, urlunparse
 
-    current_url = _validate_screenshot_url(url)
+    hostname, pinned_ip, current_url = _validate_screenshot_url(url)
     with httpx.Client(timeout=5.0, follow_redirects=False) as client:
         for _ in range(_SCREENSHOT_MAX_REDIRECTS + 1):
-            with client.stream("GET", current_url) as resp:
+            parsed = urlparse(current_url)
+            ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+            netloc = f"{ip_host}:{parsed.port}" if parsed.port else ip_host
+            pinned_url = urlunparse(parsed._replace(netloc=netloc))
+            req_headers = {"Host": parsed.netloc}
+            with client.stream(
+                "GET",
+                pinned_url,
+                headers=req_headers,
+                extensions={"sni_hostname": hostname},
+            ) as resp:
                 if resp.status_code in (301, 302, 303, 307, 308):
                     location = resp.headers.get("location")
                     if not location:
                         raise ValueError("Redirect without location")
-                    current_url = _validate_screenshot_url(urljoin(current_url, location))
+                    hostname, pinned_ip, current_url = _validate_screenshot_url(
+                        urljoin(current_url, location)
+                    )
                     continue
                 if resp.status_code != 200:
                     raise ValueError(f"Upstream status {resp.status_code}")
