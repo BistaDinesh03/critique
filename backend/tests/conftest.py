@@ -1,12 +1,15 @@
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
-# Isolate tests to a dedicated SQLite file so schema changes apply from a fresh build.
+# Isolate tests to a dedicated SQLite file per process/worker so schema changes apply
+# from a fresh build and concurrent runs or xdist workers do not collide.
 # This must run BEFORE importing app.config / app.database, which read DATABASE_URL at import time.
 # Use an absolute path so pytest's chdir to rootdir cannot change the target file.
-_BACKEND_DIR = Path(__file__).resolve().parent.parent
-_TEST_DB_PATH = _BACKEND_DIR / "critique_test.db"
+_WORKER_ID = os.environ.get("PYTEST_XDIST_WORKER") or f"pid{os.getpid()}"
+_TEST_DB_DIR = Path(tempfile.mkdtemp(prefix=f"critique_test_{_WORKER_ID}_"))
+_TEST_DB_PATH = _TEST_DB_DIR / f"critique_test_{_WORKER_ID}.db"
 os.environ["DATABASE_URL"] = "sqlite:///" + _TEST_DB_PATH.as_posix()
 os.environ.setdefault("GITHUB_CLIENT_ID", "ci-test-client-id")
 
@@ -14,7 +17,7 @@ import pytest
 import uuid
 from fastapi.testclient import TestClient
 from app.main import app
-from app.database import init_db, SessionLocal
+from app.database import init_db, SessionLocal, engine
 from app.models import User
 from app.auth import get_current_user, get_current_user_optional
 from app.csrf import generate_csrf_token, CSRF_COOKIE_NAME
@@ -28,7 +31,8 @@ def _fresh_test_db():
         _TEST_DB_PATH.unlink()
     init_db()
     yield
-    # Leave the file in place after the run so it can be inspected if needed.
+    engine.dispose()
+    shutil.rmtree(_TEST_DB_DIR, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
