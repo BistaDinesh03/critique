@@ -830,3 +830,92 @@ def test_existing_session_is_restored_after_reload(auth_visual_browser, width):
         _auth_snapshot(page, "session_restored", width)
     finally:
         context.close()
+
+
+PROJECT_DETAIL_FIXTURE = {
+    "id": 1,
+    "title": "Weather App",
+    "description": "A tiny forecast app with hourly charts.",
+    "url": "https://example.com/weather",
+    "image_url": None,
+    "feedback_count": 2,
+    "created_at": "2026-01-01T00:00:00Z",
+    "questions": [
+        {"id": 1, "prompt": "Is the forecast layout clear?", "question_type": "rating"},
+        {"id": 2, "prompt": "What would you improve?", "question_type": "text"},
+    ],
+}
+
+PROJECT_RESULTS_FIXTURE = {
+    "project": PROJECT_DETAIL_FIXTURE,
+    "responses": [
+        {
+            "id": 10,
+            "created_at": "2026-01-02T00:00:00Z",
+            "answers": [
+                {"question_id": 1, "rating": 5, "text": None},
+                {"question_id": 2, "rating": None, "text": "Great contrast and typography."},
+            ],
+        }
+    ],
+}
+
+
+def _assert_page_visual_baselines(page_name, url_path, setup_routes):
+    if not _browser_available():
+        pytest.skip("chromium not available")
+    proc = _start_server()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            for w in VIEWPORTS:
+                ctx = browser.new_context(viewport={"width": w, "height": 900})
+                page = ctx.new_page()
+                setup_routes(page)
+                page.goto(BASE_URL + url_path, wait_until="networkidle")
+                path = BASELINE_DIR / f"{page_name}_{w}.png"
+                actual = BASELINE_DIR / f"{page_name}_{w}_actual.png"
+                page.screenshot(path=str(actual), full_page=False)
+                result = _compare_images(actual, path)
+                if result == "missing_baseline":
+                    if os.environ.get("GENERATE_VISUAL_BASELINES") == "1":
+                        actual.rename(path)
+                    else:
+                        raise AssertionError(
+                            f"{page_name} {w}px: missing baseline screenshot {path.name}. "
+                            "Run with GENERATE_VISUAL_BASELINES=1 to create it intentionally."
+                        )
+                elif result:
+                    raise AssertionError(f"{page_name} {w}px: {result}")
+                else:
+                    actual.unlink(missing_ok=True)
+                ctx.close()
+            browser.close()
+    finally:
+        if proc:
+            proc.terminate()
+
+
+def test_project_detail_screenshot_regression():
+    def setup(page):
+        page.route(
+            re.compile(r".*/auth/check(?:\?.*)?$"),
+            lambda route: _fulfill_json(route, {"authenticated": False}),
+        )
+        page.route(
+            re.compile(r".*/api/projects/1(?:\?.*)?$"),
+            lambda route: _fulfill_json(route, PROJECT_DETAIL_FIXTURE),
+        )
+
+    _assert_page_visual_baselines("project_detail", "/project.html?id=1", setup)
+
+
+def test_project_results_screenshot_regression():
+    def setup(page):
+        _mock_signed_in_maker(page)
+        page.route(
+            re.compile(r".*/api/projects/1/results(?:\?.*)?$"),
+            lambda route: _fulfill_json(route, PROJECT_RESULTS_FIXTURE),
+        )
+
+    _assert_page_visual_baselines("project_results", "/results.html?id=1", setup)
