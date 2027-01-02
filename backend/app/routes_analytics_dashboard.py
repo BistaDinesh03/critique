@@ -34,42 +34,37 @@ def _compute_maker_return_cohort(
     Attribution prefers ``event.user_id`` and falls back to the lowest
     ``user_id`` identity link for a ``visitor_id``.
     """
-    links = (
-        db.query(AnalyticsIdentityLink.visitor_id, AnalyticsIdentityLink.user_id)
-        .order_by(AnalyticsIdentityLink.user_id.asc())
-        .all()
-    )
-    visitor_to_user = {}
-    for v, u in links:
-        visitor_to_user.setdefault(v, u)
+    from sqlalchemy import func as sa_func
 
     start_cmp = start_dt.replace(tzinfo=None) if start_dt else None
     end_cmp = end_dt.replace(tzinfo=None) if end_dt else None
 
-    pub_query = db.query(
-        AnalyticsEvent.user_id,
-        AnalyticsEvent.visitor_id,
-        AnalyticsEvent.created_at,
-    ).filter(AnalyticsEvent.event_name == "project_published")
-    if end_cmp:
-        pub_query = pub_query.filter(AnalyticsEvent.created_at < end_cmp)
-    pub_events = pub_query.order_by(AnalyticsEvent.created_at.asc()).all()
+    link_subq = (
+        db.query(
+            AnalyticsIdentityLink.visitor_id.label("visitor_id"),
+            sa_func.min(AnalyticsIdentityLink.user_id).label("user_id"),
+        )
+        .group_by(AnalyticsIdentityLink.visitor_id)
+        .subquery()
+    )
+    resolved_uid = sa_func.coalesce(AnalyticsEvent.user_id, link_subq.c.user_id)
 
-    first_publish_by_user = {}
-    for uid_raw, vid, created_at in pub_events:
-        uid = uid_raw if uid_raw is not None else visitor_to_user.get(vid)
-        if uid is None:
-            continue
-        if uid not in first_publish_by_user or created_at < first_publish_by_user[uid]:
-            first_publish_by_user[uid] = created_at
+    pub_query = (
+        db.query(
+            resolved_uid.label("uid"),
+            sa_func.min(AnalyticsEvent.created_at).label("first_pub"),
+        )
+        .outerjoin(link_subq, AnalyticsEvent.visitor_id == link_subq.c.visitor_id)
+        .filter(AnalyticsEvent.event_name == "project_published")
+        .filter(resolved_uid.isnot(None))
+        .group_by(resolved_uid)
+    )
+    if start_cmp is not None:
+        pub_query = pub_query.having(sa_func.min(AnalyticsEvent.created_at) >= start_cmp)
+    if end_cmp is not None:
+        pub_query = pub_query.having(sa_func.min(AnalyticsEvent.created_at) < end_cmp)
 
-    cohort_users = {}
-    for uid, pub_at in first_publish_by_user.items():
-        if start_cmp and pub_at < start_cmp:
-            continue
-        if end_cmp and pub_at >= end_cmp:
-            continue
-        cohort_users[uid] = pub_at
+    cohort_users = {row.uid: row.first_pub for row in pub_query.all()}
 
     cohort_size = len(cohort_users)
     if cohort_size == 0:

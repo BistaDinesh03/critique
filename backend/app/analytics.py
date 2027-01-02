@@ -130,12 +130,13 @@ def record_first_feedback_event(project_id: int, owner_id: int) -> bool:
 
 
 def link_visitor_to_user(db: Session, visitor_id: str, user_id: int) -> bool:
-    """Persist an opaque (visitor_id, user_id) link best-effort and idempotently."""
+    """Persist an opaque (visitor_id, user_id) link in an isolated session."""
     if not _is_valid_visitor_id(visitor_id) or not user_id:
         return False
+    link_db = SessionLocal()
     try:
         existing = (
-            db.query(AnalyticsIdentityLink.id)
+            link_db.query(AnalyticsIdentityLink.id)
             .filter(
                 AnalyticsIdentityLink.visitor_id == visitor_id,
                 AnalyticsIdentityLink.user_id == user_id,
@@ -144,16 +145,18 @@ def link_visitor_to_user(db: Session, visitor_id: str, user_id: int) -> bool:
         )
         if existing is not None:
             return True
-        db.add(AnalyticsIdentityLink(visitor_id=visitor_id, user_id=user_id))
-        db.commit()
+        link_db.add(AnalyticsIdentityLink(visitor_id=visitor_id, user_id=user_id))
+        link_db.commit()
         return True
     except IntegrityError:
-        db.rollback()
+        link_db.rollback()
         return True
     except Exception as exc:
-        db.rollback()
+        link_db.rollback()
         logger.warning("Analytics identity link was not stored (%s)", type(exc).__name__)
         return False
+    finally:
+        link_db.close()
 
 
 def resolve_event_person_id(event, visitor_to_user_map: dict):
