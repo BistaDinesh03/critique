@@ -188,7 +188,7 @@ def test_detail_valid_screenshot_keeps_image_and_full_image_link(tmp_path):
     assert state["imgDisplay"] == ''
     assert state["linkPresent"] is True
     assert state["linkHidden"] is False
-    assert state["linkHref"] == DETAIL_PROJECT["project"]["image_url"]
+    assert state["linkHref"] == "/api/projects/7/screenshot"
     assert state["fallbackText"] is None
 
 

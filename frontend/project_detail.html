@@ -882,9 +882,9 @@
             if (p.image_url) {
                 const projectTitle = p.title || 'project';
                 const escapedTitle = escapeHtml(projectTitle);
-                const escapedImage = escapeHtml(p.image_url);
-                html += '<img id="project-screenshot" class="project-screenshot" src="' + escapedImage + '" alt="Screenshot of ' + escapedTitle + '" loading="lazy">';
-                html += '<a id="project-screenshot-link" class="project-screenshot-link" href="' + escapedImage + '" target="_blank" rel="noopener noreferrer">View full image \u2197</a>';
+                const screenshotPath = '/api/projects/' + encodeURIComponent(String(p.id)) + '/screenshot';
+                html += '<img id="project-screenshot" class="project-screenshot" src="' + screenshotPath + '" alt="Screenshot of ' + escapedTitle + '" loading="lazy">';
+                html += '<a id="project-screenshot-link" class="project-screenshot-link" href="' + screenshotPath + '" target="_blank" rel="noopener noreferrer">View full image \u2197</a>';
             } else {
                 html += '<p class="form-helper project-screenshot-fallback" role="status">No screenshot available</p>';
             }

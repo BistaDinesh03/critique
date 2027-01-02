@@ -170,7 +170,7 @@ def test_image_url_cannot_create_onerror_attribute(tmp_path):
         "src",
     ]
     # The payload round-trips as data instead of breaking out of the attribute.
-    assert get_attr(parsed, "img", "src") == PAYLOAD_IMAGE
+    assert get_attr(parsed, "img", "src") == "/api/projects/1/screenshot"
     assert get_attr(parsed, "img", "alt") == ""
     # The only onerror left is the page's own hardcoded fallback handler.
     assert get_attr(parsed, "img", "onerror") == "this.style.display='none'"
@@ -186,7 +186,7 @@ def test_image_url_cannot_create_onerror_attribute_homepage(tmp_path):
     )
     parsed = parse(html)
     assert_markup_is_safe(parsed, allowed_handlers=set())
-    assert get_attr(parsed, "img", "src") == PAYLOAD_IMAGE
+    assert get_attr(parsed, "img", "src") == "/api/projects/1/screenshot"
 
 
 def test_image_url_cannot_create_onerror_attribute_my_projects(tmp_path):
@@ -217,7 +217,7 @@ def test_image_url_cannot_create_onerror_attribute_my_projects(tmp_path):
             "deleteProject(1, this)",
         },
     )
-    assert get_attr(parsed, "img", "src") == PAYLOAD_IMAGE
+    assert get_attr(parsed, "img", "src") == "/api/projects/1/screenshot"
 
 
 def test_image_url_cannot_create_onerror_attribute_project_detail(tmp_path):
@@ -237,7 +237,7 @@ def test_image_url_cannot_create_onerror_attribute_project_detail(tmp_path):
         parsed,
         allowed_handlers={"trackFeedbackStart()", "this.style.display='none'"},
     )
-    assert get_attr(parsed, "img", "src") == PAYLOAD_IMAGE
+    assert get_attr(parsed, "img", "src") == "/api/projects/1/screenshot"
     assert get_attr(parsed, "a", "href") == PAYLOAD_URL
 
 
@@ -414,7 +414,7 @@ def test_legit_project_detail_still_renders(tmp_path):
         location="/project/1",
     )
     parsed = parse(html)
-    assert get_attr(parsed, "img", "src") == LEGIT["image_url"]
+    assert get_attr(parsed, "img", "src") == "/api/projects/1/screenshot"
     assert get_attr(parsed, "a", "href") == LEGIT["url"]
     text = " ".join(parsed.text)
     assert LEGIT["title"] in text
@@ -465,7 +465,7 @@ def test_stored_payload_from_api_renders_safely(tmp_path, auth_client):
     )
     parsed = parse(html)
     assert_markup_is_safe(parsed, allowed_handlers={"this.style.display='none'"})
-    assert get_attr(parsed, "img", "src") == PAYLOAD_IMAGE
+    assert get_attr(parsed, "img", "src") == f"/api/projects/{project_id}/screenshot"
     assert get_attr(parsed, "img", "alt") == ""
     assert "Give feedback on " + PAYLOAD_TITLE in [
         value
