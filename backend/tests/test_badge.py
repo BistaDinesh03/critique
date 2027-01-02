@@ -79,8 +79,8 @@ def badge_for_existing_project(**kwargs):
     return _ProjectFixture(**kwargs)
 
 
-def get_badge(project_id):
-    return TestClient(app).get(f"/badge/{project_id}.svg")
+def get_badge(project_id, headers=None):
+    return TestClient(app).get(f"/badge/{project_id}.svg", headers=headers)
 
 
 def test_existing_project_returns_svg():
@@ -114,13 +114,80 @@ def test_missing_project_returns_404():
     assert response.status_code == 404
 
 
-def test_badge_sends_no_cache_header():
-    """Embedders must not get a cached copy; see issue #34 for any future change."""
+def test_badge_sends_etag_and_public_cache_header():
+    """The SVG is publicly cacheable for a short, bounded freshness window."""
     with badge_for_existing_project() as project_id:
         response = get_badge(project_id)
 
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["cache-control"] == "public, max-age=30"
+    assert response.headers["etag"].startswith('"')
+    assert response.headers["etag"].endswith('"')
+
+
+def test_if_none_match_returns_304_without_a_body():
+    with badge_for_existing_project() as project_id:
+        original = get_badge(project_id)
+        response = get_badge(project_id, headers={"If-None-Match": original.headers["etag"]})
+
+    assert response.status_code == 304
+    assert response.content == b""
+    assert response.headers["etag"] == original.headers["etag"]
+    assert response.headers["cache-control"] == "public, max-age=30"
+
+
+def test_if_none_match_supports_weak_validators_and_lists():
+    with badge_for_existing_project() as project_id:
+        original = get_badge(project_id)
+        response = get_badge(
+            project_id,
+            headers={"If-None-Match": f'"older", W/{original.headers["etag"]}'},
+        )
+
+    assert response.status_code == 304
+    assert response.content == b""
+
+
+def test_if_none_match_wildcard_returns_304():
+    with badge_for_existing_project() as project_id:
+        response = get_badge(project_id, headers={"If-None-Match": "*"})
+
+    assert response.status_code == 304
+    assert response.content == b""
+
+
+def test_non_matching_if_none_match_returns_the_svg():
+    with badge_for_existing_project() as project_id:
+        response = get_badge(project_id, headers={"If-None-Match": '"stale"'})
+
+    assert response.status_code == 200
+    assert "<svg" in response.text
+    assert response.headers["etag"] != '"stale"'
+
+
+def test_badge_etag_changes_when_response_count_changes():
+    with badge_for_existing_project() as project_id:
+        original = get_badge(project_id)
+
+        with SessionLocal() as db:
+            project = db.query(Project).filter(Project.id == project_id).first()
+            question = db.query(Question).filter(Question.project_id == project_id).first()
+            db.add(Response(
+                clarity="very_clear",
+                would_use="yes",
+                question_id=question.id,
+                user_id=project.owner_id,
+                ip_hash=f"badge-{uuid.uuid4().hex}",
+            ))
+            db.commit()
+
+        updated = get_badge(project_id)
+
+    assert original.status_code == 200
+    assert updated.status_code == 200
+    assert original.headers["etag"] != updated.headers["etag"]
+    assert ">0</text>" in original.text
+    assert ">1</text>" in updated.text
 
 
 def test_badge_counts_responses_of_the_active_question():

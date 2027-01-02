@@ -1,5 +1,7 @@
-﻿from xml.sax.saxutils import escape
-from fastapi import APIRouter, Depends, HTTPException
+﻿import hashlib
+from xml.sax.saxutils import escape
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response as FastAPIResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -7,6 +9,24 @@ from app.database import get_db, in_int64_range
 from app.models import Project, Question, Response as ResponseModel
 
 router = APIRouter(prefix="/badge", tags=["badge"])
+
+BADGE_CACHE_MAX_AGE_SECONDS = 30
+
+
+def _if_none_match_matches(if_none_match, etag):
+    """Return whether If-None-Match weakly matches the current entity tag."""
+    if not if_none_match:
+        return False
+
+    for candidate in if_none_match.split(","):
+        candidate = candidate.strip()
+        if candidate == "*":
+            return True
+        if candidate.startswith("W/"):
+            candidate = candidate[2:].strip()
+        if candidate == etag:
+            return True
+    return False
 
 
 def format_count(count: int) -> str:
@@ -26,8 +46,8 @@ def format_count(count: int) -> str:
 
 
 @router.get("/{project_id}.svg")
-def get_badge(project_id: int, db: Session = Depends(get_db)):
-    """Return a dynamic SVG badge showing feedback count for a project."""
+def get_badge(project_id: int, request: Request, db: Session = Depends(get_db)):
+    """Return a dynamic SVG badge, publicly cacheable for 30 seconds."""
     if not in_int64_range(project_id):
         raise HTTPException(status_code=404, detail="Project not found")
     project = db.query(Project).filter(Project.id == project_id).first()
@@ -90,9 +110,18 @@ def get_badge(project_id: int, db: Session = Depends(get_db)):
         font-size="11" font-weight="700">&#8599;</text>
 </svg>'''
 
+    etag = f'"{hashlib.sha256(svg.encode("utf-8")).hexdigest()}"'
+    headers = {
+        "Cache-Control": f"public, max-age={BADGE_CACHE_MAX_AGE_SECONDS}",
+        "ETag": etag,
+    }
+
+    if _if_none_match_matches(request.headers.get("if-none-match"), etag):
+        return FastAPIResponse(status_code=304, headers=headers)
+
     return FastAPIResponse(
         content=svg,
         media_type="image/svg+xml",
-        headers={"Cache-Control": "no-cache"},
+        headers=headers,
     )
 
