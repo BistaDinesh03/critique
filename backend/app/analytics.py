@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import SessionLocal
-from app.models import AnalyticsEvent, Project
+from app.models import AnalyticsEvent, AnalyticsIdentityLink, Project
 
 logger = logging.getLogger(__name__)
 
@@ -130,3 +130,43 @@ def record_first_feedback_event(project_id: int, owner_id: int) -> bool:
         return False
     finally:
         db.close()
+
+
+def link_visitor_to_user(db: Session, visitor_id: str, user_id: int) -> bool:
+    """Persist an opaque (visitor_id, user_id) link in an isolated session."""
+    if not _is_valid_visitor_id(visitor_id) or not user_id:
+        return False
+    link_db = SessionLocal()
+    try:
+        existing = (
+            link_db.query(AnalyticsIdentityLink.id)
+            .filter(
+                AnalyticsIdentityLink.visitor_id == visitor_id,
+                AnalyticsIdentityLink.user_id == user_id,
+            )
+            .first()
+        )
+        if existing is not None:
+            return True
+        link_db.add(AnalyticsIdentityLink(visitor_id=visitor_id, user_id=user_id))
+        link_db.commit()
+        return True
+    except IntegrityError:
+        link_db.rollback()
+        return True
+    except Exception as exc:
+        link_db.rollback()
+        logger.warning("Analytics identity link was not stored (%s)", type(exc).__name__)
+        return False
+    finally:
+        link_db.close()
+
+
+def resolve_event_person_id(event, visitor_to_user_map: dict):
+    """Resolve an event to a user_id if known, or None for unlinked/anonymous."""
+    if getattr(event, "user_id", None) is not None:
+        return event.user_id
+    visitor_id = getattr(event, "visitor_id", None)
+    if visitor_id and visitor_id in visitor_to_user_map:
+        return visitor_to_user_map[visitor_id]
+    return None

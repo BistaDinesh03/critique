@@ -189,6 +189,23 @@ class AnalyticsEvent(Base):
     # request is stored once. A digest, never text the client chose.
     event_key = Column(String(64), nullable=True, unique=True, index=True)
 
+
+class AnalyticsIdentityLink(Base):
+    __tablename__ = "analytics_identity_links"
+
+    id = Column(Integer, primary_key=True, index=True)
+    visitor_id = Column(String(64), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    linked_at = Column(DateTime, default=utc_now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "visitor_id",
+            "user_id",
+            name="uq_analytics_identity_links_visitor_user",
+        ),
+    )
+
 class EmailLoginToken(Base):
     __tablename__ = "email_login_tokens"
 

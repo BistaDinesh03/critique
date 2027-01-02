@@ -1,18 +1,115 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from app.analytics import resolve_event_person_id
 from app.auth import get_current_user
 from app.config import settings
 from app.database import get_db
-from app.models import AnalyticsEvent, User
+from app.models import AnalyticsEvent, AnalyticsIdentityLink, User
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
 # Owner usernames allowed to view dashboard
 OWNER_USERNAMES = settings.ANALYTICS_OWNER_USERNAMES
+
+
+_SERVER_LIFECYCLE_EVENTS = {
+    "first_feedback_received",
+    "feedback_notification_queued",
+    "feedback_notification_sent",
+    "feedback_notification_failed",
+}
+
+
+def _compute_maker_return_cohort(
+    db: Session,
+    start_dt: Optional[datetime],
+    end_dt: Optional[datetime],
+) -> dict:
+    """Compute 7-13 day maker return cohort for users publishing in range.
+
+    Attribution prefers ``event.user_id`` and falls back to the lowest
+    ``user_id`` identity link for a ``visitor_id``.
+    """
+    from sqlalchemy import func as sa_func
+
+    start_cmp = start_dt.replace(tzinfo=None) if start_dt else None
+    end_cmp = end_dt.replace(tzinfo=None) if end_dt else None
+
+    link_subq = (
+        db.query(
+            AnalyticsIdentityLink.visitor_id.label("visitor_id"),
+            sa_func.min(AnalyticsIdentityLink.user_id).label("user_id"),
+        )
+        .group_by(AnalyticsIdentityLink.visitor_id)
+        .subquery()
+    )
+    resolved_uid = sa_func.coalesce(AnalyticsEvent.user_id, link_subq.c.user_id)
+
+    pub_query = (
+        db.query(
+            resolved_uid.label("uid"),
+            sa_func.min(AnalyticsEvent.created_at).label("first_pub"),
+        )
+        .outerjoin(link_subq, AnalyticsEvent.visitor_id == link_subq.c.visitor_id)
+        .filter(AnalyticsEvent.event_name == "project_published")
+        .filter(resolved_uid.isnot(None))
+        .group_by(resolved_uid)
+    )
+    if start_cmp is not None:
+        pub_query = pub_query.having(sa_func.min(AnalyticsEvent.created_at) >= start_cmp)
+    if end_cmp is not None:
+        pub_query = pub_query.having(sa_func.min(AnalyticsEvent.created_at) < end_cmp)
+
+    cohort_users = {row.uid: row.first_pub for row in pub_query.all()}
+
+    cohort_size = len(cohort_users)
+    if cohort_size == 0:
+        return {
+            "cohort_size": 0,
+            "returning_users": 0,
+            "return_rate_pct": None,
+            "is_mature": False,
+        }
+
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    earliest_pub = min(cohort_users.values())
+    latest_pub = max(cohort_users.values())
+    is_mature = now_naive >= latest_pub + timedelta(days=14)
+
+    window_start = earliest_pub + timedelta(days=7)
+    window_end = latest_pub + timedelta(days=14)
+    all_events = (
+        db.query(
+            AnalyticsEvent.user_id,
+            AnalyticsEvent.visitor_id,
+            AnalyticsEvent.created_at,
+        )
+        .filter(
+            ~AnalyticsEvent.event_name.in_(_SERVER_LIFECYCLE_EVENTS),
+            AnalyticsEvent.created_at >= window_start,
+            AnalyticsEvent.created_at < window_end,
+        )
+        .all()
+    )
+    returning_users = set()
+    for uid_raw, vid, created_at in all_events:
+        uid = uid_raw if uid_raw is not None else visitor_to_user.get(vid)
+        if uid not in cohort_users:
+            continue
+        delta = created_at - cohort_users[uid]
+        if timedelta(days=7) <= delta < timedelta(days=14):
+            returning_users.add(uid)
+
+    return {
+        "cohort_size": cohort_size,
+        "returning_users": len(returning_users),
+        "return_rate_pct": _pct(len(returning_users), cohort_size) if is_mature else None,
+        "is_mature": is_mature,
+    }
 
 
 def _parse_iso_datetime(value: Optional[str], param_name: str) -> Optional[datetime]:
@@ -424,7 +521,15 @@ def get_analytics_dashboard(
                 total_discover_search_completed,
             ),
         },
+        "maker_return_cohort": _compute_maker_return_cohort(db, start_dt, end_dt),
         "labels": {
+            "maker_return_cohort": (
+                "Users whose first project_published falls in the selected range, "
+                "and who have authenticated or linked-visitor activity 7 to 13 days "
+                "after that publication (excluding server lifecycle events). "
+                "return_rate_pct is null until the 14-day observation window is mature "
+                "for all cohort members; anonymous/unlinked traffic is excluded."
+            ),
             "event_ratios": (
                 "Event counts divided by event counts within the selected range. "
                 "These are not unique-user conversion rates. A null value means the "
